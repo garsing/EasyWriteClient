@@ -19,9 +19,9 @@ namespace WordAddIn1.DocumentMapping
             return Tuple.Create(name, false);
         }
 
-        public Tuple<string, bool> FindOrCreateParagraph(string storedText, int mark)
+        public Tuple<string, bool> FindOrCreateParagraph(string storedText, int mark, bool deletedParagraph = false)
         {
-            string name = DocumentState.FindOrCreateParagraphName(storedText, mark);
+            string name = DocumentState.FindOrCreateParagraphName(storedText, mark, deletedParagraph);
             return Tuple.Create(name, false);
         }
 

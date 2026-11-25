@@ -65,17 +65,19 @@ namespace WordAddIn1.DocumentMapping
             return Tuple.Create(name, true);
         }
 
-        public Tuple<string, bool> FindOrCreateParagraph(string storedText, int mark = 0)
+        public Tuple<string, bool> FindOrCreateParagraph(string storedText, int mark = 0, bool deletedParagraph = false)
         {
             string stored = storedText ?? "";
-            string contentHash = GenerateContentHashHex(stored);
+            string contentHash = GenerateContentHashHex((deletedParagraph ? "D:" : "P:") + stored);
             if (_paragraphHashToName.TryGetValue(contentHash, out string existing))
             {
                 UpdateMark(ParagraphMappings, existing, mark);
                 return Tuple.Create(existing, false);
             }
 
-            string name = MappingCodeGenerator.GenerateParagraphName(NextParagraphIndex++);
+            string name = deletedParagraph
+                ? MappingCodeGenerator.GenerateDeletedParagraphName(NextParagraphIndex++)
+                : MappingCodeGenerator.GenerateParagraphName(NextParagraphIndex++);
             _paragraphHashToName[contentHash] = name;
             ParagraphMappings.Add(new List<string> { name, contentHash, stored, mark.ToString() });
             return Tuple.Create(name, true);

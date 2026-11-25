@@ -12,7 +12,7 @@ namespace WordAddIn1.DocumentMapping
 
         Tuple<string, bool> FindOrCreateSentence(string content, int mark);
 
-        Tuple<string, bool> FindOrCreateParagraph(string storedText, int mark);
+        Tuple<string, bool> FindOrCreateParagraph(string storedText, int mark, bool deletedParagraph = false);
 
         void SetDisplayInner(string name, string displayInner);
 

@@ -181,6 +181,7 @@ namespace WordAddIn1
         private static HashSet<string> _readOccupiedTableIds;
         private static List<string> _readWordAssignedIds;
         private static int _readTableEmitIndex;
+        private static int _deletionDepth;
 
         private static void LogExtractVerbose(string message)
         {
@@ -1382,45 +1383,7 @@ namespace WordAddIn1
         }
 
         /// <summary>
-        /// 同 w:p 内：已有会读入的正文（w:ins / w:r 等）且其后仍有 w:del 时，段末不应追加 \r。
-        /// del 被跳过后，¶ 若加在 ins 文字后会导致映射误带 ^p（与「文字+图」段内后继检测同类）。
-        /// </summary>
-        private static bool ParagraphHasReadableContentBeforeDeletionInSameParagraph(XElement paraElement, XNamespace w)
-        {
-            if (paraElement == null)
-            {
-                return false;
-            }
-
-            bool seenReadable = false;
-            foreach (var child in paraElement.Elements())
-            {
-                if (IsRevisionDeletion(child, w))
-                {
-                    return seenReadable;
-                }
-
-                if (IsRevisionInsertion(child, w))
-                {
-                    seenReadable = true;
-                    continue;
-                }
-
-                string localName = child.Name.LocalName;
-                if (child.Name == w + "r" || child.Name == w + "hyperlink"
-                    || child.Name == w + "drawing" || child.Name == w + "pict"
-                    || localName == "AlternateContent")
-                {
-                    seenReadable = true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// 段落仅含 w:del（及 pPr 等），读入后 paraContent 为空时，不应再追加 \r。
-        /// 否则幽灵段界会挂在上一段末句（如 S_0006i）上。
+        /// 段落仅含 w:del（及 pPr 等）。这种空段仍占一个段号，正文记成空的删除标记，编号时用 D_。
         /// </summary>
         private static bool ShouldSuppressEmptyDeletionOnlyParagraphR(XElement paraElement, XNamespace w)
         {
@@ -1688,6 +1651,93 @@ namespace WordAddIn1
             }
         }
 
+        private static void AppendDeletedRun(
+            XElement el,
+            XNamespace w,
+            StringBuilder textBuffer,
+            StringBuilder output,
+            HashSet<XElement> emittedDrawings,
+            List<string> orderLog,
+            string logName)
+        {
+            if (el == null)
+            {
+                return;
+            }
+
+            if (DeletionContainsParagraph(el, w))
+            {
+                _deletionDepth++;
+                try
+                {
+                    ProcessParagraphNodesInOrder(el.Nodes(), w, textBuffer, output, emittedDrawings, orderLog);
+                }
+                finally
+                {
+                    _deletionDepth--;
+                }
+
+                orderLog.Add(logName + "_paras");
+                return;
+            }
+
+            string inner = ReadDeletedPlainText(el, w);
+            if (inner.Length == 0)
+            {
+                orderLog.Add(logName + "_empty");
+                return;
+            }
+
+            OpenTocResult(textBuffer);
+            string escaped = EscapeDeletedText(inner);
+            textBuffer.Append(_deletionDepth > 0
+                ? escaped
+                : WordAddIn1.DocumentMapping.DeletionMark.Wrap(escaped));
+            orderLog.Add(logName);
+        }
+
+        private static bool DeletionContainsParagraph(XElement del, XNamespace w)
+        {
+            return del != null && del.Descendants(w + "p").Any();
+        }
+
+        private static string ReadDeletedPlainText(XElement del, XNamespace w)
+        {
+            if (del == null)
+            {
+                return "";
+            }
+
+            var sb = new StringBuilder();
+            foreach (var el in del.Descendants())
+            {
+                if (el.Name == w + "delText" || el.Name == w + "t")
+                {
+                    sb.Append(el.Value ?? "");
+                }
+                else if (el.Name == w + "tab")
+                {
+                    sb.Append('\t');
+                }
+                else if (el.Name == w + "ptab")
+                {
+                    sb.Append('0');
+                }
+                else if (el.Name == w + "br")
+                {
+                    sb.Append(IsPageBreakBr(el, w) ? "\f" : "\n");
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private static string EscapeDeletedText(string inner)
+        {
+            return FormFeedText.EscapeInXmlText(
+                System.Security.SecurityElement.Escape(inner ?? ""));
+        }
+
         private static void ProcessParagraphNodesInOrder(
             IEnumerable<XNode> nodes,
             XNamespace w,
@@ -1796,7 +1846,7 @@ namespace WordAddIn1
                 }
                 else if (IsRevisionDeletion(el, w))
                 {
-                    orderLog.Add("del_skip");
+                    AppendDeletedRun(el, w, textBuffer, output, emittedDrawings, orderLog, "del");
                 }
                 else
                 {
@@ -1877,7 +1927,7 @@ namespace WordAddIn1
                 }
                 else if (IsRevisionDeletion(child, w))
                 {
-                    orderLog.Add("p:del_skip");
+                    AppendDeletedRun(child, w, textBuffer, output, emittedDrawings, orderLog, "p:del");
                 }
                 else if (!localName.EndsWith("Pr"))
                 {
@@ -1944,25 +1994,29 @@ namespace WordAddIn1
                             }
                         }
 
-                        bool suppressTrailingR = ParagraphHasReadableContentBeforeDeletionInSameParagraph(child, w);
-                        if (suppressTrailingR && !string.IsNullOrEmpty(paraContent))
+                        if (_deletionDepth > 0)
                         {
-                            EasyWriteDiagnostics.LogDocumentExtractVerbose(
-                                "[WordReader][revision] 同段 ins 后有 w:del，段末不追加 \\r");
+                            if (string.IsNullOrEmpty(paraContent))
+                            {
+                                paraContent = WordAddIn1.DocumentMapping.DeletionMark.Wrap("");
+                            }
+                            else if (!WordAddIn1.DocumentMapping.DeletionMark.IsWholeParagraph(paraContent))
+                            {
+                                paraContent = WordAddIn1.DocumentMapping.DeletionMark.Wrap(paraContent);
+                            }
                         }
 
-                        bool skipEmptyParagraphR = string.IsNullOrEmpty(paraContent)
+                        bool deletionOnlyEmpty = string.IsNullOrEmpty(paraContent)
                             && ShouldSuppressEmptyDeletionOnlyParagraphR(child, w);
-                        if (skipEmptyParagraphR)
+                        if (deletionOnlyEmpty)
                         {
-                            System.Diagnostics.Debug.WriteLine(
-                                "[WordReader][revision] 仅含 w:del 的段落读入为空，不追加 \\r");
+                            paraContent = WordAddIn1.DocumentMapping.DeletionMark.Wrap("");
                         }
 
                         bool skipLayoutOnlyParagraphR = string.IsNullOrEmpty(paraContent)
                             && ShouldSuppressLayoutOnlyParagraphR(child, w);
 
-                        bool skipStamp = skipEmptyParagraphR || skipLayoutOnlyParagraphR;
+                        bool skipStamp = skipLayoutOnlyParagraphR;
                         if (!skipStamp && _autonum != null)
                         {
                             string mark = _autonum.TryFormat(child);
@@ -1974,8 +2028,8 @@ namespace WordAddIn1
 
                         int localStart = result.Length;
                         AppendParagraphToResult(
-                            ref result, paraContent, hasChart, suppressTrailingR,
-                            skipEmptyParagraphR || skipLayoutOnlyParagraphR);
+                            ref result, paraContent, hasChart, false,
+                            skipLayoutOnlyParagraphR);
                         NoteMappedParagraph(child, localStart, result.Length);
                     }
                     // 处理表格 w:tbl
@@ -2028,8 +2082,30 @@ namespace WordAddIn1
                     }
                     else if (IsRevisionDeletion(child, w))
                     {
-                        System.Diagnostics.Debug.WriteLine(
-                            $"[WordReader][revision] skip block {child.Name.LocalName}");
+                        if (DeletionContainsParagraph(child, w))
+                        {
+                            _deletionDepth++;
+                            try
+                            {
+                                int savedOrigin = _paragraphMapOrigin;
+                                _paragraphMapOrigin = savedOrigin + result.Length;
+                                result += ProcessElementRecursive(
+                                    child, w, document, docPath, imageSaveDir, fileHash);
+                                _paragraphMapOrigin = savedOrigin;
+                            }
+                            finally
+                            {
+                                _deletionDepth--;
+                            }
+                        }
+                        else
+                        {
+                            string inner = ReadDeletedPlainText(child, w);
+                            if (inner.Length > 0)
+                            {
+                                result += WordAddIn1.DocumentMapping.DeletionMark.Wrap(EscapeDeletedText(inner));
+                            }
+                        }
                     }
                     // 其他元素（如属性元素），跳过
                     else

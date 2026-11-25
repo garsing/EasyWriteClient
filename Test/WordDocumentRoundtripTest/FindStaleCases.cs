@@ -2855,18 +2855,22 @@ namespace WordDocumentRoundtripTest
                         + " " + QuoteSpecial(Peek(hardware.Marked, 0, 42)));
                 }
 
+                bool productSplit = string.IsNullOrEmpty(gluedCode);
                 Console.WriteLine("    试读 段=" + slots.Count
                     + " 可见=" + visible
                     + " 隐藏=" + hidden
                     + " 输出漏藏=" + leaked
-                    + " 输出缺段=" + absent);
+                    + " 输出缺段=" + absent
+                    + " 产品分开=" + (productSplit ? "是" : "否"));
                 Console.Out.Flush();
                 bool ok = slots.Count == nPara
                     && hidden + visible == nPara
                     && leaked == 0
                     && absent == 0
                     && mismatch == 0
-                    && hardwareSplit;
+                    && hardwareSplit
+                    && productSplit
+                    && walkEnds == nPara;
                 Ok(run, "fs-p-map", ok,
                     "试读=" + slots.Count + "/" + nPara
                     + " 可见=" + visible

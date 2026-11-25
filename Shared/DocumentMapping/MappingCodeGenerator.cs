@@ -4,6 +4,7 @@ namespace WordAddIn1.DocumentMapping
     {
         public static string GenerateSentenceName(int index) => GenerateCode("S_", index);
         public static string GenerateParagraphName(int index) => GenerateCode("P_", index);
+        public static string GenerateDeletedParagraphName(int index) => GenerateCode("D_", index);
 
         private static string GenerateCode(string prefix, int index)
         {

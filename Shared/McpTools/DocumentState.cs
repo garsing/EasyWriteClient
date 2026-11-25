@@ -259,6 +259,16 @@ namespace WordAddIn1
 
         private static string GenerateNextParagraphName()
         {
+            return GenerateNextMarkedParagraphName("P_");
+        }
+
+        private static string GenerateNextDeletedParagraphName()
+        {
+            return GenerateNextMarkedParagraphName("D_");
+        }
+
+        private static string GenerateNextMarkedParagraphName(string prefix)
+        {
             string name = "";
             int index = Session.NextParagraphNameIndex++;
 
@@ -284,13 +294,13 @@ namespace WordAddIn1
                 index /= 62;
             }
 
-            return "P_" + name;
+            return prefix + name;
         }
 
-        public static string FindOrCreateParagraphName(string storedText, int mark = 0)
+        public static string FindOrCreateParagraphName(string storedText, int mark = 0, bool deletedParagraph = false)
         {
             string stored = storedText ?? "";
-            string contentHash = GenerateContentHash(stored);
+            string contentHash = GenerateContentHash((deletedParagraph ? "D:" : "P:") + stored);
 
             foreach (var mapping in Session.ParagraphNameMapping)
             {
@@ -309,7 +319,9 @@ namespace WordAddIn1
                 }
             }
 
-            string newName = GenerateNextParagraphName();
+            string newName = deletedParagraph
+                ? GenerateNextDeletedParagraphName()
+                : GenerateNextParagraphName();
             Session.ParagraphNameMapping.Add(new List<string> { newName, contentHash, stored, mark.ToString() });
             return newName;
         }

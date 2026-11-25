@@ -253,8 +253,9 @@ namespace WordAddIn1.DocumentMapping
             foreach (ParagraphBlock block in SplitTextByParagraphs.Split(segText))
             {
                 string tagged = block.StoredText;
-                string stored = AutonumConvert.StripTags(tagged);
-                var pPair = store.FindOrCreateParagraph(stored, segMark);
+                string stored = DeletionMark.StripTags(AutonumConvert.StripTags(tagged));
+                bool deletedParagraph = DeletionMark.IsWholeParagraph(tagged);
+                var pPair = store.FindOrCreateParagraph(stored, segMark, deletedParagraph);
                 string pName = pPair.Item1;
                 result.ParagraphInners.Add(tagged ?? "");
                 RememberDisplayInner(store, pName, tagged);
@@ -274,7 +275,7 @@ namespace WordAddIn1.DocumentMapping
                 }
 
                 int sentencePara = FindParagraphIndexAtOffset(paragraphRanges, sentenceOffset);
-                string storedSentence = AutonumConvert.StripTags(sentenceContent);
+                string storedSentence = DeletionMark.StripTags(AutonumConvert.StripTags(sentenceContent));
                 var sPair = store.FindOrCreateSentence(storedSentence, segMark);
                 string sName = sPair.Item1;
                 RememberDisplayInner(store, sName, sentenceContent);
@@ -309,7 +310,7 @@ namespace WordAddIn1.DocumentMapping
                 }
             }
 
-            int storyLen = AutonumConvert.StripTags(segText).Length;
+            int storyLen = DeletionMark.StripTags(AutonumConvert.StripTags(segText)).Length;
             if (EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentMapping)
                 && (paragraphOffset != storyLen || sentenceOffset != storyLen))
             {

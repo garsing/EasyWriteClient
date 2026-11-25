@@ -71,7 +71,7 @@ namespace WordAddIn1.DocumentMapping
             IReadOnlyDictionary<string, string> nameToParagraphContent,
             IReadOnlyList<IReadOnlyList<string>> occurrenceInners = null)
         {
-            return BuildCore(nonSegs, segsParagraphNames, nameToParagraphContent, occurrenceInners);
+            return BuildCore(nonSegs, segsParagraphNames, nameToParagraphContent, occurrenceInners, false);
         }
 
         public static string BuildAgent(
@@ -81,14 +81,15 @@ namespace WordAddIn1.DocumentMapping
             IReadOnlyList<IReadOnlyList<string>> occurrenceInners = null)
         {
             return WordAddIn1.TocFieldStamp.CollapseMarked(
-                Build(nonSegs, segsParagraphNames, nameToParagraphContent, occurrenceInners));
+                BuildCore(nonSegs, segsParagraphNames, nameToParagraphContent, occurrenceInners, true));
         }
 
         private static string BuildCore(
             IReadOnlyList<string> nonSegs,
             IReadOnlyList<IReadOnlyList<string>> segsParagraphNames,
             IReadOnlyDictionary<string, string> nameToParagraphContent,
-            IReadOnlyList<IReadOnlyList<string>> occurrenceInners)
+            IReadOnlyList<IReadOnlyList<string>> occurrenceInners,
+            bool hideDeletedParagraphs)
         {
             var displayParts = new List<string>();
             List<List<string>> publicSegs = BuildPublicSegs(segsParagraphNames);
@@ -124,6 +125,12 @@ namespace WordAddIn1.DocumentMapping
 
                     paragraphContent = paragraphContent ?? "";
                     string publicCode = publicSegs[segIdx][i];
+                    if (hideDeletedParagraphs
+                        && publicCode.StartsWith("D_", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
                     segDisplayParts.Add($"[{publicCode} start]{paragraphContent}[{publicCode} end]");
                 }
 

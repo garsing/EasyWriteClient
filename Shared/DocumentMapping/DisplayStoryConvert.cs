@@ -19,9 +19,9 @@ namespace WordAddIn1.DocumentMapping
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex CodeStart = new Regex(
-            @"\[(?:P|S)_[^\]]+?(?:-start| start)[^\]]*\]", RegexOptions.Compiled);
+            @"\[(?:P|S|D)_[^\]]+?(?:-start| start)[^\]]*\]", RegexOptions.Compiled);
         private static readonly Regex CodeEnd = new Regex(
-            @"\[(?:P|S)_[^\]]+?(?:-end| end)\]", RegexOptions.Compiled);
+            @"\[(?:P|S|D)_[^\]]+?(?:-end| end)\]", RegexOptions.Compiled);
         private static readonly Regex InTable = new Regex(
             @"\[in_table=[^\]]+\]", RegexOptions.Compiled);
         private static readonly Regex Image = new Regex(
@@ -71,6 +71,7 @@ namespace WordAddIn1.DocumentMapping
             s = Chart.Replace(s, "");
             s = Image.Replace(s, "");
             s = AutonumConvert.StripTags(s);
+            s = DeletionMark.StripTags(s);
             return FormFeedText.UnescapeToChar12(s);
         }
 
@@ -103,6 +104,7 @@ namespace WordAddIn1.DocumentMapping
             s = Chart.Replace(s, "");
             s = Image.Replace(s, "");
             s = AutonumConvert.StripTags(s);
+            s = DeletionMark.StripTags(s);
             s = FormFeedText.UnescapeToChar12(s);
             return s.Replace("\n", "\x0B");
         }
