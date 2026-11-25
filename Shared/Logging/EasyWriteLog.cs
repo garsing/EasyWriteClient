@@ -209,25 +209,21 @@ namespace WordAddIn1
         {
             public override void Write(string message)
             {
-                if (string.IsNullOrEmpty(message))
-                {
-                    return;
-                }
-
-                lock (Sync)
-                {
-                    if (_writer == null)
-                    {
-                        return;
-                    }
-
-                    _writer.Write($"{DateTime.Now:HH:mm:ss.fff} {message}");
-                }
+                AppendCategorized(message, line: false);
             }
 
             public override void WriteLine(string message)
             {
-                if (string.IsNullOrEmpty(message))
+                AppendCategorized(message, line: true);
+            }
+
+            /// <summary>
+            /// 只落 EasyWriteDiagnostics.Log 打出的 [debug:类别]。
+            /// 裸 Debug.WriteLine 不进会话文件。
+            /// </summary>
+            private static void AppendCategorized(string message, bool line)
+            {
+                if (string.IsNullOrEmpty(message) || message.IndexOf("[debug:", StringComparison.Ordinal) < 0)
                 {
                     return;
                 }
@@ -239,7 +235,14 @@ namespace WordAddIn1
                         return;
                     }
 
-                    _writer.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {message}");
+                    if (line)
+                    {
+                        _writer.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {message}");
+                    }
+                    else
+                    {
+                        _writer.Write($"{DateTime.Now:HH:mm:ss.fff} {message}");
+                    }
                 }
             }
         }

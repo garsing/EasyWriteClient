@@ -704,19 +704,33 @@ namespace WordAddIn1
             allHeadings = new List<Dictionary<string, object>>();
             bodyLines = new List<Dictionary<string, object>>();
 
-            Debug.WriteLine("");
-            Debug.WriteLine("========== [HeadingRecognizer] 经去标签与 </td>/</th> 前补 \\r 后，按 Regex.Split(@\"\\r\\n|\\r|\\n\") 分割 ==========");
-            Debug.WriteLine($"分割段总数: {lines.Length}（含空段；\\r\\n 与 \\r、\\n 均为分隔符）");
+            bool logLines = EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract);
+            if (logLines)
+            {
+                EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, "");
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentExtract,
+                    "========== [HeadingRecognizer] 经去标签与 </td>/</th> 前补 \\r 后，按 Regex.Split(@\"\\r\\n|\\r|\\n\") 分割 ==========");
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentExtract,
+                    $"分割段总数: {lines.Length}（含空段；\\r\\n 与 \\r、\\n 均为分隔符）");
+            }
 
             for (int lineNum = 0; lineNum < lines.Length; lineNum++)
             {
                 string line = lines[lineNum];
                 string trimmed = line.Trim();
-                string escaped = TextUtils.EscapeNewlinesForDb(line);
+                string escaped = logLines ? TextUtils.EscapeNewlinesForDb(line) : null;
 
                 if (string.IsNullOrEmpty(trimmed))
                 {
-                    Debug.WriteLine($"  seg#{lineNum + 1,4}  len={line.Length,-5}  (空段，跳过)  |  {escaped}");
+                    if (logLines)
+                    {
+                        EasyWriteDiagnostics.Log(
+                            DebugCategory.DocumentExtract,
+                            $"  seg#{lineNum + 1,4}  len={line.Length,-5}  (空段，跳过)  |  {escaped}");
+                    }
+
                     continue;
                 }
 
@@ -738,7 +752,12 @@ namespace WordAddIn1
                         { "subtype", headingType },
                         { "detailed_subtype", detailedSubtype }
                     });
-                    Debug.WriteLine($"  seg#{lineNum + 1,4}  len={line.Length,-5}  【标题】 {langType}/{headingType}  detailed={detailedSubtype}  |  {escaped}");
+                    if (logLines)
+                    {
+                        EasyWriteDiagnostics.Log(
+                            DebugCategory.DocumentExtract,
+                            $"  seg#{lineNum + 1,4}  len={line.Length,-5}  【标题】 {langType}/{headingType}  detailed={detailedSubtype}  |  {escaped}");
+                    }
                 }
                 else
                 {
@@ -748,12 +767,22 @@ namespace WordAddIn1
                         { "text", trimmed },
                         { "line", lineNum + 1 }
                     });
-                    Debug.WriteLine($"  seg#{lineNum + 1,4}  len={line.Length,-5}  【正文】  |  {escaped}");
+                    if (logLines)
+                    {
+                        EasyWriteDiagnostics.Log(
+                            DebugCategory.DocumentExtract,
+                            $"  seg#{lineNum + 1,4}  len={line.Length,-5}  【正文】  |  {escaped}");
+                    }
                 }
             }
 
-            Debug.WriteLine($"========== [HeadingRecognizer] 分割结束：标题行 {allHeadings.Count}，正文行 {bodyLines.Count} ==========");
-            Debug.WriteLine("");
+            if (logLines)
+            {
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentExtract,
+                    $"========== [HeadingRecognizer] 分割结束：标题行 {allHeadings.Count}，正文行 {bodyLines.Count} ==========");
+                EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, "");
+            }
         }
 
         private Dictionary<string, List<Dictionary<string, object>>> ApplyLevelAndGroupHeadingsByLanguage(List<Dictionary<string, object>> allHeadings)
@@ -852,9 +881,14 @@ namespace WordAddIn1
         /// <param name="groupBySubtype">是否按子类型分组显示</param>
         public void PrintHeadings(Dictionary<string, List<Dictionary<string, object>>> headings, bool groupBySubtype = false)
         {
+            if (!EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract))
+            {
+                return;
+            }
+
             if (headings == null || headings.Count == 0)
             {
-                System.Diagnostics.Debug.WriteLine("未识别到任何标题");
+                EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, "未识别到任何标题");
                 return;
             }
             
@@ -869,8 +903,8 @@ namespace WordAddIn1
                 {
                     var headingList = headings[subtype];
                     string description = GetSubtypeDescription(subtype);
-                    System.Diagnostics.Debug.WriteLine($"\n【{description}】({headingList.Count}个)");
-                    System.Diagnostics.Debug.WriteLine(new string('-', 60));
+                    EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, $"\n【{description}】({headingList.Count}个)");
+                    EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, new string('-', 60));
                     
                     foreach (var heading in headingList)
                     {
@@ -878,7 +912,7 @@ namespace WordAddIn1
                         string level = heading.ContainsKey("level") ? heading["level"]?.ToString() ?? "" : "";
                         string levelDesc = GetLevelDescription(level);
                         string text = heading.ContainsKey("text") ? heading["text"]?.ToString() ?? "" : "";
-                        System.Diagnostics.Debug.WriteLine($"  行{line,4} [{level,-12} ({levelDesc})] {text}");
+                        EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, $"  行{line,4} [{level,-12} ({levelDesc})] {text}");
                     }
                 }
             }
@@ -888,8 +922,8 @@ namespace WordAddIn1
                 {
                     string langType = kvp.Key;
                     var headingList = kvp.Value;
-                    System.Diagnostics.Debug.WriteLine($"\n【{langType.ToUpper()}标题】({headingList.Count}个)");
-                    System.Diagnostics.Debug.WriteLine(new string('-', 60));
+                    EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, $"\n【{langType.ToUpper()}标题】({headingList.Count}个)");
+                    EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, new string('-', 60));
                     
                     foreach (var heading in headingList)
                     {
@@ -897,7 +931,7 @@ namespace WordAddIn1
                         string level = heading.ContainsKey("level") ? heading["level"]?.ToString() ?? "" : "";
                         string levelDesc = GetLevelDescription(level);
                         string text = heading.ContainsKey("text") ? heading["text"]?.ToString() ?? "" : "";
-                        System.Diagnostics.Debug.WriteLine($"  行{line,4} [{level,-12} ({levelDesc})] {text}");
+                        EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, $"  行{line,4} [{level,-12} ({levelDesc})] {text}");
                     }
                 }
             }

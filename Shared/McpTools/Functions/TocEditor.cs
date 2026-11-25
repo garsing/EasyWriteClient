@@ -10,24 +10,16 @@ namespace WordAddIn1
 {
     internal static class TocFormatTrace
     {
-        private static readonly object Gate = new object();
+        internal static bool On => EasyWriteDiagnostics.IsEnabled(DebugCategory.Misc);
 
         internal static void Write(string message)
         {
-            string line = DateTime.Now.ToString("HH:mm:ss.fff ") + (message ?? "");
-            System.Diagnostics.Debug.WriteLine("[toc-format] " + line);
-            try
+            if (!On)
             {
-                lock (Gate)
-                {
-                    System.IO.File.AppendAllText(
-                        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ew-toc-format.log"),
-                        line + Environment.NewLine);
-                }
+                return;
             }
-            catch (Exception)
-            {
-            }
+
+            EasyWriteDiagnostics.Log(DebugCategory.Misc, "[toc-format] " + (message ?? ""));
         }
     }
 
@@ -612,7 +604,7 @@ namespace WordAddIn1
                 }
 
                 WriteLevel(paragraph.Range, format, warnings);
-                if (format.Font.ContainsKey("reflection"))
+                if (format.Font.ContainsKey("reflection") && TocFormatTrace.On)
                 {
                     TocFormatTrace.Write("after WriteLevel Reflection.Type=" + ReadReflectionType(paragraph.Range));
                 }
@@ -731,7 +723,7 @@ namespace WordAddIn1
                     }
                 }
 
-                if (snapshot.ContainsKey("reflection"))
+                if (snapshot.ContainsKey("reflection") && TocFormatTrace.On)
                 {
                     TocFormatTrace.Write("after ApplySnapshot Reflection.Type=" + ReadReflectionType(range));
                 }
@@ -1147,6 +1139,11 @@ namespace WordAddIn1
 
         private static void LogTitleSpot(string tag, Word.Document doc, Word.Field field)
         {
+            if (!TocFormatTrace.On)
+            {
+                return;
+            }
+
             try
             {
                 int code = field == null ? -1 : field.Code.Start;

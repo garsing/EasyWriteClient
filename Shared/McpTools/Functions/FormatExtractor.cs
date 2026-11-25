@@ -15,6 +15,11 @@ namespace WordAddIn1
         public const int MaxHeadingSamplesPerSubtype = 5;
         public const int MaxSamplesPerSubtypeInJson = 3;
 
+        private static void Dbg(string message)
+        {
+            EasyWriteDiagnostics.Log(DebugCategory.DocumentExtract, message);
+        }
+
         /// <summary>
         /// 将 detailed_subtype 格式映射写入 DocumentState（句子级标题映射清空），并写入按原文顺序的标题↔类型列表。
         /// </summary>
@@ -38,15 +43,20 @@ namespace WordAddIn1
         /// </summary>
         private static void DebugPrintRecognizedHeadingsMapping(List<Dictionary<string, object>> headingsOrdered)
         {
-            System.Diagnostics.Debug.WriteLine("");
-            System.Diagnostics.Debug.WriteLine("==========================================");
-            System.Diagnostics.Debug.WriteLine($"[FormatExtractor][标题映射] 已写入 DocumentState，共 {headingsOrdered?.Count ?? 0} 条（按原文行序）");
-            System.Diagnostics.Debug.WriteLine("==========================================");
+            if (!EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract))
+            {
+                return;
+            }
+
+            Dbg("");
+            Dbg("==========================================");
+            Dbg($"[FormatExtractor][标题映射] 已写入 DocumentState，共 {headingsOrdered?.Count ?? 0} 条（按原文行序）");
+            Dbg("==========================================");
             if (headingsOrdered == null || headingsOrdered.Count == 0)
             {
-                System.Diagnostics.Debug.WriteLine("[FormatExtractor][标题映射] —— 无标题 ——");
-                System.Diagnostics.Debug.WriteLine("==========================================");
-                System.Diagnostics.Debug.WriteLine("");
+                Dbg("[FormatExtractor][标题映射] —— 无标题 ——");
+                Dbg("==========================================");
+                Dbg("");
                 return;
             }
 
@@ -65,13 +75,13 @@ namespace WordAddIn1
                     preview = preview.Substring(0, 117) + "...";
                 }
 
-                System.Diagnostics.Debug.WriteLine(
+                Dbg(
                     $"[FormatExtractor][标题映射]  #{i + 1,4}  line={lineNum,-5}  subtype={sub,-12}  detailed_subtype={dst,-36}  lang={lang,-10}  level={lv,-12}  text={preview}");
             }
 
-            System.Diagnostics.Debug.WriteLine("[FormatExtractor][标题映射] —— 列表结束 ——");
-            System.Diagnostics.Debug.WriteLine("==========================================");
-            System.Diagnostics.Debug.WriteLine("");
+            Dbg("[FormatExtractor][标题映射] —— 列表结束 ——");
+            Dbg("==========================================");
+            Dbg("");
         }
 
         /// <summary>
@@ -116,12 +126,17 @@ namespace WordAddIn1
         /// </summary>
         private static void ConsolePrintHeadingsInDocumentOrder(DocumentLineClassificationResult classification, string documentLabel)
         {
+            if (!EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract))
+            {
+                return;
+            }
+
             List<Dictionary<string, object>> flat = FlattenHeadingsInDocumentOrder(classification);
 
-            System.Diagnostics.Debug.WriteLine("");
-            System.Diagnostics.Debug.WriteLine("==========================================");
-            System.Diagnostics.Debug.WriteLine($"[FormatExtractor] 识别标题共 {flat.Count} 条（按原文行序），文档: {documentLabel ?? ""}");
-            System.Diagnostics.Debug.WriteLine("==========================================");
+            Dbg("");
+            Dbg("==========================================");
+            Dbg($"[FormatExtractor] 识别标题共 {flat.Count} 条（按原文行序），文档: {documentLabel ?? ""}");
+            Dbg("==========================================");
             for (int i = 0; i < flat.Count; i++)
             {
                 Dictionary<string, object> h = flat[i];
@@ -136,13 +151,13 @@ namespace WordAddIn1
                     preview = preview.Substring(0, 117) + "...";
                 }
 
-                System.Diagnostics.Debug.WriteLine(
+                Dbg(
                     $"  #{i + 1,4}  line={lineNum,-5}  level={lv,-12}  lang={lang,-10}  detailed_subtype={dst,-40}  text={preview}");
             }
 
-            System.Diagnostics.Debug.WriteLine("[FormatExtractor] —— 标题列表结束 ——");
-            System.Diagnostics.Debug.WriteLine("==========================================");
-            System.Diagnostics.Debug.WriteLine("");
+            Dbg("[FormatExtractor] —— 标题列表结束 ——");
+            Dbg("==========================================");
+            Dbg("");
         }
 
         /// <summary>
@@ -150,15 +165,15 @@ namespace WordAddIn1
         /// </summary>
         private static void DebugWriteAllRecognizedHeadings(DocumentLineClassificationResult classification)
         {
-            if (classification == null)
+            if (classification == null || !EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract))
             {
                 return;
             }
 
             List<Dictionary<string, object>> flat = FlattenHeadingsInDocumentOrder(classification);
 
-            System.Diagnostics.Debug.WriteLine("[步骤3][全部标题] ==========================================");
-                System.Diagnostics.Debug.WriteLine($"[步骤3][全部标题] 共 {flat.Count} 条（按 readText 按 \\r\\n|\\r|\\n 切行后的行号排序）");
+            Dbg("[步骤3][全部标题] ==========================================");
+                Dbg($"[步骤3][全部标题] 共 {flat.Count} 条（按 readText 按 \\r\\n|\\r|\\n 切行后的行号排序）");
             for (int i = 0; i < flat.Count; i++)
             {
                 Dictionary<string, object> h = flat[i];
@@ -169,11 +184,11 @@ namespace WordAddIn1
                 string level = h.ContainsKey("level") ? h["level"]?.ToString() ?? "" : "";
                 string rawText = h.ContainsKey("text") ? h["text"]?.ToString() ?? "" : "";
                 string textEsc = TextUtils.EscapeNewlinesForDb(rawText);
-                System.Diagnostics.Debug.WriteLine(
+                Dbg(
                     $"[步骤3][全部标题] #{i + 1,4}  line={lineNum,-4}  lang={lang,-10}  subtype={subtype,-12}  detailed_subtype={dst,-32}  level={level,-10}  text={textEsc}");
             }
 
-            System.Diagnostics.Debug.WriteLine("[步骤3][全部标题] ==========================================");
+            Dbg("[步骤3][全部标题] ==========================================");
         }
 
         /// <summary>
@@ -206,22 +221,22 @@ namespace WordAddIn1
             step3StartTime.Stop();
 
             int headingCount = classification.HeadingsByLanguage.Values.Sum(l => l.Count);
-            System.Diagnostics.Debug.WriteLine($"[步骤3] ✅ 按行分类完成：标题 {headingCount} 行，正文候选行 {classification.BodyLines.Count} 行，耗时: {step3StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤3] ✅ 按行分类完成：标题 {headingCount} 行，正文候选行 {classification.BodyLines.Count} 行，耗时: {step3StartTime.ElapsedMilliseconds}ms");
             DebugWriteAllRecognizedHeadings(classification);
             ConsolePrintHeadingsInDocumentOrder(classification, string.IsNullOrEmpty(doc.Name) ? "未命名文档" : doc.Name);
 
             // 第五步：提取每个detailed_subtype的格式并计算众数
-            System.Diagnostics.Debug.WriteLine("[步骤5] 提取每个detailed_subtype的格式并计算众数...");
+            Dbg("[步骤5] 提取每个detailed_subtype的格式并计算众数...");
             var step5StartTime = System.Diagnostics.Stopwatch.StartNew();
             
             // 5.0: 先提取正文格式（非标题行随机抽样）
             var step50StartTime = System.Diagnostics.Stopwatch.StartNew();
-            System.Diagnostics.Debug.WriteLine("[步骤5.0] 提取正文格式...");
+            Dbg("[步骤5.0] 提取正文格式...");
             List<Dictionary<string, object>> bodyFormats = new List<Dictionary<string, object>>();
             
             if (classification.BodyLines.Count > 0)
             {
-                System.Diagnostics.Debug.WriteLine($"[步骤5.0] 正文候选行 {classification.BodyLines.Count}，随机抽样至多 10 行");
+                Dbg($"[步骤5.0] 正文候选行 {classification.BodyLines.Count}，随机抽样至多 10 行");
                 
                 var randomBody = new Random();
                 var sampledBodyLines = classification.BodyLines.OrderBy(_ => randomBody.Next()).Take(Math.Min(MaxBodySamplesForFormat, classification.BodyLines.Count)).ToList();
@@ -255,7 +270,7 @@ namespace WordAddIn1
                     bodyFormats.AddRange(foundFormats);
                 }
                 
-                System.Diagnostics.Debug.WriteLine(
+                Dbg(
                     $"[步骤5.0]   正文抽样 {sampledBodyLines.Count} 行：空文本跳过 {bodySampleSkippedEmpty}，实际参与查找 {bodySampleSearched} 行；" +
                     $"其中至少命中 1 处 {bodySampleLinesHit} 行，未命中 {bodySampleLinesMiss} 行；文档命中合计 {bodyFormats.Count} 个 Range（即格式样本数）");
             }
@@ -263,11 +278,11 @@ namespace WordAddIn1
             // 计算正文格式的众数
             Dictionary<string, object> bodyModeFormat = bodyFormats.Count > 0 ? CalculateModeFormat(bodyFormats) : new Dictionary<string, object>();
             step50StartTime.Stop();
-            System.Diagnostics.Debug.WriteLine($"[步骤5.0] ✅ 正文格式提取完成，耗时: {step50StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤5.0] ✅ 正文格式提取完成，耗时: {step50StartTime.ElapsedMilliseconds}ms");
             
             // 5.1: 为所有可能的标题类型生成默认格式
             var step51StartTime = System.Diagnostics.Stopwatch.StartNew();
-            System.Diagnostics.Debug.WriteLine("[步骤5.1] 为所有可能的标题类型生成默认格式...");
+            Dbg("[步骤5.1] 为所有可能的标题类型生成默认格式...");
             Dictionary<string, Dictionary<string, object>> defaultFormatsBySubtype = new Dictionary<string, Dictionary<string, object>>();
             List<string> allPossibleSubtypes = GetAllPossibleDetailedSubtypes();
             
@@ -277,7 +292,7 @@ namespace WordAddIn1
                 defaultFormatsBySubtype[detailedSubtype] = defaultFormat;
             }
             step51StartTime.Stop();
-            System.Diagnostics.Debug.WriteLine($"[步骤5.1] ✅ 为 {allPossibleSubtypes.Count} 个标题类型生成了默认格式，耗时: {step51StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤5.1] ✅ 为 {allPossibleSubtypes.Count} 个标题类型生成了默认格式，耗时: {step51StartTime.ElapsedMilliseconds}ms");
             
             // 5.2: 按 detailed_subtype 分组（行级标题，合成键仅用于抽样）
             var step52StartTime = System.Diagnostics.Stopwatch.StartNew();
@@ -306,7 +321,7 @@ namespace WordAddIn1
                 }
             }
             step52StartTime.Stop();
-            System.Diagnostics.Debug.WriteLine($"[步骤5.2] ✅ 找到 {sentencesByDetailedSubtype.Count} 个有标题行对应的 detailed_subtype，耗时: {step52StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤5.2] ✅ 找到 {sentencesByDetailedSubtype.Count} 个有标题行对应的 detailed_subtype，耗时: {step52StartTime.ElapsedMilliseconds}ms");
             
             // 5.3: 提取格式（标题类型抽样5个）
             var step53StartTime = System.Diagnostics.Stopwatch.StartNew();
@@ -323,11 +338,11 @@ namespace WordAddIn1
                 List<KeyValuePair<string, Dictionary<string, object>>> sentencesWithName = kvp.Value;
                 
                 var subtypeStartTime = System.Diagnostics.Stopwatch.StartNew();
-                System.Diagnostics.Debug.WriteLine($"[步骤5.3] 处理 detailed_subtype: {detailedSubtype}，包含 {sentencesWithName.Count} 个标题行，随机抽样至多 5 个");
+                Dbg($"[步骤5.3] 处理 detailed_subtype: {detailedSubtype}，包含 {sentencesWithName.Count} 个标题行，随机抽样至多 5 个");
                 
                 List<KeyValuePair<string, Dictionary<string, object>>> sentencesToSample = sentencesWithName;
                 
-                System.Diagnostics.Debug.WriteLine($"[步骤5.3]   待抽样 {sentencesToSample.Count} 个标题行");
+                Dbg($"[步骤5.3]   待抽样 {sentencesToSample.Count} 个标题行");
                 
                 List<Dictionary<string, object>> formatsForThisSubtype = new List<Dictionary<string, object>>();
                 
@@ -357,11 +372,11 @@ namespace WordAddIn1
                 if (formatsForThisSubtype.Count > 0)
                 {
                     formatListBySubtype[detailedSubtype] = formatsForThisSubtype;
-                    System.Diagnostics.Debug.WriteLine($"[步骤5.3]   detailed_subtype {detailedSubtype} 共收集到 {formatsForThisSubtype.Count} 个格式样本，总耗时: {subtypeStartTime.ElapsedMilliseconds}ms");
+                    Dbg($"[步骤5.3]   detailed_subtype {detailedSubtype} 共收集到 {formatsForThisSubtype.Count} 个格式样本，总耗时: {subtypeStartTime.ElapsedMilliseconds}ms");
                 }
             }
             step53StartTime.Stop();
-            System.Diagnostics.Debug.WriteLine($"[步骤5.3] ✅ 格式提取完成，处理了 {totalSentencesProcessed} 个标题句子（抽样），找到 {totalRangesFound} 个Range，提取了 {totalFormatsExtracted} 个格式样本，总耗时: {step53StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤5.3] ✅ 格式提取完成，处理了 {totalSentencesProcessed} 个标题句子（抽样），找到 {totalRangesFound} 个Range，提取了 {totalFormatsExtracted} 个格式样本，总耗时: {step53StartTime.ElapsedMilliseconds}ms");
             
             // 5.4: 计算每个detailed_subtype的众数格式（排除与正文格式一致的格式），如果存在实际格式则使用实际格式，否则使用默认格式
             var step54StartTime = System.Diagnostics.Stopwatch.StartNew();
@@ -383,13 +398,13 @@ namespace WordAddIn1
                 {
                     // 有与正文不一致的格式，计算这些格式的众数
                     modeFormat = CalculateModeFormat(filteredFormats);
-                    System.Diagnostics.Debug.WriteLine($"[步骤5.4]   detailed_subtype {detailedSubtype}: 使用实际格式（过滤后剩余 {filteredFormats.Count} 个格式样本，排除了 {formats.Count - filteredFormats.Count} 个与正文格式一致的样本）");
+                    Dbg($"[步骤5.4]   detailed_subtype {detailedSubtype}: 使用实际格式（过滤后剩余 {filteredFormats.Count} 个格式样本，排除了 {formats.Count - filteredFormats.Count} 个与正文格式一致的样本）");
                 }
                 else
                 {
                     // 所有格式都与正文一致，使用正文格式（文档中的实际格式）
                     modeFormat = new Dictionary<string, object>(bodyModeFormat);
-                    System.Diagnostics.Debug.WriteLine($"[步骤5.4]   detailed_subtype {detailedSubtype}: 所有格式都与正文格式一致，使用正文格式（文档实际格式）");
+                    Dbg($"[步骤5.4]   detailed_subtype {detailedSubtype}: 所有格式都与正文格式一致，使用正文格式（文档实际格式）");
                 }
                 
                 modeStartTime.Stop();
@@ -418,7 +433,7 @@ namespace WordAddIn1
                 };
                 
                 subtypeFormatMapping.Add(subtypeFormat);
-                System.Diagnostics.Debug.WriteLine($"[步骤5.4]   detailed_subtype {detailedSubtype} 计算众数格式耗时: {modeStartTime.ElapsedMilliseconds}ms（原始 {formats.Count} 个样本）");
+                Dbg($"[步骤5.4]   detailed_subtype {detailedSubtype} 计算众数格式耗时: {modeStartTime.ElapsedMilliseconds}ms（原始 {formats.Count} 个样本）");
             }
             
             // 处理没有实际格式的标题类型（使用默认格式）
@@ -493,11 +508,11 @@ namespace WordAddIn1
                 };
                 
                 subtypeFormatMapping.Add(subtypeFormat);
-                System.Diagnostics.Debug.WriteLine($"[步骤5.4]   detailed_subtype {detailedSubtype}: 使用默认格式（文档中无此类型标题）");
+                Dbg($"[步骤5.4]   detailed_subtype {detailedSubtype}: 使用默认格式（文档中无此类型标题）");
             }
             
             step54StartTime.Stop();
-            System.Diagnostics.Debug.WriteLine($"[步骤5.4] ✅ 共处理了 {subtypeFormatMapping.Count} 个detailed_subtype的格式（{formatListBySubtype.Count} 个有实际格式，{subtypeFormatMapping.Count - formatListBySubtype.Count} 个使用默认格式），总耗时: {step54StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤5.4] ✅ 共处理了 {subtypeFormatMapping.Count} 个detailed_subtype的格式（{formatListBySubtype.Count} 个有实际格式，{subtypeFormatMapping.Count - formatListBySubtype.Count} 个使用默认格式），总耗时: {step54StartTime.ElapsedMilliseconds}ms");
             
             // 添加正文格式到输出列表（有正文用提取的众数，无正文用默认：11pt、空字体名、非加粗）
             Dictionary<string, object> bodyFormatDict = bodyModeFormat.Count > 0
@@ -514,13 +529,13 @@ namespace WordAddIn1
                 { "format", bodyFormatDict }
             };
             subtypeFormatMapping.Add(bodyFormat);
-            System.Diagnostics.Debug.WriteLine(bodyModeFormat.Count > 0
+            Dbg(bodyModeFormat.Count > 0
                 ? "[步骤5.3] ✅ 已添加正文格式到输出列表"
                 : "[步骤5.3] ✅ 文档无正文，已添加默认正文格式（11pt、空字体名、非加粗）到输出列表");
             
             step5StartTime.Stop();
-            System.Diagnostics.Debug.WriteLine($"[步骤5] ✅ 步骤5完成，总耗时: {step5StartTime.ElapsedMilliseconds}ms ({step5StartTime.ElapsedMilliseconds / 1000.0:F2}秒)");
-            System.Diagnostics.Debug.WriteLine($"[步骤5]   时间分布: 提取正文 {step50StartTime.ElapsedMilliseconds}ms, 生成默认格式 {step51StartTime.ElapsedMilliseconds}ms, 分组 {step52StartTime.ElapsedMilliseconds}ms, 搜索和提取 {step53StartTime.ElapsedMilliseconds}ms, 计算众数 {step54StartTime.ElapsedMilliseconds}ms");
+            Dbg($"[步骤5] ✅ 步骤5完成，总耗时: {step5StartTime.ElapsedMilliseconds}ms ({step5StartTime.ElapsedMilliseconds / 1000.0:F2}秒)");
+            Dbg($"[步骤5]   时间分布: 提取正文 {step50StartTime.ElapsedMilliseconds}ms, 生成默认格式 {step51StartTime.ElapsedMilliseconds}ms, 分组 {step52StartTime.ElapsedMilliseconds}ms, 搜索和提取 {step53StartTime.ElapsedMilliseconds}ms, 计算众数 {step54StartTime.ElapsedMilliseconds}ms");
 
             // 步骤6：调用服务端推断各 detailed_subtype 的大纲层级，写入映射项的 level（与 POST /heading_level/infer 约定一致）
             MergeHeadingLevelsFromApi(classification, subtypeFormatMapping);
@@ -546,7 +561,7 @@ namespace WordAddIn1
 
             if (sentencePool == null || sentencePool.Count == 0)
             {
-                System.Diagnostics.Debug.WriteLine("⚠️ [sampling_pool] empty_pool: format 使用推断/默认 body 与标题 subtype");
+                Dbg("⚠️ [sampling_pool] empty_pool: format 使用推断/默认 body 与标题 subtype");
             }
 
             var recognizer = new HeadingRecognizer();
@@ -629,7 +644,7 @@ namespace WordAddIn1
 
             if (bodyCandidates.Count == 0 && sentencePool != null && sentencePool.Count > 0)
             {
-                System.Diagnostics.Debug.WriteLine("⚠️ [sampling_pool] no_body_candidates_in_pool");
+                Dbg("⚠️ [sampling_pool] no_body_candidates_in_pool");
             }
 
             Dictionary<string, object> bodyModeFormat = bodyFormats.Count > 0 ? CalculateModeFormat(bodyFormats) : new Dictionary<string, object>();
@@ -942,7 +957,7 @@ namespace WordAddIn1
                 List<string> uniqueTypes = OrderedUniqueDetailedSubtypes(headingsOrdered);
                 if (string.IsNullOrWhiteSpace(headingsBlock) || uniqueTypes.Count == 0)
                 {
-                    System.Diagnostics.Debug.WriteLine("[FormatExtractor] 标题块为空或无类型，跳过层级推断");
+                    Dbg("[FormatExtractor] 标题块为空或无类型，跳过层级推断");
                     return;
                 }
 
@@ -951,7 +966,7 @@ namespace WordAddIn1
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[FormatExtractor] 合并标题层级失败: {ex.Message}");
+                Dbg($"[FormatExtractor] 合并标题层级失败: {ex.Message}");
             }
         }
 
@@ -1154,7 +1169,7 @@ namespace WordAddIn1
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ExtractFormatFromRange] ❌ 异常: {ex.Message}");
+                Dbg($"[ExtractFormatFromRange] ❌ 异常: {ex.Message}");
             }
             
             return format;

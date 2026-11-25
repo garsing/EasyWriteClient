@@ -909,7 +909,8 @@ namespace WordAddIn1
             {
                 return;
             }
-            bool watchReflection = format.ContainsKey("reflection");
+            bool watchReflection = format.ContainsKey("reflection")
+                && EasyWriteDiagnostics.IsEnabled(DebugCategory.Misc);
             string reflectionBeforeKey = null;
             foreach (string key in CharFormatCatalog.ApplyOrder)
             {

@@ -72,12 +72,14 @@ namespace WordAddIn1.DocumentMapping.CodeResolve
                 ? $"span[{string.Join(",", codeList)}]"
                 : debugTag;
 
-            System.Diagnostics.Debug.WriteLine(
-                $"[DisplayPositionRangeResolver] ResolveSpan combinedFind " +
-                $"codes={codeList.Count} textLen={combinedText.Length} tag={tag}");
-
             if (EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentMapping))
             {
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentMapping,
+                    "[DisplayPositionRangeResolver] ResolveSpan combinedFind "
+                    + "codes=" + codeList.Count
+                    + " textLen=" + combinedText.Length
+                    + " tag=" + tag);
                 LogCombinedSpanDetails(codeList, combinedText, tag);
             }
 
@@ -85,13 +87,16 @@ namespace WordAddIn1.DocumentMapping.CodeResolve
                 doc,
                 combinedText,
                 tag);
-            HostProbe.Log(
-                "span-find",
-                "tag=" + tag
-                + " textLen=" + combinedText.Length
-                + " text=" + TextUtils.EscapeNewlinesForDb(combinedText)
-                + " table=" + (tableId ?? "")
-                + " hit=" + (hit == null ? "null" : (hit.Start + "-" + hit.End)));
+            if (HostProbe.Enabled)
+            {
+                HostProbe.Log(
+                    "span-find",
+                    "tag=" + tag
+                    + " textLen=" + combinedText.Length
+                    + " text=" + TextUtils.EscapeNewlinesForDb(combinedText)
+                    + " table=" + (tableId ?? "")
+                    + " hit=" + (hit == null ? "null" : (hit.Start + "-" + hit.End)));
+            }
             return hit;
         }
 
@@ -163,21 +168,28 @@ namespace WordAddIn1.DocumentMapping.CodeResolve
         {
             bool hasCr = combinedText.IndexOf('\r') >= 0;
             bool hasLf = combinedText.IndexOf('\n') >= 0;
-            System.Diagnostics.Debug.WriteLine(
-                $"[DisplayPositionRangeResolver] ResolveSpan detail tag={tag} " +
-                $"textLen={combinedText.Length} hasCR={hasCr} hasLF={hasLf}");
+            EasyWriteDiagnostics.Log(
+                DebugCategory.DocumentMapping,
+                "[DisplayPositionRangeResolver] ResolveSpan detail tag=" + tag
+                + " textLen=" + combinedText.Length
+                + " hasCR=" + hasCr
+                + " hasLF=" + hasLf);
 
             for (int i = 0; i < codeList.Count; i++)
             {
                 string code = codeList[i];
                 string content = DocumentState.GetSentenceContent(code) ?? "";
-                System.Diagnostics.Debug.WriteLine(
-                    $"[DisplayPositionRangeResolver]   [{i}] {code} len={content.Length} " +
-                    $"text=\"{TextUtils.EscapeNewlinesForDb(content)}\"");
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentMapping,
+                    "[DisplayPositionRangeResolver]   [" + i + "] " + code
+                    + " len=" + content.Length
+                    + " text=\"" + TextUtils.EscapeNewlinesForDb(content) + "\"");
             }
 
-            System.Diagnostics.Debug.WriteLine(
-                $"[DisplayPositionRangeResolver] ResolveSpan combined=\"{TextUtils.EscapeNewlinesForDb(combinedText)}\"");
+            EasyWriteDiagnostics.Log(
+                DebugCategory.DocumentMapping,
+                "[DisplayPositionRangeResolver] ResolveSpan combined=\""
+                + TextUtils.EscapeNewlinesForDb(combinedText) + "\"");
         }
 
         private static IReadOnlyList<string> BuildDomain(string tableId, TableScopeIndex tableScope)

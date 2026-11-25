@@ -403,6 +403,11 @@ namespace WordAddIn1.BrowserHost
 
         public static void Write(string step)
         {
+            if (!EasyWriteDiagnostics.IsEnabled(DebugCategory.Host))
+            {
+                return;
+            }
+
             string line = DateTime.Now.ToString("HH:mm:ss.fff")
                 + " t" + Thread.CurrentThread.ManagedThreadId
                 + " " + (step ?? "");

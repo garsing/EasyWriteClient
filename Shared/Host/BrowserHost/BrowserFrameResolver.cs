@@ -670,6 +670,11 @@ namespace WordAddIn1.BrowserHost
 
         private static void Write(string kind, string where, string reason, string parentTitle, string child, string url)
         {
+            if (!EasyWriteDiagnostics.IsEnabled(DebugCategory.Host))
+            {
+                return;
+            }
+
             string line = DateTime.Now.ToString("HH:mm:ss.fff")
                 + " " + (kind ?? "")
                 + " where=" + (where ?? "")

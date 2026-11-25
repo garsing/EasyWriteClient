@@ -23,6 +23,12 @@ namespace WordAddIn1.PresentationHost
 
         public static void Mark(string message)
         {
+            if (!EasyWriteDiagnostics.IsEnabled(DebugCategory.PptHtml))
+            {
+                return;
+            }
+
+            EasyWriteDiagnostics.Log(DebugCategory.PptHtml, "[ppt-apply] " + (message ?? ""));
             try
             {
                 string line = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)

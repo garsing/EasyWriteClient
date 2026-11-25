@@ -490,15 +490,22 @@ namespace WordAddIn1
                 requestedType = ParseEnum<MsoReflectionType>(value2);
                 requestedPreset = requestedType != MsoReflectionType.msoReflectionTypeNone
                     && requestedType != MsoReflectionType.msoReflectionTypeMixed;
-                string before = SafeReflectionType(reflection);
+                string before = TocFormatTrace.On ? SafeReflectionType(reflection) : null;
                 try
                 {
                     reflection.Type = requestedType;
-                    TocFormatTrace.Write("reflection set type " + requestedType + " before=" + before + " after=" + SafeReflectionType(reflection));
+                    if (TocFormatTrace.On)
+                    {
+                        TocFormatTrace.Write("reflection set type " + requestedType + " before=" + before + " after=" + SafeReflectionType(reflection));
+                    }
                 }
                 catch (Exception ex)
                 {
-                    TocFormatTrace.Write("reflection set type failed before=" + before + " " + ex);
+                    if (TocFormatTrace.On)
+                    {
+                        TocFormatTrace.Write("reflection set type failed before=" + before + " " + ex);
+                    }
+
                     throw;
                 }
             }
@@ -508,7 +515,10 @@ namespace WordAddIn1
                 try
                 {
                     reflection.Transparency = ParseFloat(value3);
-                    TocFormatTrace.Write("reflection transparency=" + reflection.Transparency);
+                    if (TocFormatTrace.On)
+                    {
+                        TocFormatTrace.Write("reflection transparency=" + reflection.Transparency);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -522,16 +532,19 @@ namespace WordAddIn1
                 try
                 {
                     float requested = ParseFloat(value4);
-                    string typeBeforeSize = SafeReflectionType(reflection);
-                    float sizeBefore = SafeReflectionSize(reflection);
+                    string typeBeforeSize = TocFormatTrace.On ? SafeReflectionType(reflection) : null;
+                    float sizeBefore = TocFormatTrace.On ? SafeReflectionSize(reflection) : 0f;
                     reflection.Size = requested;
                     string typeAfterSize = SafeReflectionType(reflection);
-                    TocFormatTrace.Write(
-                        "reflection size requested=" + requested
-                        + " sizeBefore=" + sizeBefore
-                        + " sizeAfter=" + SafeReflectionSize(reflection)
-                        + " typeBeforeSize=" + typeBeforeSize
-                        + " typeAfterSize=" + typeAfterSize);
+                    if (TocFormatTrace.On)
+                    {
+                        TocFormatTrace.Write(
+                            "reflection size requested=" + requested
+                            + " sizeBefore=" + sizeBefore
+                            + " sizeAfter=" + SafeReflectionSize(reflection)
+                            + " typeBeforeSize=" + typeBeforeSize
+                            + " typeAfterSize=" + typeAfterSize);
+                    }
                     if (requestedPreset && !string.Equals(typeAfterSize, requestedType.ToString(), StringComparison.Ordinal))
                     {
                         NoteFormatWarning(

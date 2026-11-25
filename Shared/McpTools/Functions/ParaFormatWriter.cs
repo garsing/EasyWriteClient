@@ -967,8 +967,13 @@ namespace WordAddIn1
             foreach (Word.Paragraph paragraph in range.Paragraphs)
             {
                 Word.DropCap target = paragraph.DropCap;
-                int positionBefore = (int)target.Position;
-                int linesBefore = target.LinesToDrop;
+                int positionBefore = 0;
+                int linesBefore = 0;
+                if (TocFormatTrace.On)
+                {
+                    positionBefore = (int)target.Position;
+                    linesBefore = target.LinesToDrop;
+                }
                 if (drop.ContainsKey("position"))
                 {
                     Word.WdDropPosition position = ParseDropPosition(drop["position"]?.ToString());
@@ -1005,18 +1010,21 @@ namespace WordAddIn1
                     }
                 }
 
-                string snippet = (paragraph.Range.Text ?? "").Replace("\r", "").Replace("\a", "");
-                if (snippet.Length > 8)
+                if (TocFormatTrace.On)
                 {
-                    snippet = snippet.Substring(0, 8);
-                }
+                    string snippet = (paragraph.Range.Text ?? "").Replace("\r", "").Replace("\a", "");
+                    if (snippet.Length > 8)
+                    {
+                        snippet = snippet.Substring(0, 8);
+                    }
 
-                TocFormatTrace.Write(
-                    "drop-cap " + paragraph.Range.Start + "-" + paragraph.Range.End
-                    + " before=" + positionBefore + "/" + linesBefore
-                    + " after=" + (int)target.Position + "/" + target.LinesToDrop
-                    + " ask=" + (drop.ContainsKey("position") ? drop["position"] : "")
-                    + " " + snippet);
+                    TocFormatTrace.Write(
+                        "drop-cap " + paragraph.Range.Start + "-" + paragraph.Range.End
+                        + " before=" + positionBefore + "/" + linesBefore
+                        + " after=" + (int)target.Position + "/" + target.LinesToDrop
+                        + " ask=" + (drop.ContainsKey("position") ? drop["position"] : "")
+                        + " " + snippet);
+                }
             }
         }
 

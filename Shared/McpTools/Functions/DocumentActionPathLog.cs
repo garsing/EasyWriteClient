@@ -46,9 +46,7 @@ namespace WordAddIn1
                 Lines.Add(line);
             }
 
-            EasyWriteLog.WriteLine(line);
-            EasyWriteLog.Flush();
-            System.Diagnostics.Debug.WriteLine(line);
+            EasyWriteDiagnostics.Log(DebugCategory.DocumentMapping, line);
         }
     }
 }

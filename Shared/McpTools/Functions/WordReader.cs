@@ -1944,11 +1944,16 @@ namespace WordAddIn1
             }
 
             string paraResult = output.ToString();
-            if (paraResult.Contains(DebugParagraphKeyword))
+            if (EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract)
+                && paraResult.Contains(DebugParagraphKeyword))
             {
-                System.Diagnostics.Debug.WriteLine($"[WordReader] 段内顺序: {string.Join(", ", orderLog)}");
-                System.Diagnostics.Debug.WriteLine(
-                    $"[WordReader] 段落最终内容（包含图片）: {paraResult.Substring(0, Math.Min(200, paraResult.Length))}...");
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentExtract,
+                    "[WordReader] 段内顺序: " + string.Join(", ", orderLog));
+                EasyWriteDiagnostics.Log(
+                    DebugCategory.DocumentExtract,
+                    "[WordReader] 段落最终内容（包含图片）: "
+                    + paraResult.Substring(0, Math.Min(200, paraResult.Length)) + "...");
             }
 
             return paraResult;

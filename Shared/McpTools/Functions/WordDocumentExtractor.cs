@@ -36,15 +36,25 @@ namespace WordAddIn1
 
         private static bool ShouldLogDocumentExtractDetails(bool optionsVerbose = false)
         {
-            return optionsVerbose || EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract);
+            if (EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract))
+            {
+                return true;
+            }
+
+            return optionsVerbose && EasyWriteDiagnostics.IsEnabled(DebugCategory.FormatTransfer);
         }
 
         private static void ExtractDetailLog(bool enabled, string message)
         {
-            if (enabled)
+            if (!enabled || message == null)
             {
-                System.Diagnostics.Debug.WriteLine(message);
+                return;
             }
+
+            string category = EasyWriteDiagnostics.IsEnabled(DebugCategory.DocumentExtract)
+                ? DebugCategory.DocumentExtract
+                : DebugCategory.FormatTransfer;
+            EasyWriteDiagnostics.Log(category, message);
         }
 
         /// <summary>
@@ -846,17 +856,17 @@ namespace WordAddIn1
             // 【调试输出】打印所有 seg 和非 seg（全量，不省略）
             if (detailLog)
             {
-                System.Diagnostics.Debug.WriteLine("==========================================");
-                System.Diagnostics.Debug.WriteLine("=== SplitTextByCells 分割结果（全量）===");
-                System.Diagnostics.Debug.WriteLine("==========================================");
-                System.Diagnostics.Debug.WriteLine($"总共 {parts.Count} 个部分");
+                ExtractDetailLog(true, "==========================================");
+                ExtractDetailLog(true, "=== SplitTextByCells 分割结果（全量）===");
+                ExtractDetailLog(true, "==========================================");
+                ExtractDetailLog(true, $"总共 {parts.Count} 个部分");
                 for (int i = 0; i < parts.Count; i++)
                 {
                     string part = parts[i];
                     string partType = (i % 2 == 0) ? "非seg" : "seg";
                     string escapedPart = TextUtils.EscapeNewlinesForDb(part);
-                    System.Diagnostics.Debug.WriteLine($"--- 部分 {i + 1} ({partType}) ---");
-                    System.Diagnostics.Debug.WriteLine($"长度: {part.Length} 字符");
+                    ExtractDetailLog(true, $"--- 部分 {i + 1} ({partType}) ---");
+                    ExtractDetailLog(true, $"长度: {part.Length} 字符");
                     // 如果是 seg，打印标记位
                     if (i % 2 == 1)
                     {
@@ -865,17 +875,17 @@ namespace WordAddIn1
                         {
                             int mark = segMarks[segIndex];
                             string markType = (mark == 1) ? "cell" : "其他";
-                            System.Diagnostics.Debug.WriteLine($"标记: {mark} ({markType})");
+                            ExtractDetailLog(true, $"标记: {mark} ({markType})");
                         }
                         else
                         {
-                            System.Diagnostics.Debug.WriteLine($"标记: (未找到，索引 {segIndex} 超出范围)");
+                            ExtractDetailLog(true, $"标记: (未找到，索引 {segIndex} 超出范围)");
                         }
                     }
-                    System.Diagnostics.Debug.WriteLine($"内容（已转义，全量）: {escapedPart}");
-                    System.Diagnostics.Debug.WriteLine("");
+                    ExtractDetailLog(true, $"内容（已转义，全量）: {escapedPart}");
+                    ExtractDetailLog(true, "");
                 }
-                System.Diagnostics.Debug.WriteLine("==========================================");
+                ExtractDetailLog(true, "==========================================");
             }
 
             return parts;
@@ -942,26 +952,19 @@ namespace WordAddIn1
                 options = new ProcessDocumentOptions();
             }
 
-            bool verbose = options.VerboseDebug;
-            bool detailLog = ShouldLogDocumentExtractDetails(verbose);
+            bool detailLog = ShouldLogDocumentExtractDetails(options.VerboseDebug);
+            bool verbose = detailLog;
             ExtractFormatMode extractFormatMode = options.ExtractFormatMode;
             string snapshotSource = options.SnapshotSource;
 
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine(
+                ExtractDetailLog(true, 
                     $"{FormatInheritHelper.DbgPrefix} ProcessDocument start extractFormatMode={extractFormatMode} extractImages={options.ExtractImages}");
-                System.Diagnostics.Debug.WriteLine("==========================================");
-                System.Diagnostics.Debug.WriteLine("=== 开始处理文档 ===");
-                System.Diagnostics.Debug.WriteLine("==========================================");
+                ExtractDetailLog(true, "==========================================");
+                ExtractDetailLog(true, "=== 开始处理文档 ===");
+                ExtractDetailLog(true, "==========================================");
             }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ProcessDocument] 轻量模式 source={snapshotSource ?? "(null)"} " +
-                    $"extractFormatMode={extractFormatMode} extractImages={options.ExtractImages} verbose=false");
-            }
-
             var pdTotal = System.Diagnostics.Stopwatch.StartNew();
             bool cacheHit = false;
             try
@@ -976,7 +979,7 @@ namespace WordAddIn1
                 "source=" + (snapshotSource ?? "(null)"));
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine($"[第一步] 当前文档UUID: {docUuid}");
+                ExtractDetailLog(true, $"[第一步] 当前文档UUID: {docUuid}");
             }
 
             BodyFingerprintDetail bodyDetail = null;
@@ -1022,13 +1025,13 @@ namespace WordAddIn1
                                 ? hitResult.ChunkInfo.Select(c => c.DisplayContent ?? "").ToList()
                                 : new List<string>();
                             var nameMap = hitResult.NameToContentMap ?? new Dictionary<string, string>();
-                            System.Diagnostics.Debug.WriteLine(
+                            ExtractDetailLog(true, 
                                 "[ProcessDocument] cache hit 但 BodyFormat 空 → 补跑 BodyFormatExtractor");
                             BodyFormatExtractor.ExtractAndSave(document, displays, nameMap);
                         }
                         catch (Exception ex)
                         {
-                            System.Diagnostics.Debug.WriteLine(
+                            ExtractDetailLog(true, 
                                 $"[ProcessDocument] cache hit BodyOnly 补抽失败: {ex.Message}");
                         }
                     }
@@ -1057,7 +1060,7 @@ namespace WordAddIn1
             // 第二步：文件读入
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine("📄 第二步：文件读入...");
+                ExtractDetailLog(true, "📄 第二步：文件读入...");
             }
 
             swStep.Restart();
@@ -1095,7 +1098,7 @@ namespace WordAddIn1
             
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine($"✅ 文件读入完成，文本: {TextUtils.EscapeNewlinesForDb(readText)}");
+                ExtractDetailLog(true, $"✅ 文件读入完成，文本: {TextUtils.EscapeNewlinesForDb(readText)}");
             }
 
             ExtractDetailLog(detailLog, $"✅ 移除换行符完成，文本长度: {readText.Length} 字符");
@@ -1121,7 +1124,7 @@ namespace WordAddIn1
                     $"📊 文档字数 ({readText.Length}) 超过 {BackendProcessTextLengthThreshold}，使用API处理");
                 if (verbose)
                 {
-                    System.Diagnostics.Debug.WriteLine(
+                    ExtractDetailLog(true, 
                         $"📊 文档字数 ({readText.Length}) 超过 {BackendProcessTextLengthThreshold}，使用API处理");
                 }
 
@@ -1129,12 +1132,12 @@ namespace WordAddIn1
                 {
                     if (TrySaveDocumentCopyForApi(document, verbose, out docCopyPath, out tempFilePath))
                     {
-                        System.Diagnostics.Debug.WriteLine(
+                        ExtractDetailLog(true, 
                             $"[ProcessDocument] 轻量模式为 API 上传 SaveDocumentCopy: {docCopyPath}");
                     }
                     else
                     {
-                        System.Diagnostics.Debug.WriteLine(
+                        ExtractDetailLog(true, 
                             "[ProcessDocument] ⚠️ API 分支 SaveDocumentCopy 失败，上传将失败并可能回退 Local");
                     }
                 }
@@ -1149,7 +1152,7 @@ namespace WordAddIn1
                     $"📊 文档字数 ({readText.Length}) 未超过 {BackendProcessTextLengthThreshold}，使用本地处理");
                 if (verbose)
                 {
-                    System.Diagnostics.Debug.WriteLine(
+                    ExtractDetailLog(true, 
                         $"📊 文档字数 ({readText.Length}) 未超过 {BackendProcessTextLengthThreshold}，使用本地处理");
                 }
 
@@ -1167,7 +1170,7 @@ namespace WordAddIn1
             {
                 if (verbose)
                 {
-                    System.Diagnostics.Debug.WriteLine(
+                    ExtractDetailLog(true, 
                         $"{FormatInheritHelper.DbgPrefix} ProcessDocument 跳过格式抽取（ExtractFormatMode=None）");
                 }
 
@@ -1180,7 +1183,7 @@ namespace WordAddIn1
             {
                 try
                 {
-                    System.Diagnostics.Debug.WriteLine("[格式提取] ExtractFormatMode=BodyOnly → BodyFormatExtractor");
+                    ExtractDetailLog(true, "[格式提取] ExtractFormatMode=BodyOnly → BodyFormatExtractor");
                     var displayContents = new List<string>();
                     if (options.BuildDisplayContent && result.ChunkInfo != null)
                     {
@@ -1194,7 +1197,7 @@ namespace WordAddIn1
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[格式提取] ⚠️ BodyOnly 异常: {ex.Message}");
+                    ExtractDetailLog(true, $"[格式提取] ⚠️ BodyOnly 异常: {ex.Message}");
                 }
 
                 SaveProcessCacheIfEnabled(options, docUuid, bodyDetail, result, snapshotSource);
@@ -1203,21 +1206,21 @@ namespace WordAddIn1
 
             try
             {
-                System.Diagnostics.Debug.WriteLine("");
-                System.Diagnostics.Debug.WriteLine("==========================================");
-                System.Diagnostics.Debug.WriteLine("=== 开始提取格式（Full）===");
-                System.Diagnostics.Debug.WriteLine("==========================================");
+                ExtractDetailLog(true, "");
+                ExtractDetailLog(true, "==========================================");
+                ExtractDetailLog(true, "=== 开始提取格式（Full）===");
+                ExtractDetailLog(true, "==========================================");
                 
-                System.Diagnostics.Debug.WriteLine("[格式提取] 使用 ProcessingResult.ReadText 按行分类并提取格式...");
+                ExtractDetailLog(true, "[格式提取] 使用 ProcessingResult.ReadText 按行分类并提取格式...");
                 string fullText = result.ReadText;
                 
                 if (string.IsNullOrEmpty(readText))
                 {
-                    System.Diagnostics.Debug.WriteLine("[格式提取] ⚠️ ReadText 为空，跳过格式提取");
+                    ExtractDetailLog(true, "[格式提取] ⚠️ ReadText 为空，跳过格式提取");
                 }
                 else
                 {
-                    System.Diagnostics.Debug.WriteLine("[格式提取] 调用 FormatExtractor.ExtractSubtypeFormatMapping...");
+                    ExtractDetailLog(true, "[格式提取] 调用 FormatExtractor.ExtractSubtypeFormatMapping...");
                     var formatExtractionStartTime = System.Diagnostics.Stopwatch.StartNew();
 
                     List<SampleSentence> sentencePool = null;
@@ -1228,7 +1231,7 @@ namespace WordAddIn1
                             .ToList();
                         var nameMap = result.NameToContentMap ?? new Dictionary<string, string>();
                         sentencePool = SamplingSentencePool.BuildSamplingSentencePool(displayContents, nameMap);
-                        System.Diagnostics.Debug.WriteLine(
+                        ExtractDetailLog(true, 
                             $"[格式提取] display→pool 句数: {sentencePool.Count}（BuildDisplayContent=true）");
                     }
 
@@ -1241,15 +1244,15 @@ namespace WordAddIn1
                     formatExtractionStartTime.Stop();
                     
                     int headingLines = classification.HeadingsByLanguage.Values.Sum(l => l.Count);
-                    System.Diagnostics.Debug.WriteLine($"[格式提取] ✅ 标题行 {headingLines}，正文候选行 {classification.BodyLines.Count}，耗时: {formatExtractionStartTime.ElapsedMilliseconds}ms ({formatExtractionStartTime.ElapsedMilliseconds / 1000.0:F2}秒)");
+                    ExtractDetailLog(true, $"[格式提取] ✅ 标题行 {headingLines}，正文候选行 {classification.BodyLines.Count}，耗时: {formatExtractionStartTime.ElapsedMilliseconds}ms ({formatExtractionStartTime.ElapsedMilliseconds / 1000.0:F2}秒)");
                     
-                    System.Diagnostics.Debug.WriteLine("[格式提取] 按行输出标题分类摘要...");
+                    ExtractDetailLog(true, "[格式提取] 按行输出标题分类摘要...");
                     var outputStartTime = System.Diagnostics.Stopwatch.StartNew();
                     
-                    System.Diagnostics.Debug.WriteLine("");
-                    System.Diagnostics.Debug.WriteLine("==========================================");
-                    System.Diagnostics.Debug.WriteLine("按行分类摘要（标题按语言分组）");
-                    System.Diagnostics.Debug.WriteLine("==========================================");
+                    ExtractDetailLog(true, "");
+                    ExtractDetailLog(true, "==========================================");
+                    ExtractDetailLog(true, "按行分类摘要（标题按语言分组）");
+                    ExtractDetailLog(true, "==========================================");
                     
                     Console.WriteLine("");
                     Console.WriteLine("==========================================");
@@ -1259,7 +1262,7 @@ namespace WordAddIn1
                     foreach (var langKv in classification.HeadingsByLanguage)
                     {
                         string langHeader = $"语言: {langKv.Key}，标题数: {langKv.Value.Count}";
-                        System.Diagnostics.Debug.WriteLine(langHeader);
+                        ExtractDetailLog(true, langHeader);
                         Console.WriteLine(langHeader);
                         foreach (Dictionary<string, object> h in langKv.Value)
                         {
@@ -1267,32 +1270,32 @@ namespace WordAddIn1
                             string dst = h.ContainsKey("detailed_subtype") ? h["detailed_subtype"]?.ToString() ?? "" : "";
                             string t = h.ContainsKey("text") ? h["text"]?.ToString() ?? "" : "";
                             string lineOut = $"  line {lineNum} [{dst}] {t}";
-                            System.Diagnostics.Debug.WriteLine(lineOut);
+                            ExtractDetailLog(true, lineOut);
                             Console.WriteLine(lineOut);
                         }
                     }
                     
                     string bodySummary = $"正文候选行数: {classification.BodyLines.Count}";
-                    System.Diagnostics.Debug.WriteLine(bodySummary);
+                    ExtractDetailLog(true, bodySummary);
                     Console.WriteLine(bodySummary);
                     
                     outputStartTime.Stop();
-                    System.Diagnostics.Debug.WriteLine($"[格式提取] ✅ 摘要输出耗时: {outputStartTime.ElapsedMilliseconds}ms");
-                    System.Diagnostics.Debug.WriteLine("==========================================");
-                    System.Diagnostics.Debug.WriteLine("");
+                    ExtractDetailLog(true, $"[格式提取] ✅ 摘要输出耗时: {outputStartTime.ElapsedMilliseconds}ms");
+                    ExtractDetailLog(true, "==========================================");
+                    ExtractDetailLog(true, "");
                     
                     Console.WriteLine("==========================================");
                     Console.WriteLine("");
                     
                     // 输出JSON格式的映射关系
-                    System.Diagnostics.Debug.WriteLine("");
-                    System.Diagnostics.Debug.WriteLine("==========================================");
-                    System.Diagnostics.Debug.WriteLine("detailed_subtype 格式映射关系（JSON）");
-                    System.Diagnostics.Debug.WriteLine("==========================================");
+                    ExtractDetailLog(true, "");
+                    ExtractDetailLog(true, "==========================================");
+                    ExtractDetailLog(true, "detailed_subtype 格式映射关系（JSON）");
+                    ExtractDetailLog(true, "==========================================");
                     
                     string jsonOutput = JsonConvert.SerializeObject(subtypeFormatMapping, Formatting.Indented);
                     
-                    System.Diagnostics.Debug.WriteLine(jsonOutput);
+                    ExtractDetailLog(true, jsonOutput);
                     Console.WriteLine("");
                     Console.WriteLine("==========================================");
                     Console.WriteLine("detailed_subtype 格式映射关系（JSON）");
@@ -1301,16 +1304,16 @@ namespace WordAddIn1
                     Console.WriteLine("==========================================");
                     Console.WriteLine("");
                     
-                    System.Diagnostics.Debug.WriteLine("==========================================");
-                    System.Diagnostics.Debug.WriteLine("=== 格式提取完成 ===");
-                    System.Diagnostics.Debug.WriteLine("==========================================");
-                    System.Diagnostics.Debug.WriteLine("");
+                    ExtractDetailLog(true, "==========================================");
+                    ExtractDetailLog(true, "=== 格式提取完成 ===");
+                    ExtractDetailLog(true, "==========================================");
+                    ExtractDetailLog(true, "");
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[格式提取] ⚠️ 格式提取过程中发生异常: {ex.Message}");
-                System.Diagnostics.Debug.WriteLine($"[格式提取] ⚠️ 堆栈跟踪: {ex.StackTrace}");
+                ExtractDetailLog(true, $"[格式提取] ⚠️ 格式提取过程中发生异常: {ex.Message}");
+                ExtractDetailLog(true, $"[格式提取] ⚠️ 堆栈跟踪: {ex.StackTrace}");
                 // 格式提取失败不影响主流程，继续执行
             }
 
@@ -1339,8 +1342,8 @@ namespace WordAddIn1
         {
             try
             {
-                System.Diagnostics.Debug.WriteLine($"[API] 文档UUID: {docUuid}");
-                System.Diagnostics.Debug.WriteLine($"[API] 文件名: {Path.GetFileName(docCopyPath)}");
+                ExtractDetailLog(true, $"[API] 文档UUID: {docUuid}");
+                ExtractDetailLog(true, $"[API] 文件名: {Path.GetFileName(docCopyPath)}");
 
                 // 仅在网络线程等待 HTTP；解析与 DocumentState/Word COM 更新留在当前 STA 线程，避免 .Result 死锁
                 var httpResult = BackendApiClient.PostProcessDocumentMultipartAsync(docCopyPath, docUuid)
@@ -1350,7 +1353,7 @@ namespace WordAddIn1
                 var processingResult = ApplyProcessDocumentApiResponse(document, docUuid, snapshotSource, httpResult);
                 if (processingResult != null)
                 {
-                    System.Diagnostics.Debug.WriteLine("✅ API处理文档成功，使用API返回的数据");
+                    ExtractDetailLog(true, "✅ API处理文档成功，使用API返回的数据");
                     
                     // 不再清理临时文件，避免文件被占用导致的删除失败
                     // CleanupTempFiles(docCopyPath, tempFilePath);
@@ -1359,7 +1362,7 @@ namespace WordAddIn1
                 }
                 else
                 {
-                    System.Diagnostics.Debug.WriteLine("⚠️ API处理文档失败，回退到本地处理");
+                    ExtractDetailLog(true, "⚠️ API处理文档失败，回退到本地处理");
                     // API失败时回退到本地处理
                     // 需要重新读取文档内容
                     string readText = WordReader.ReadWord(document, docCopyPath);
@@ -1368,9 +1371,9 @@ namespace WordAddIn1
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"⚠️ API处理文档异常: {ex.Message}");
-                System.Diagnostics.Debug.WriteLine($"⚠️ 堆栈跟踪: {ex.StackTrace}");
-                System.Diagnostics.Debug.WriteLine("⚠️ 回退到本地处理");
+                ExtractDetailLog(true, $"⚠️ API处理文档异常: {ex.Message}");
+                ExtractDetailLog(true, $"⚠️ 堆栈跟踪: {ex.StackTrace}");
+                ExtractDetailLog(true, "⚠️ 回退到本地处理");
                 
                 // API异常时回退到本地处理
                 string readText = WordReader.ReadWord(document, docCopyPath);
@@ -1417,14 +1420,14 @@ namespace WordAddIn1
                 options = new ProcessDocumentOptions();
             }
 
-            bool verbose = options.VerboseDebug;
-            bool detailLog = ShouldLogDocumentExtractDetails(verbose);
+            bool detailLog = ShouldLogDocumentExtractDetails(options.VerboseDebug);
+            bool verbose = detailLog;
             string snapshotSource = options.SnapshotSource;
 
             // 第四步：分块（只分一块）
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine("📦 第四步：文本分块...");
+                ExtractDetailLog(true, "📦 第四步：文本分块...");
             }
             //readText中正文的内容已经转义，但是表格的内容是正常的标签。
             var swLocal = System.Diagnostics.Stopwatch.StartNew();
@@ -1435,7 +1438,7 @@ namespace WordAddIn1
             // 第六步：分句和映射（MapReadTextToCodes，S_ + P_ 同次）
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine("📋 第六步：分句和映射（MapReadTextToCodes）...");
+                ExtractDetailLog(true, "📋 第六步：分句和映射（MapReadTextToCodes）...");
             }
 
             swLocal.Restart();
@@ -1472,7 +1475,7 @@ namespace WordAddIn1
             {
                 if (verbose)
                 {
-                    System.Diagnostics.Debug.WriteLine("📝 第七步：使用 MapReadTextToCodes 的 display_content...");
+                    ExtractDetailLog(true, "📝 第七步：使用 MapReadTextToCodes 的 display_content...");
                 }
 
                 displayContents.AddRange(mapResult.ChunkDisplayContents);
@@ -1483,7 +1486,7 @@ namespace WordAddIn1
 
                 if (verbose)
                 {
-                    System.Diagnostics.Debug.WriteLine($"✅ display_content 就绪，共 {displayContents.Count} 个 chunk");
+                    ExtractDetailLog(true, $"✅ display_content 就绪，共 {displayContents.Count} 个 chunk");
                 }
             }
             else
@@ -1498,7 +1501,7 @@ namespace WordAddIn1
             // 第八步：生成快照
             if (verbose)
             {
-                System.Diagnostics.Debug.WriteLine("📸 第八步：生成快照...");
+                ExtractDetailLog(true, "📸 第八步：生成快照...");
             }
 
             string snapshot = BuildFlatSnapshot(allChunkSentenceNames);
@@ -1536,11 +1539,11 @@ namespace WordAddIn1
                     detailLog: true);
                 if (!string.Equals(segSnapshot, legacyResult.SegSnapshot, StringComparison.Ordinal))
                 {
-                    System.Diagnostics.Debug.WriteLine("[seg_snapshot] WARN step6_fast != step8_full");
+                    ExtractDetailLog(true, "[seg_snapshot] WARN step6_fast != step8_full");
                 }
                 else
                 {
-                    System.Diagnostics.Debug.WriteLine("[seg_snapshot] OK step6_fast verified against step8_full");
+                    ExtractDetailLog(true, "[seg_snapshot] OK step6_fast verified against step8_full");
                 }
             }
 #endif
@@ -1557,10 +1560,10 @@ namespace WordAddIn1
                 Console.WriteLine($"==========================================");
                 Console.WriteLine(escapedSegSnapshot);
                 Console.WriteLine($"==========================================");
-                System.Diagnostics.Debug.WriteLine($"Seg Snapshot: {escapedSegSnapshot}");
-                System.Diagnostics.Debug.WriteLine("==========================================");
-                System.Diagnostics.Debug.WriteLine("=== 文档处理完成 ===");
-                System.Diagnostics.Debug.WriteLine("==========================================");
+                ExtractDetailLog(true, $"Seg Snapshot: {escapedSegSnapshot}");
+                ExtractDetailLog(true, "==========================================");
+                ExtractDetailLog(true, "=== 文档处理完成 ===");
+                ExtractDetailLog(true, "==========================================");
             }
 
             string paragraphSnapshot = mapResult.ParagraphSnapshot ?? "";
@@ -1603,10 +1606,10 @@ namespace WordAddIn1
                     Console.WriteLine($"DisplayContent (已转义，完整内容):");
                     Console.WriteLine(escapedDisplayContentForChunkInfo);
                     Console.WriteLine($"==========================================");
-                    System.Diagnostics.Debug.WriteLine($"📦 ChunkInfo (Chunk {chunkInfo.ChunkIdx}) 构建完成");
-                    System.Diagnostics.Debug.WriteLine($"  Content 长度: {chunkInfo.Content.Length} 字符");
-                    System.Diagnostics.Debug.WriteLine($"  DisplayContent 长度: {chunkInfo.DisplayContent.Length} 字符");
-                    System.Diagnostics.Debug.WriteLine($"  DisplayContent (已转义，完整): {escapedDisplayContentForChunkInfo}");
+                    ExtractDetailLog(true, $"📦 ChunkInfo (Chunk {chunkInfo.ChunkIdx}) 构建完成");
+                    ExtractDetailLog(true, $"  Content 长度: {chunkInfo.Content.Length} 字符");
+                    ExtractDetailLog(true, $"  DisplayContent 长度: {chunkInfo.DisplayContent.Length} 字符");
+                    ExtractDetailLog(true, $"  DisplayContent (已转义，完整): {escapedDisplayContentForChunkInfo}");
                 }
             }
 
@@ -1955,7 +1958,7 @@ namespace WordAddIn1
                 }
             }
             
-            System.Diagnostics.Debug.WriteLine($"对比结果 (Chunk {chunkIndex}): {(isMatch ? "一致" : "不一致")}");
+            ExtractDetailLog(true, $"对比结果 (Chunk {chunkIndex}): {(isMatch ? "一致" : "不一致")}");
         }
 
         /// <summary>
@@ -1994,7 +1997,7 @@ namespace WordAddIn1
                     }
                     else
                     {
-                        System.Diagnostics.Debug.WriteLine($"⚠️ 警告：找不到句子名称 {sentenceName} 对应的内容");
+                        ExtractDetailLog(true, $"⚠️ 警告：找不到句子名称 {sentenceName} 对应的内容");
                     }
                 }
 
@@ -2071,11 +2074,11 @@ namespace WordAddIn1
             {
                 if (!apiResult.Success)
                 {
-                    System.Diagnostics.Debug.WriteLine($"⚠️ 接口请求失败: {apiResult.StatusCode}");
+                    ExtractDetailLog(true, $"⚠️ 接口请求失败: {apiResult.StatusCode}");
                     if (!string.IsNullOrEmpty(apiResult.Body))
                     {
                         int previewLen = Math.Min(500, apiResult.Body.Length);
-                        System.Diagnostics.Debug.WriteLine(
+                        ExtractDetailLog(true, 
                             $"⚠️ 错误内容（前{previewLen}字符）: {apiResult.Body.Substring(0, previewLen)}");
                     }
 
@@ -2083,8 +2086,8 @@ namespace WordAddIn1
                 }
 
                 string responseContent = apiResult.Body ?? "";
-                System.Diagnostics.Debug.WriteLine($"[API] 响应状态码: {apiResult.StatusCode}");
-                System.Diagnostics.Debug.WriteLine($"[API] 响应体长度: {responseContent.Length} 字符");
+                ExtractDetailLog(true, $"[API] 响应状态码: {apiResult.StatusCode}");
+                ExtractDetailLog(true, $"[API] 响应体长度: {responseContent.Length} 字符");
 
                 var responseObj = JObject.Parse(responseContent);
                 if (responseObj["success"]?.Value<bool>() == true && responseObj["data"] != null)
@@ -2118,11 +2121,11 @@ namespace WordAddIn1
                                             else
                                             {
                                                 // 如果格式不正确，记录警告但跳过
-                                                System.Diagnostics.Debug.WriteLine($"[API] ⚠️ 警告：句子映射格式不正确，期望四元组，实际收到 {mappingArray.Count} 个元素，已跳过");
+                                                ExtractDetailLog(true, $"[API] ⚠️ 警告：句子映射格式不正确，期望四元组，实际收到 {mappingArray.Count} 个元素，已跳过");
                                             }
                                         }
                                     }
-                                    System.Diagnostics.Debug.WriteLine($"[API] 跳过 {sentenceMappings.Count} 条句子映射（本期不调用切句）");
+                                    ExtractDetailLog(true, $"[API] 跳过 {sentenceMappings.Count} 条句子映射（本期不调用切句）");
                                     DocumentState.SetSentenceMappings(null);
                                 }
 
@@ -2144,7 +2147,7 @@ namespace WordAddIn1
                                     }
 
                                     DocumentState.SetParagraphMappings(paragraphMappings);
-                                    System.Diagnostics.Debug.WriteLine(
+                                    ExtractDetailLog(true, 
                                         $"[API] 已设置 {paragraphMappings.Count} 条段落映射");
                                 }
 
@@ -2184,7 +2187,7 @@ namespace WordAddIn1
                                     : "";
                                 if (!hasParagraphSnapshot || !hasParagraphSegSnapshot)
                                 {
-                                    System.Diagnostics.Debug.WriteLine(
+                                    ExtractDetailLog(true, 
                                         "[API] 响应缺少 ParagraphSnapshot 或 ParagraphSegSnapshot，段落快照置空");
                                 }
 
@@ -2195,7 +2198,7 @@ namespace WordAddIn1
                                     paragraphSnapshot,
                                     paragraphSegSnapshot,
                                     historySource);
-                                System.Diagnostics.Debug.WriteLine($"[API] 已设置快照: Snapshot={snapshot}, SegSnapshot={segSnapshot}");
+                                ExtractDetailLog(true, $"[API] 已设置快照: Snapshot={snapshot}, SegSnapshot={segSnapshot}");
 
                                 // 设置SnapshotIdx（如果API返回了该字段）
                                 // 如果没有收到API返回或字段不存在，保持默认值-1
@@ -2203,13 +2206,13 @@ namespace WordAddIn1
                                 {
                                     int snapshotIdx = data["SnapshotIdx"]?.Value<int>() ?? -1;
                                     DocumentState.SetSnapshotIdx(snapshotIdx);
-                                    System.Diagnostics.Debug.WriteLine($"[API] 已设置快照索引: {snapshotIdx}");
+                                    ExtractDetailLog(true, $"[API] 已设置快照索引: {snapshotIdx}");
                                 }
                                 else
                                 {
                                     // 明确设置为-1，表示未收到API返回
                                     DocumentState.SetSnapshotIdx(-1);
-                                    System.Diagnostics.Debug.WriteLine($"[API] 未收到快照索引，设置为默认值-1");
+                                    ExtractDetailLog(true, $"[API] 未收到快照索引，设置为默认值-1");
                                 }
 
                                 // 从API返回的数据中提取并设置TableIndexToIdMap
@@ -2219,7 +2222,7 @@ namespace WordAddIn1
                                     if (tableIndexToIdMapFromApi != null)
                                     {
                                         DocumentState.SetTableIndexToIdMap(tableIndexToIdMapFromApi);
-                                        System.Diagnostics.Debug.WriteLine($"[API] 已设置表格序号到编号映射，共 {tableIndexToIdMapFromApi.Count} 个表格");
+                                        ExtractDetailLog(true, $"[API] 已设置表格序号到编号映射，共 {tableIndexToIdMapFromApi.Count} 个表格");
                                         ApplyBackendTableStamps(document);
                                     }
                                 }
@@ -2232,7 +2235,7 @@ namespace WordAddIn1
                                         DocumentState.SetChartIdOrder(
                                             chartIndexToIdMapFromApi.Keys.OrderBy(k => k)
                                                 .Select(k => chartIndexToIdMapFromApi[k]).ToList());
-                                        System.Diagnostics.Debug.WriteLine(
+                                        ExtractDetailLog(true, 
                                             $"[API] 已设置图表序号到编号映射，共 {chartIndexToIdMapFromApi.Count} 个图表");
                                         ApplyBackendChartStamps(document);
                                     }
@@ -2244,7 +2247,7 @@ namespace WordAddIn1
                                     if (imageIndexToIdMapFromApi != null)
                                     {
                                         DocumentState.SetImageIndexToIdMap(imageIndexToIdMapFromApi);
-                                        System.Diagnostics.Debug.WriteLine(
+                                        ExtractDetailLog(true, 
                                             $"[API] 已设置图片序号到编号映射，共 {imageIndexToIdMapFromApi.Count} 个图片");
                                     }
                                 }
@@ -2256,7 +2259,7 @@ namespace WordAddIn1
                                 {
                                     tableIndexToIdMap[i + 1] = tableIdOrder[i]; // 序号从1开始
                                 }
-                                System.Diagnostics.Debug.WriteLine($"✅ API处理：生成表格序号到编号映射，共 {tableIndexToIdMap.Count} 个表格");
+                                ExtractDetailLog(true, $"✅ API处理：生成表格序号到编号映射，共 {tableIndexToIdMap.Count} 个表格");
 
                                 // 构建ProcessingResult
                                 var processingResult = new ProcessingResult
@@ -2292,16 +2295,16 @@ namespace WordAddIn1
                                     }
                                 }
                                 
-                                System.Diagnostics.Debug.WriteLine("✅ 接口处理文档成功，DocumentState已更新");
+                                ExtractDetailLog(true, "✅ 接口处理文档成功，DocumentState已更新");
                                 return processingResult;
                 }
-                System.Diagnostics.Debug.WriteLine($"⚠️ 接口返回失败: {responseContent}");
+                ExtractDetailLog(true, $"⚠️ 接口返回失败: {responseContent}");
                 return null;
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"⚠️ 解析接口响应时发生异常: {ex.Message}");
-                System.Diagnostics.Debug.WriteLine($"⚠️ 堆栈跟踪: {ex.StackTrace}");
+                ExtractDetailLog(true, $"⚠️ 解析接口响应时发生异常: {ex.Message}");
+                ExtractDetailLog(true, $"⚠️ 堆栈跟踪: {ex.StackTrace}");
                 return null;
             }
         }
@@ -2369,7 +2372,7 @@ namespace WordAddIn1
 
                 if (verbose)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[第一步半] ✅ 文档副本已保存: {tempFilePath}");
+                    ExtractDetailLog(true, $"[第一步半] ✅ 文档副本已保存: {tempFilePath}");
                 }
 
                 if (createSeparateCopy)
@@ -2379,7 +2382,7 @@ namespace WordAddIn1
                     docCopyPath = copyFilePath;
                     if (verbose)
                     {
-                        System.Diagnostics.Debug.WriteLine($"[第一步半] ✅ 文档副本的副本已创建: {docCopyPath}");
+                        ExtractDetailLog(true, $"[第一步半] ✅ 文档副本的副本已创建: {docCopyPath}");
                     }
                 }
                 else
@@ -2391,7 +2394,7 @@ namespace WordAddIn1
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[文档副本] ⚠️ 副本写入失败: {ex.Message}");
+                ExtractDetailLog(true, $"[文档副本] ⚠️ 副本写入失败: {ex.Message}");
                 docCopyPath = null;
                 tempFilePath = null;
                 return false;
@@ -2417,7 +2420,7 @@ namespace WordAddIn1
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[文档副本] 覆盖前删除失败: {path} {ex.Message}");
+                ExtractDetailLog(true, $"[文档副本] 覆盖前删除失败: {path} {ex.Message}");
             }
         }
 
@@ -2601,7 +2604,7 @@ namespace WordAddIn1
         private static void LogPersistCopy(string message)
         {
             string line = "[抽图副本] " + (message ?? "");
-            System.Diagnostics.Debug.WriteLine(line);
+            ExtractDetailLog(true, line);
             try
             {
                 EasyWriteLog.WriteLine(line);
@@ -2846,11 +2849,11 @@ namespace WordAddIn1
                     // 等待一下，确保文件没有被占用
                     System.Threading.Thread.Sleep(500);
                     File.Delete(docCopyPath);
-                    System.Diagnostics.Debug.WriteLine($"[清理] ✅ 临时文件副本的副本已删除: {docCopyPath}");
+                    ExtractDetailLog(true, $"[清理] ✅ 临时文件副本的副本已删除: {docCopyPath}");
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[清理] ⚠️ 删除临时文件副本的副本失败: {ex.Message}");
+                    ExtractDetailLog(true, $"[清理] ⚠️ 删除临时文件副本的副本失败: {ex.Message}");
                 }
             }
             
@@ -2862,11 +2865,11 @@ namespace WordAddIn1
                     // 等待一下，确保文件没有被占用
                     System.Threading.Thread.Sleep(500);
                     File.Delete(tempFilePath);
-                    System.Diagnostics.Debug.WriteLine($"[清理] ✅ 临时文件副本已删除: {tempFilePath}");
+                    ExtractDetailLog(true, $"[清理] ✅ 临时文件副本已删除: {tempFilePath}");
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[清理] ⚠️ 删除临时文件副本失败: {ex.Message}");
+                    ExtractDetailLog(true, $"[清理] ⚠️ 删除临时文件副本失败: {ex.Message}");
                 }
             }
         }
