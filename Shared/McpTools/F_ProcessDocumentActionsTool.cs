@@ -2885,25 +2885,41 @@ namespace WordAddIn1
                 }
 
                 Word.Range targetRange = locate.Range;
-                string beforeDump = DumpDeleteLocate(doc, names, targetRange, out Word.Table probeTable, out int probeRow, out int probeCol);
+                bool logCell = EasyWriteDiagnostics.IsEnabled(DebugCategory.Table);
+                Word.Table probeTable = null;
+                int probeRow = 0;
+                int probeCol = 0;
+                string beforeDump = "";
+                if (logCell)
+                {
+                    beforeDump = DumpDeleteLocate(
+                        doc, names, targetRange, out probeTable, out probeRow, out probeCol);
+                }
 
                 int cursorPos = targetRange.Start;
                 if (!TryDeleteWritableRange(doc, targetRange, out string deleteError, out string deletePath))
                 {
                     result.ErrorMessage = deleteError ?? "删除失败";
-                    result.DebugDump = beforeDump + " path=" + deletePath;
-                    Debug.WriteLine("[cell-del] " + result.DebugDump);
+                    if (logCell)
+                    {
+                        result.DebugDump = beforeDump + " path=" + deletePath;
+                        EasyWriteDiagnostics.Log(DebugCategory.Table, "[cell-del] " + result.DebugDump);
+                    }
+
                     return result;
                 }
 
-                ClearEmptyNumberedParasInCell(doc, probeTable, probeRow, probeCol);
                 MoveSelectionAfterDelete(doc, cursorPos);
 
                 result.Success = true;
-                result.DebugDump = beforeDump
-                    + " path=" + deletePath
-                    + " after=" + DumpCellParas(probeTable, probeRow, probeCol);
-                Debug.WriteLine("[cell-del] " + result.DebugDump);
+                if (logCell)
+                {
+                    result.DebugDump = beforeDump
+                        + " path=" + deletePath
+                        + " after=" + DumpCellParas(probeTable, probeRow, probeCol);
+                    EasyWriteDiagnostics.Log(DebugCategory.Table, "[cell-del] " + result.DebugDump);
+                }
+
                 return result;
             }
             catch (Exception ex)
@@ -2931,6 +2947,7 @@ namespace WordAddIn1
             try
             {
                 Word.Range deleteRange = ParagraphRangeLocator.ExcludeTrailingCellMarks(doc, targetRange);
+                ClearNumberIfCellLastParagraph(doc, deleteRange);
                 if (TryClearCellWhenDeleteWouldHitMark(doc, deleteRange))
                 {
                     path = "clear-body";
@@ -3188,41 +3205,37 @@ namespace WordAddIn1
         }
 
         /// <summary>
-        /// 格末 Delete 去不掉段本身，空段会留下自动编号。只清空段，有字的编号不动。
+        /// 只有格末最后一段会在 Delete 后留下带自动编号的空行。先清这一段的编号再删。
+        /// 中间段不扫。删不掉的空行是格子必须留一段，不再整格检查。
         /// </summary>
-        private static void ClearEmptyNumberedParasInCell(
-            Word.Document doc,
-            Word.Table table,
-            int row,
-            int col)
+        private static void ClearNumberIfCellLastParagraph(Word.Document doc, Word.Range targetRange)
         {
-            if (doc == null || table == null || row < 1 || col < 1)
+            if (doc == null || targetRange == null)
+            {
+                return;
+            }
+
+            if (!TryGetCell(targetRange, out Word.Cell cell))
             {
                 return;
             }
 
             try
             {
-                Word.Cell cell = table.Cell(row, col);
                 int n = cell.Range.Paragraphs.Count;
-                for (int i = 1; i <= n; i++)
+                if (n < 1)
                 {
-                    Word.Range hitRange = cell.Range.Paragraphs[i].Range;
-                    Word.Range body = ParagraphRangeLocator.ExcludeTrailingParagraphMark(doc, hitRange);
-                    string text = body == null ? "" : (body.Text ?? "");
-                    if (text.Trim().Length > 0)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        hitRange.ListFormat.RemoveNumbers();
-                    }
-                    catch
-                    {
-                    }
+                    return;
                 }
+
+                Word.Range last = cell.Range.Paragraphs[n].Range;
+                int start = targetRange.Start;
+                if (start < last.Start || start >= last.End)
+                {
+                    return;
+                }
+
+                last.ListFormat.RemoveNumbers();
             }
             catch
             {
