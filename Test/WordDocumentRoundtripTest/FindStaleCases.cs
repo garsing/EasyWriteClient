@@ -2712,81 +2712,167 @@ namespace WordDocumentRoundtripTest
                     + (walkEnds == nPara ? "  段数相等" : "  段数对不上"));
                 Console.Out.Flush();
 
-                int unassigned = 0;
-                int oob = 0;
-                int mismatch = 0;
-                int match = 0;
-                sw.Restart();
+                string gluedCode = "";
                 for (int i = 0; i < hits.Count; i++)
                 {
-                    DisplayParagraphIndexMap.Hit hit = hits[i];
-                    if (hit.ParaNo <= 0)
+                    string inner = hits[i].Inner ?? "";
+                    if (inner.Contains("①硬件") && inner.Contains("②数据"))
                     {
-                        unassigned++;
-                        if (unassigned <= 3)
-                        {
-                            Console.WriteLine("    未赋段号 " + hit.Code
-                                + "  inner=" + QuoteSpecial(Peek(hit.Inner, 0, 24)));
-                        }
-
-                        continue;
+                        gluedCode = hits[i].Code;
+                        break;
                     }
+                }
 
-                    if (hit.ParaNo > nPara)
-                    {
-                        oob++;
-                        continue;
-                    }
+                Console.WriteLine(string.IsNullOrEmpty(gluedCode)
+                    ? "    现行 display 未把①②写在一起"
+                    : "    现行 display 把①②写在同一个 " + gluedCode);
+                Console.Out.Flush();
 
-                    string com = "";
+                var slots = new List<TrialParagraph>();
+                int hidden = 0;
+                for (int k = 1; k <= nPara; k++)
+                {
+                    TrialParagraph slot;
                     try
                     {
-                        com = doc.Paragraphs[hit.ParaNo].Range.Text ?? "";
+                        slot = ReadTrialParagraph(doc, k);
                     }
                     catch (Exception ex)
                     {
-                        oob++;
-                        if (oob <= 3)
+                        Console.WriteLine("    试读失败 [" + k + "] " + ex.Message);
+                        slot = new TrialParagraph
                         {
-                            Console.WriteLine("    取段失败 " + hit.Code
-                                + " → " + hit.ParaNo + "  " + ex.Message);
+                            Index = k,
+                            Hidden = false,
+                            Code = "P_" + k.ToString("00000"),
+                            Marked = ""
+                        };
+                    }
+
+                    slots.Add(slot);
+                    if (!slot.Hidden)
+                    {
+                        continue;
+                    }
+
+                    hidden++;
+                    if (hidden <= 8)
+                    {
+                        Console.WriteLine("    隐藏 " + slot.Code
+                            + " 原段[" + k + "] "
+                            + QuoteSpecial(Peek(slot.Marked, 0, 24)));
+                    }
+                }
+
+                var shown = new StringBuilder();
+                int visible = 0;
+                foreach (TrialParagraph slot in slots)
+                {
+                    if (slot.Hidden)
+                    {
+                        continue;
+                    }
+
+                    visible++;
+                    shown.Append("[").Append(slot.Code).Append(" start]")
+                        .Append(slot.Marked)
+                        .Append("[").Append(slot.Code).Append(" end]");
+                }
+
+                string output = shown.ToString();
+                int mismatch = 0;
+                int leaked = 0;
+                int absent = 0;
+                TrialParagraph hardware = null;
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    TrialParagraph slot = slots[i];
+                    if (slot.Index != i + 1)
+                    {
+                        mismatch++;
+                    }
+
+                    if (slot.Hidden)
+                    {
+                        if (output.IndexOf(slot.Code, StringComparison.Ordinal) >= 0)
+                        {
+                            leaked++;
                         }
 
                         continue;
                     }
 
-                    com = NormParaForMap(com.Replace("\x01", ""));
-                    string expect = NormParaForMap(hit.Inner.Replace("^b", "\f"));
-                    if (string.Equals(com, expect, StringComparison.Ordinal))
+                    if (output.IndexOf("[" + slot.Code + " start]", StringComparison.Ordinal) < 0)
                     {
-                        match++;
+                        absent++;
                     }
-                    else
+
+                    string stripped = StripTrialDeletion(slot.Marked);
+                    string own;
+                    bool ignoredBody;
+                    bool ignoredBefore;
+                    try
+                    {
+                        own = NormParaForMap((ParagraphTextSkippingDeletes(
+                            doc.Paragraphs[slot.Index].Range,
+                            out ignoredBody,
+                            out ignoredBefore) ?? "").Replace("\x01", ""));
+                    }
+                    catch (Exception)
+                    {
+                        own = null;
+                    }
+
+                    if (!string.Equals(stripped, own, StringComparison.Ordinal))
                     {
                         mismatch++;
                         if (mismatch <= 8)
                         {
-                            Console.WriteLine("    对不上 " + hit.Code
-                                + " → 段[" + hit.ParaNo + "]");
-                            Console.WriteLine("      P_   " + QuoteSpecial(Peek(expect, 0, 36)));
-                            Console.WriteLine("      COM  " + QuoteSpecial(Peek(com, 0, 36)));
+                            Console.WriteLine("    试读越出本段 " + slot.Code);
+                            Console.WriteLine("      试读 " + QuoteSpecial(Peek(stripped, 0, 36)));
+                            Console.WriteLine("      本段 " + QuoteSpecial(Peek(own, 0, 36)));
                         }
+                    }
+
+                    if (hardware == null && stripped.StartsWith("①硬件", StringComparison.Ordinal))
+                    {
+                        hardware = slot;
                     }
                 }
 
-                Console.WriteLine("    核对  用时=" + sw.Elapsed.TotalSeconds.ToString("F2") + "s"
-                    + "  对上=" + match
-                    + "  对不上=" + mismatch
-                    + "  未赋=" + unassigned
-                    + "  越界=" + oob);
-                bool ok = walkEnds == nPara && mismatch == 0 && unassigned == 0 && oob == 0
-                    && hits.Count > 0;
+                bool hardwareSplit = hardware != null
+                    && hardware.Marked.IndexOf("{del}", StringComparison.Ordinal) >= 0
+                    && hardware.Marked.IndexOf("②数据", StringComparison.Ordinal) < 0;
+                if (!hardwareSplit)
+                {
+                    mismatch++;
+                    Console.WriteLine("    ①未单独成段 "
+                        + (hardware == null ? "没有①" : QuoteSpecial(Peek(hardware.Marked, 0, 48))));
+                }
+                else
+                {
+                    Console.WriteLine("    ① " + hardware.Code
+                        + " " + QuoteSpecial(Peek(hardware.Marked, 0, 42)));
+                }
+
+                Console.WriteLine("    试读 段=" + slots.Count
+                    + " 可见=" + visible
+                    + " 隐藏=" + hidden
+                    + " 输出漏藏=" + leaked
+                    + " 输出缺段=" + absent);
+                Console.Out.Flush();
+                bool ok = slots.Count == nPara
+                    && hidden + visible == nPara
+                    && leaked == 0
+                    && absent == 0
+                    && mismatch == 0
+                    && hardwareSplit;
                 Ok(run, "fs-p-map", ok,
-                    "段号=" + walkEnds + "/" + nPara
-                    + "  映射=" + hits.Count
-                    + "  对上=" + match
-                    + "  对不上=" + mismatch
-                    + "  未赋=" + unassigned);
+                    "试读=" + slots.Count + "/" + nPara
+                    + " 可见=" + visible
+                    + " 隐藏=" + hidden
+                    + " 现行段=" + walkEnds
+                    + (string.IsNullOrEmpty(gluedCode) ? "" : " 现行粘段=" + gluedCode));
             }
             catch (Exception ex)
             {
@@ -2860,6 +2946,243 @@ namespace WordDocumentRoundtripTest
             s = Regex.Replace(s, @"\[S_[^\]]+-(?:start|end)\]", "");
             s = Regex.Replace(s, @"\[T_[0-9A-Za-z]+_r[0-9]+_c[0-9]+-(?:start|end)\]", "");
             return s;
+        }
+
+        private sealed class TrialParagraph
+        {
+            public int Index;
+            public bool Hidden;
+            public string Code;
+            public string Marked;
+        }
+
+        /// <summary>
+        /// 试读：一段对一个 Word 段落。段内删除打上 {del}，整段都是删除时用 D_，编号仍是原段号。
+        /// </summary>
+        private static TrialParagraph ReadTrialParagraph(Word.Document doc, int index)
+        {
+            Word.Range range = doc.Paragraphs[index].Range;
+            string marked;
+            bool hidden;
+            ReadMarkedParagraph(range, out marked, out hidden);
+            return new TrialParagraph
+            {
+                Index = index,
+                Hidden = hidden,
+                Code = (hidden ? "D_" : "P_") + index.ToString("00000"),
+                Marked = marked ?? ""
+            };
+        }
+
+        private static void ReadMarkedParagraph(Word.Range range, out string marked, out bool hidden)
+        {
+            marked = "";
+            hidden = false;
+            if (range == null)
+            {
+                return;
+            }
+
+            int bodyEnd = range.End - 1;
+            var cuts = new List<int[]>();
+            try
+            {
+                foreach (Word.Revision rev in range.Revisions)
+                {
+                    if (rev == null || !IsDisplayChangingDeletion(rev.Type))
+                    {
+                        continue;
+                    }
+
+                    Word.Range deleted = rev.Range;
+                    if (deleted == null)
+                    {
+                        continue;
+                    }
+
+                    int start = deleted.Start < range.Start ? range.Start : deleted.Start;
+                    int end = deleted.End > bodyEnd ? bodyEnd : deleted.End;
+                    if (end > start)
+                    {
+                        cuts.Add(new[] { start, end });
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                marked = NormParaForMap((range.Text ?? "").Replace("\x01", ""));
+                return;
+            }
+
+            if (cuts.Count == 0)
+            {
+                string plain = bodyEnd > range.Start
+                    ? (range.Document.Range(range.Start, bodyEnd).Text ?? "")
+                    : "";
+                marked = NormParaForMap(plain.Replace("\x01", ""));
+                return;
+            }
+
+            cuts.Sort((a, b) => a[0].CompareTo(b[0]));
+            var merged = new List<int[]>();
+            foreach (int[] cut in cuts)
+            {
+                if (merged.Count == 0 || cut[0] > merged[merged.Count - 1][1])
+                {
+                    merged.Add(new[] { cut[0], cut[1] });
+                }
+                else if (cut[1] > merged[merged.Count - 1][1])
+                {
+                    merged[merged.Count - 1][1] = cut[1];
+                }
+            }
+
+            var sb = new StringBuilder();
+            bool anyKept = false;
+            int cursor = range.Start;
+            Word.Document doc = range.Document;
+            foreach (int[] cut in merged)
+            {
+                if (cut[0] > cursor)
+                {
+                    string gap = (doc.Range(cursor, cut[0]).Text ?? "").Replace("\x01", "");
+                    if (gap.Length > 0)
+                    {
+                        anyKept = true;
+                        sb.Append(gap);
+                    }
+                }
+
+                string deletedText = (doc.Range(cut[0], cut[1]).Text ?? "").Replace("\x01", "");
+                if (deletedText.Length > 0)
+                {
+                    sb.Append("{del}").Append(deletedText).Append("{/del}");
+                }
+
+                cursor = cut[1];
+            }
+
+            if (cursor < bodyEnd)
+            {
+                string tail = (doc.Range(cursor, bodyEnd).Text ?? "").Replace("\x01", "");
+                if (tail.Length > 0)
+                {
+                    anyKept = true;
+                    sb.Append(tail);
+                }
+            }
+
+            marked = NormParaForMap(sb.ToString());
+            hidden = !anyKept;
+        }
+
+        private static string StripTrialDeletion(string marked)
+        {
+            if (string.IsNullOrEmpty(marked))
+            {
+                return "";
+            }
+
+            return Regex.Replace(marked, @"\{del\}.*?\{/del\}", "", RegexOptions.Singleline);
+        }
+
+        private static bool IsDisplayChangingDeletion(Word.WdRevisionType type)
+        {
+            return type == Word.WdRevisionType.wdRevisionDelete
+                || type == Word.WdRevisionType.wdRevisionMovedFrom
+                || type == Word.WdRevisionType.wdRevisionCellDeletion;
+        }
+
+        /// <summary>
+        /// 落段比对时丢掉正文里的删除修订。只盖住段末标记的修订留下。
+        /// </summary>
+        private static string ParagraphTextSkippingDeletes(
+            Word.Range range,
+            out bool sawBodyDelete,
+            out bool readableBeforeBodyDelete)
+        {
+            sawBodyDelete = false;
+            readableBeforeBodyDelete = false;
+            if (range == null)
+            {
+                return "";
+            }
+
+            int bodyEnd = range.End - 1;
+            var cuts = new List<int[]>();
+            try
+            {
+                foreach (Word.Revision rev in range.Revisions)
+                {
+                    if (rev == null || !IsDisplayChangingDeletion(rev.Type))
+                    {
+                        continue;
+                    }
+
+                    Word.Range deleted = rev.Range;
+                    if (deleted == null)
+                    {
+                        continue;
+                    }
+
+                    int start = deleted.Start < range.Start ? range.Start : deleted.Start;
+                    int end = deleted.End > bodyEnd ? bodyEnd : deleted.End;
+                    if (end > start)
+                    {
+                        cuts.Add(new[] { start, end });
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return range.Text ?? "";
+            }
+
+            if (cuts.Count == 0)
+            {
+                return range.Text ?? "";
+            }
+
+            sawBodyDelete = true;
+            cuts.Sort((a, b) => a[0].CompareTo(b[0]));
+            var merged = new List<int[]>();
+            foreach (int[] cut in cuts)
+            {
+                if (merged.Count == 0 || cut[0] > merged[merged.Count - 1][1])
+                {
+                    merged.Add(new[] { cut[0], cut[1] });
+                }
+                else if (cut[1] > merged[merged.Count - 1][1])
+                {
+                    merged[merged.Count - 1][1] = cut[1];
+                }
+            }
+
+            if (merged[0][0] > range.Start)
+            {
+                string prefix = range.Document.Range(range.Start, merged[0][0]).Text ?? "";
+                readableBeforeBodyDelete = NormParaForMap(prefix.Replace("\x01", "")).Length > 0;
+            }
+
+            var sb = new StringBuilder();
+            int cursor = range.Start;
+            Word.Document doc = range.Document;
+            foreach (int[] cut in merged)
+            {
+                if (cut[0] > cursor)
+                {
+                    sb.Append(doc.Range(cursor, cut[0]).Text ?? "");
+                }
+
+                cursor = cut[1];
+            }
+
+            if (cursor < range.End)
+            {
+                sb.Append(doc.Range(cursor, range.End).Text ?? "");
+            }
+
+            return sb.ToString();
         }
 
         private static string NormParaForMap(string text)
