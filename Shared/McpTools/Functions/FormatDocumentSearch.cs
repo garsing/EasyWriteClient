@@ -14,7 +14,7 @@ namespace WordAddIn1
     /// <summary>按最终格式搜索。字符和段落都收 P_。</summary>
     public static class FormatDocumentSearch
     {
-        public const int InlineLimit = 50;
+        public const int InlineLimit = 100;
         public const string CharacterFile = "format_search_character.json";
         public const string ParagraphFile = "format_search_paragraph.json";
 
