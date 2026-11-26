@@ -631,7 +631,7 @@ namespace WordAddIn1
                         link = null;
                     }
 
-                    if (link != null)
+                    if (IsCharacterStyle(link))
                     {
                         FormatInheritHelper.ApplyStyleCharacter(link, snapshot);
                     }
@@ -755,6 +755,23 @@ namespace WordAddIn1
             }
         }
 
+        private static bool IsCharacterStyle(Word.Style style)
+        {
+            if (style == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                return style.Type == Word.WdStyleType.wdStyleTypeCharacter;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static Word.Style BuiltinTocStyle(Word.Document doc, string level, out string error)
         {
             error = null;
@@ -870,7 +887,7 @@ namespace WordAddIn1
             {
                 Word.Style fromLink = from.get_LinkStyle() as Word.Style;
                 Word.Style toLink = to.get_LinkStyle() as Word.Style;
-                if (fromLink != null && toLink != null)
+                if (IsCharacterStyle(fromLink) && IsCharacterStyle(toLink))
                 {
                     CopyFont(fromLink.Font, toLink.Font);
                 }

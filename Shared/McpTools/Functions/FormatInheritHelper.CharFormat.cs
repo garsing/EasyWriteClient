@@ -179,7 +179,7 @@ namespace WordAddIn1
                 WriteColorFormat(font.TextColor, value);
                 break;
             case "is_bold":
-                font.Bold = (ReadBool(value) ? 1 : 0);
+                font.Bold = ReadBool(value) ? (range == null ? -1 : 1) : 0;
                 break;
             case "bold_bi":
                 font.BoldBi = TriInt(value);

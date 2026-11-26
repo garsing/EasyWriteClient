@@ -146,6 +146,13 @@ namespace WordAddIn1
                 return false;
             }
 
+            if (!SameStoryAfterTrailingMarks(joined, story)
+                && TryKeepParagraphMatching(xml, story, out string sliced)
+                && TryParse(sliced, out runs, out joined, out error))
+            {
+                xml = sliced;
+            }
+
             if (!SameStoryAfterTrailingMarks(joined, story))
             {
                 error = "字符格式与正文对不上：区间 " + joined.Length + " 字，Range.Text " + story.Length + " 字";
@@ -200,6 +207,83 @@ namespace WordAddIn1
                 StripTrailingStoryMarks(joined),
                 StripTrailingStoryMarks(story),
                 StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// 域结果里某一段的 WordOpenXML 会把同域后面几段一起导出。只留下和 Range.Text 对得上的那一段。
+        /// </summary>
+        private static bool TryKeepParagraphMatching(string xml, string story, out string sliced)
+        {
+            sliced = null;
+            if (string.IsNullOrEmpty(xml) || string.IsNullOrEmpty(story))
+            {
+                return false;
+            }
+
+            XDocument source;
+            try
+            {
+                source = XDocument.Parse(xml);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            XElement sourceBody = source.Descendants(W + "body").FirstOrDefault();
+            if (sourceBody == null)
+            {
+                return false;
+            }
+
+            List<XElement> paragraphs = sourceBody.Elements(W + "p").ToList();
+            if (paragraphs.Count < 2)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < paragraphs.Count; i++)
+            {
+                XDocument doc;
+                try
+                {
+                    doc = XDocument.Parse(xml);
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+
+                XElement body = doc.Descendants(W + "body").FirstOrDefault();
+                if (body == null)
+                {
+                    return false;
+                }
+
+                List<XElement> row = body.Elements(W + "p").ToList();
+                if (row.Count != paragraphs.Count)
+                {
+                    return false;
+                }
+
+                for (int j = 0; j < row.Count; j++)
+                {
+                    if (j != i)
+                    {
+                        row[j].Remove();
+                    }
+                }
+
+                string candidate = doc.ToString(SaveOptions.DisableFormatting);
+                if (TryParse(candidate, out _, out string joined, out _)
+                    && SameStoryAfterTrailingMarks(joined, story))
+                {
+                    sliced = candidate;
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static void FillWordClassicBools(Word.Range range, List<Dictionary<string, object>> runs)

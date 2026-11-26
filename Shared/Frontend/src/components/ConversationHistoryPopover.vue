@@ -33,7 +33,11 @@
           @contextmenu.prevent
         />
         <span v-else class="history-item-title">{{ item.title || '未命名对话' }}</span>
-        <span v-if="!item.isDraft" class="history-item-time">{{ formatRelativeTime(item.last_message_at || item.updated_at) }}</span>
+        <span v-if="!item.isDraft || runMark(item)" class="history-item-meta">
+          <span v-if="runMark(item) === 'running'" class="run-mark run-mark--spin" aria-label="正在跑" />
+          <span v-else-if="runMark(item) === 'done'" class="run-mark run-mark--dot" aria-label="已跑完" />
+          <span v-if="!item.isDraft" class="history-item-time">{{ formatRelativeTime(item.last_message_at || item.updated_at) }}</span>
+        </span>
       </div>
       <div v-if="loadingMore" class="hint">加载更多…</div>
     </div>
@@ -89,8 +93,14 @@ const props = defineProps({
   loadingMore: { type: Boolean, default: false },
   hasMore: { type: Boolean, default: false },
   error: { type: String, default: '' },
-  activeId: { type: [String, Number], default: null }
+  activeId: { type: [String, Number], default: null },
+  runMarks: { type: Object, default: () => ({}) }
 })
+
+function runMark (item) {
+  if (!item || item.isDraft) return ''
+  return props.runMarks[String(item.id)] || ''
+}
 
 const emit = defineEmits(['select', 'close', 'load-more', 'rename', 'delete'])
 
@@ -494,6 +504,37 @@ function onHistoryScroll (e) {
 
 .history-item.active {
   background: rgba(0, 0, 0, 0.06);
+}
+
+.history-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.run-mark {
+  flex-shrink: 0;
+}
+
+.run-mark--spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #d0d0d0;
+  border-top-color: #3b82f6;
+  border-radius: 50%;
+  animation: run-spin 0.8s linear infinite;
+}
+
+.run-mark--dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #3b82f6;
+}
+
+@keyframes run-spin {
+  to { transform: rotate(360deg); }
 }
 
 .history-item-title {

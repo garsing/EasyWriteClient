@@ -11,6 +11,7 @@
       v-if="isDesktopHost && layoutMode === 'expanded'"
       :collapsed="sidebarCollapsed"
       :tasks="displayTaskList"
+      :run-marks="runMarks"
       :open-files="openFiles"
       :selected-open-file-ids="selectedOpenFileIds"
       :active-id="activeTaskId"
@@ -86,6 +87,7 @@
         <ConversationHistoryPopover
           v-if="historyPopoverOpen"
           :tasks="displayTaskList"
+          :run-marks="runMarks"
           :loading="taskListLoading"
           :error="taskListError"
           :loading-more="taskListLoadingMore"
@@ -147,7 +149,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import ChatHeader from './components/ChatHeader.vue'
 import ConversationTitle from './components/ConversationTitle.vue'
 import ConversationSearch from './components/ConversationSearch.vue'
@@ -759,7 +761,117 @@ function removeChatAttachment (id) {
 }
 
 const messages = ref([])
-const toolCallAccumulators = new Map()
+const slots = reactive({})
+
+function slotKey (id) {
+  if (isDraftConversationId(id)) return DRAFT_TASK_ID
+  return String(id)
+}
+
+function ensureSlot (id) {
+  const key = slotKey(id)
+  if (!slots[key]) {
+    slots[key] = {
+      key,
+      messages: [],
+      isProcessing: false,
+      startedAtMs: null,
+      loopConfirm: null,
+      drainActive: false,
+      drainRisk: 'none',
+      panelHint: '',
+      stoppedLocally: false,
+      pendingSendPayload: null,
+      finishedUnseen: false,
+      runKey: null,
+      accumulators: new Map()
+    }
+  }
+  return slots[key]
+}
+
+function findSlotByRunKey (runKey) {
+  if (!runKey) return null
+  return Object.values(slots).find((slot) => slot.runKey === runKey) || null
+}
+
+function resolveSlot (payload) {
+  if (!payload) return null
+  const byRun = findSlotByRunKey(payload.runKey)
+  if (byRun) return byRun
+  const id = payload.conversationId ?? payload.conversation_id
+  if (id == null || id === '') return null
+  return ensureSlot(id)
+}
+
+function isViewing (slot) {
+  return slot && slot.key === slotKey(activeTaskId.value)
+}
+
+function bindView () {
+  const slot = ensureSlot(activeTaskId.value)
+  messages.value = slot.messages
+  isProcessing.value = slot.isProcessing
+  loopConfirm.value = slot.loopConfirm
+  drainActive.value = slot.drainActive
+  drainRisk.value = slot.drainRisk
+  panelHint.value = slot.panelHint
+  stoppedLocally.value = slot.stoppedLocally
+  pendingSendPayload.value = slot.pendingSendPayload
+  if (slot.isProcessing && slot.startedAtMs) {
+    liveTimer.value = { conversationId: slot.key, startedAtMs: slot.startedAtMs }
+    ensureLiveTimerTick()
+  } else {
+    liveTimer.value = null
+  }
+  slot.finishedUnseen = false
+}
+
+function syncSlotFromView (slot) {
+  if (!isViewing(slot)) return
+  slot.loopConfirm = loopConfirm.value
+  slot.drainActive = drainActive.value
+  slot.drainRisk = drainRisk.value
+  slot.panelHint = panelHint.value
+  slot.stoppedLocally = stoppedLocally.value
+  slot.pendingSendPayload = pendingSendPayload.value
+}
+
+function markProcessing (slot, value) {
+  const was = slot.isProcessing
+  slot.isProcessing = value
+  if (value) {
+    slot.finishedUnseen = false
+    slot.stoppedLocally = false
+    if (!slot.startedAtMs) slot.startedAtMs = Date.now()
+    ensureLiveTimerTick()
+  } else if (was) {
+    slot.startedAtMs = null
+    slot.loopConfirm = null
+    if (!isViewing(slot)) slot.finishedUnseen = true
+  }
+  if (isViewing(slot)) {
+    isProcessing.value = value
+    loopConfirm.value = slot.loopConfirm
+    if (value) {
+      liveTimer.value = { conversationId: slot.key, startedAtMs: slot.startedAtMs }
+    } else {
+      liveTimer.value = null
+    }
+  }
+}
+
+const runMarks = computed(() => {
+  const active = slotKey(activeTaskId.value)
+  const marks = {}
+  Object.values(slots).forEach((slot) => {
+    if (!slot.key || slot.key === DRAFT_TASK_ID) return
+    if (slot.isProcessing) marks[slot.key] = 'running'
+    else if (slot.finishedUnseen && slot.key !== active) marks[slot.key] = 'done'
+  })
+  return marks
+})
+
 /** 当前会话进行中的那一轮。切会话不清，结束或点停止才丢。 */
 const liveTimer = ref(null)
 const liveTimerNowMs = ref(0)
@@ -859,8 +971,8 @@ const liveTimerText = computed(() => {
   if (!slot || !visibleTurnRunning.value) return ''
   return formatLiveTimer(liveTimerNowMs.value - slot.startedAtMs)
 })
-watch(isProcessing, (value) => {
-  if (!value) clearLiveTimer()
+watch(activeTaskId, () => {
+  bindView()
 })
 const loopConfirm = ref(null)
 const stoppedLocally = ref(false)
@@ -906,7 +1018,12 @@ function handleUserStop () {
     return
   }
   stoppedLocally.value = true
-  sendMessage('stopRequest', {}).catch((err) => {
+  const stopSlot = ensureSlot(activeTaskId.value)
+  stopSlot.stoppedLocally = true
+  sendMessage('stopRequest', {
+    conversationId: activeTaskId.value,
+    runKey: stopSlot.runKey
+  }).catch((err) => {
     console.error('停止请求失败:', err)
     isProcessing.value = false
   })
@@ -916,7 +1033,11 @@ async function handleLoopIgnore () {
   const prev = loopConfirm.value
   loopConfirm.value = null
   try {
-    const res = await sendMessage('loopIgnore', {})
+    const ignoreSlot = ensureSlot(activeTaskId.value)
+    const res = await sendMessage('loopIgnore', {
+      conversationId: activeTaskId.value,
+      runKey: ignoreSlot.runKey
+    })
     if (res && res.success === false) {
       loopConfirm.value = prev
     }
@@ -928,7 +1049,9 @@ async function handleLoopIgnore () {
 
 // 处理发送消息
 const handleSend = async (content) => {
-  if (!content.trim() || isProcessing.value) return
+  const sendSlot = ensureSlot(activeTaskId.value)
+  messages.value = sendSlot.messages
+  if (!content.trim() || sendSlot.isProcessing) return
 
   const drainBlocks = drainActive.value && drainRisk.value === 'low'
 
@@ -944,9 +1067,12 @@ const handleSend = async (content) => {
   panelHint.value = ''
 
   // 立即设置处理状态，确保按钮显示停止图标。计时从这一点起跳
-  isProcessing.value = true
+  sendSlot.runKey = `run-${Date.now()}`
+  sendSlot.startedAtMs = Date.now()
+  markProcessing(sendSlot, true)
   stoppedLocally.value = false
-  startLiveTimer()
+  syncSlotFromView(sendSlot)
+  ensureLiveTimerTick()
   console.log('[App] 开始发送消息，设置 isProcessing = true')
 
   const attachmentsSnap = snapshotAttachments(chatAttachmentItems.value)
@@ -970,7 +1096,7 @@ const handleSend = async (content) => {
     ? appendToUserContent(raw, selectedOpenFiles.value)
     : raw
   apiContent = appendChatAttachmentsToUserContent(apiContent, chatAttachmentItems.value)
-  const sendPayload = { content: apiContent }
+  const sendPayload = { content: apiContent, runKey: sendSlot.runKey }
   // 附件已写入气泡与请求体，输入区立刻清空，不等模型回完
   chatFile.reset()
 
@@ -1020,7 +1146,7 @@ const handleSend = async (content) => {
     if (index >= 0) {
       messages.value.splice(index, 1)
     }
-    isProcessing.value = false
+    markProcessing(sendSlot, false)
     pendingInput.value = ''
   }
 }
@@ -1047,7 +1173,7 @@ const handleLoginRequired = async (userInput) => {
     console.error('打开登录窗口失败:', error)
   }
   
-  isProcessing.value = false
+  markProcessing(ensureSlot(activeTaskId.value), false)
   pendingInput.value = ''
 }
 
@@ -1128,10 +1254,20 @@ function applyTodoBarTodos(todos, version) {
   }
 }
 
-async function handleTodoListUpdated(payload) {
+async function handleTodoListUpdated(payload, bag) {
   const requestId = payload?.requestId || payload?.request_id
+  const conversationId = payload?.conversationId || payload?.conversation_id || bag?.key
   if (!requestId) {
     console.warn('[App] todoListUpdated missing requestId')
+    return
+  }
+
+  if (bag && !isViewing(bag)) {
+    try {
+      await sendMessage('todoListReply', { requestId, ok: true, conversationId })
+    } catch (err) {
+      console.error('[App] todoListReply (background) failed:', err)
+    }
     return
   }
 
@@ -1148,13 +1284,14 @@ async function handleTodoListUpdated(payload) {
   ) {
     try {
       await nextTick()
-      await sendMessage('todoListReply', { requestId, ok: true })
+      await sendMessage('todoListReply', { requestId, ok: true, conversationId })
     } catch (err) {
       console.error('[App] todoListReply (stale) failed:', err)
       try {
         await sendMessage('todoListReply', {
           requestId,
           ok: false,
+          conversationId,
           error: err?.message || 'todoListReply failed'
         })
       } catch (e2) {
@@ -1175,7 +1312,7 @@ async function handleTodoListUpdated(payload) {
 
   try {
     await nextTick()
-    await sendMessage('todoListReply', { requestId, ok: true })
+    await sendMessage('todoListReply', { requestId, ok: true, conversationId })
   } catch (err) {
     console.error('[App] todoListReply failed:', err)
     if (todoBarLastRequestId === requestId && todoBarPreviousSnapshot) {
@@ -1196,6 +1333,7 @@ async function handleTodoListUpdated(payload) {
       await sendMessage('todoListReply', {
         requestId,
         ok: false,
+        conversationId,
         error: err?.message || 'todoListReply failed'
       })
     } catch (e2) {
@@ -1360,6 +1498,7 @@ onMounted(() => {
   window.addEventListener('contextmenu', onShellContextMenu, true)
   window.addEventListener('mousedown', onHistoryOutsidePointerDown, true)
   window.addEventListener('keydown', onConvSearchKeyDown, true)
+  bindView()
   loadEmptyState()
   if (isDesktopHost) {
     refreshTaskList()
@@ -1368,6 +1507,10 @@ onMounted(() => {
 
   onMessage((data) => {
     console.log('收到 C# 消息:', data)
+    const routedTypes = ['userMessage','roundStart','roundRewind','systemMessage','requestStateChanged','turnTiming','loopConfirm','toolDrainChanged','orchestratorMaxRoundsReached','panelHint','clearMessages','conversationHistory','todoListUpdated','todoListRevert']
+    const bag = routedTypes.includes(data.type) ? (resolveSlot(data.data || data) || (data.type === 'clearMessages' ? ensureSlot((data.data || data).conversationId || activeTaskId.value) : null)) : null
+    if (routedTypes.includes(data.type) && !bag) return
+
     
     if (data.type === 'userMessage') {
       // 用户消息已确认（后端已收到消息）
@@ -1379,23 +1522,25 @@ onMounted(() => {
       } else if (data.id) {
         receivedBackendMessages.value.add(Number(data.id))
       }
-      const lastUserMessage = messages.value.filter(m => m.role === 'user').pop()
+      const lastUserMessage = bag.messages.filter(m => m.role === 'user').pop()
       if (lastUserMessage) {
         receivedBackendMessages.value.add(lastUserMessage.id)
       }
       console.log('[App] 收到用户消息确认，已标记为收到后端消息:', Array.from(receivedBackendMessages.value))
       // 不清除输入框和isProcessing状态，等待后端的requestStateChanged消息来管理
       // 输入框会在发送成功时清除，isProcessing会在后端开始处理时设置为true
-      clearInput() // 清除输入框
-      pendingInput.value = '' // 清空待发送消息
+      if (isViewing(bag)) {
+        clearInput()
+        pendingInput.value = ''
+      }
     } else if (data.type === 'roundStart' || data.type === 'roundRewind') {
       const payload = data.data || data
       const messageId = Number(payload.id) || 0
       if (messageId) {
-        if (!toolCallAccumulators.has(messageId)) {
-          toolCallAccumulators.set(messageId, new ToolCallAccumulator())
+        if (!bag.accumulators.has(messageId)) {
+          bag.accumulators.set(messageId, new ToolCallAccumulator())
         }
-        const acc = toolCallAccumulators.get(messageId)
+        const acc = bag.accumulators.get(messageId)
         if (data.type === 'roundStart') acc.markRoundStart()
         else acc.rewindRound()
       }
@@ -1414,10 +1559,10 @@ onMounted(() => {
       const toolCallsDelta = messageData.toolCallsDelta
       const finishReason = messageData.finishReason || messageData.finish_reason || null
 
-      if (!toolCallAccumulators.has(messageId)) {
-        toolCallAccumulators.set(messageId, new ToolCallAccumulator())
+      if (!bag.accumulators.has(messageId)) {
+        bag.accumulators.set(messageId, new ToolCallAccumulator())
       }
-      const acc = toolCallAccumulators.get(messageId)
+      const acc = bag.accumulators.get(messageId)
       // thinking 按到达顺序插入时间线（多轮工具时落在当轮，不永久置顶）
       if (reasoningContent) {
         acc.feedReasoningFromCumulative(String(reasoningContent), messageContent)
@@ -1438,7 +1583,7 @@ onMounted(() => {
 
       // 标记已收到后端消息（系统消息说明后端已经处理了用户消息）
       // 找到最后一条用户消息并标记
-      const lastUserMessage = messages.value.filter(m => m.role === 'user').pop()
+      const lastUserMessage = bag.messages.filter(m => m.role === 'user').pop()
       if (lastUserMessage) {
         receivedBackendMessages.value.add(lastUserMessage.id)
         console.log('[App] 收到系统消息，标记用户消息已收到后端响应:', lastUserMessage.id)
@@ -1453,22 +1598,22 @@ onMounted(() => {
       })
       
       // 查找现有消息（确保ID类型一致，且角色是system）
-      console.log('[App] 查找系统消息，ID:', messageId, '当前消息列表:', messages.value.map(m => ({ id: m.id, role: m.role, content: m.content?.substring(0, 20) })))
-      const index = messages.value.findIndex(m => Number(m.id) === messageId && m.role === 'system')
+      console.log('[App] 查找系统消息，ID:', messageId, '当前消息列表:', bag.messages.map(m => ({ id: m.id, role: m.role, content: m.content?.substring(0, 20) })))
+      const index = bag.messages.findIndex(m => Number(m.id) === messageId && m.role === 'system')
       const segments = mergeToolOutputText(
-        index >= 0 ? messages.value[index].segments : null,
+        index >= 0 ? bag.messages[index].segments : null,
         acc.buildSegments(messageContent)
       )
       
       if (index >= 0) {
         // 更新现有消息（流式更新）
-        console.log('[App] 更新现有消息，索引:', index, '消息ID:', messageId, '角色:', messages.value[index].role)
+        console.log('[App] 更新现有消息，索引:', index, '消息ID:', messageId, '角色:', bag.messages[index].role)
         // 只有当新内容不为空，或者现有内容为空时才更新（避免空内容覆盖非空内容）
-        if (messageContent || segments.length > 0 || !messages.value[index].content) {
-          messages.value[index].content = messageContent
-          messages.value[index].segments = segments
-          messages.value[index].isStreaming = isStreaming
-          messages.value[index].timestamp = new Date(messageData.timestamp || data.timestamp || Date.now())
+        if (messageContent || segments.length > 0 || !bag.messages[index].content) {
+          bag.messages[index].content = messageContent
+          bag.messages[index].segments = segments
+          bag.messages[index].isStreaming = isStreaming
+          bag.messages[index].timestamp = new Date(messageData.timestamp || data.timestamp || Date.now())
           console.log('[App] 消息已更新，segments:', segments.length, 'content长度:', messageContent.length)
         }
       } else {
@@ -1483,12 +1628,12 @@ onMounted(() => {
           isStreaming: isStreaming,
           isHint: !!messageData.isHint
         }
-        messages.value.push(newMessage)
-        console.log('[App] 消息已添加，当前消息数量:', messages.value.length, '添加后消息列表:', messages.value.map(m => ({ id: m.id, role: m.role, content: m.content?.substring(0, 20) })))
+        bag.messages.push(newMessage)
+        console.log('[App] 消息已添加，当前消息数量:', bag.messages.length, '添加后消息列表:', bag.messages.map(m => ({ id: m.id, role: m.role, content: m.content?.substring(0, 20) })))
       }
       
       // 定期检查消息列表，确保用户消息没有被意外删除
-      console.log('[App] 当前所有消息:', messages.value.map(m => ({ id: m.id, role: m.role, contentLength: m.content?.length || 0 })))
+      console.log('[App] 当前所有消息:', bag.messages.map(m => ({ id: m.id, role: m.role, contentLength: m.content?.length || 0 })))
 
       // 注意：isProcessing状态由requestStateChanged消息控制，不在此处设置
     } else if (data.type === 'requiresLogin') {
@@ -1500,14 +1645,18 @@ onMounted(() => {
       if (!Number.isFinite(durationMs) || durationMs < 0) {
         return
       }
+      const shown = messages.value
+      messages.value = bag.messages
       applyTurnTiming(durationMs)
+      if (!isViewing(bag)) messages.value = shown
     } else if (data.type === 'loopConfirm') {
       const payload = data.data || data
       const repeats = Number(payload.repeats)
-      loopConfirm.value = {
+      bag.loopConfirm = {
         repeats: Number.isFinite(repeats) ? repeats : 0,
         steps: Array.isArray(payload.steps) ? payload.steps : []
       }
+      if (isViewing(bag)) loopConfirm.value = bag.loopConfirm
     } else if (data.type === 'requestStateChanged') {
       // 请求状态变化（开始/停止处理）
       const stateData = data.data || data
@@ -1518,57 +1667,63 @@ onMounted(() => {
         stateData,
         data
       })
-      if (stoppedLocally.value && newState) {
+      if (bag.stoppedLocally && newState) {
         return
       }
-      if (drainActive.value && drainRisk.value === 'high' && !newState) {
+      if (bag.drainActive && bag.drainRisk === 'high' && !newState) {
         return
       }
       if (newState) {
-        stoppedLocally.value = false
+        bag.stoppedLocally = false
       }
-      if (pendingSendPayload.value && !newState) {
+      if (bag.pendingSendPayload && !newState) {
         return
       }
-      isProcessing.value = newState
-      if (!newState) {
-        loopConfirm.value = null
-      }
-      console.log('[App] 状态已改变，当前isProcessing:', isProcessing.value)
+      markProcessing(bag, newState)
+      console.log('[App] 状态已改变，当前isProcessing:', bag.isProcessing)
     } else if (data.type === 'toolDrainChanged') {
       const payload = data.data || data
-      const endedHigh = !payload.active && (payload.risk === 'high' || drainRisk.value === 'high')
-      drainActive.value = !!payload.active
-      drainRisk.value = payload.risk || 'none'
+      const endedHigh = !payload.active && (payload.risk === 'high' || bag.drainRisk === 'high')
+      bag.drainActive = !!payload.active
+      bag.drainRisk = payload.risk || 'none'
+      if (isViewing(bag)) {
+        drainActive.value = bag.drainActive
+        drainRisk.value = bag.drainRisk
+      }
       if (endedHigh) {
-        isProcessing.value = false
-        loopConfirm.value = null
+        markProcessing(bag, false)
       }
       if (!payload.active && pendingSendPayload.value) {
         const queued = pendingSendPayload.value
         pendingSendPayload.value = null
         removeDrainHint()
-        isProcessing.value = true
-        stoppedLocally.value = false
+        markProcessing(bag, true)
+        bag.stoppedLocally = false
         sendMessage('sendMessage', queued).catch((err) => {
           console.error('排队发送失败:', err)
-          isProcessing.value = false
+          markProcessing(bag, false)
         })
       }
     } else if (data.type === 'orchestratorMaxRoundsReached') {
       const payload = data.data || data
       const maxRounds = payload.maxRounds
-      panelHint.value = typeof maxRounds === 'number' && maxRounds > 0
+      bag.panelHint = typeof maxRounds === 'number' && maxRounds > 0
         ? `本轮工具调用已达上限（${maxRounds} 轮），可发送新消息继续`
         : '本轮工具调用已达上限，可发送新消息继续'
+      if (isViewing(bag)) panelHint.value = bag.panelHint
     } else if (data.type === 'panelHint') {
       const payload = data.data || data
-      panelHint.value = payload.message || ''
+      bag.panelHint = payload.message || ''
+      if (isViewing(bag)) panelHint.value = bag.panelHint
     } else if (data.type === 'clearMessages') {
       console.log('[App] 清空消息列表')
-      messages.value = []
-      toolCallAccumulators.clear()
-      panelHint.value = ''
+      bag.messages.splice(0, bag.messages.length)
+      bag.panelHint = ''
+      if (isViewing(bag)) {
+        messages.value = bag.messages
+        panelHint.value = ''
+      }
+      bag.accumulators.clear()
       // 待发送附件与打开文件芯片一样：切会话 / 新建不清除，只在发送后 reset
       resetTodoProgressBar()
       loadEmptyState()
@@ -1579,7 +1734,7 @@ onMounted(() => {
         nextTick(() => restoreInputBox(text))
       }
     } else if (data.type === 'todoListUpdated') {
-      handleTodoListUpdated(data.data || data)
+      handleTodoListUpdated(data.data || data, bag)
     } else if (data.type === 'openFilesUpdated') {
       const payload = data.data || data
       const items = payload?.items
@@ -1592,10 +1747,20 @@ onMounted(() => {
       // 加载对话历史（C# 载荷在 data.data.messages）
       const payload = data.data || data
       const raw = payload.messages || []
-      toolCallAccumulators.clear()
-      panelHint.value = ''
+      if (bag.isProcessing) {
+        if (payload.conversationId && payload.conversationId !== '-1' && isViewing(bag)) {
+          activeTaskId.value = payload.conversationId
+        }
+        return
+      }
+      bag.accumulators.clear()
+      bag.panelHint = ''
+      panelHint.value = isViewing(bag) ? '' : panelHint.value
       resetTodoProgressBar()
-      messages.value = raw.map((m) => normalizeHistoryMessage(m))
+      const history = raw.map((m) => normalizeHistoryMessage(m))
+      bag.messages.splice(0, bag.messages.length, ...history)
+      bag.finishedUnseen = false
+      if (isViewing(bag)) messages.value = bag.messages
       if (
         liveTimer.value
         && payload.conversationId
@@ -1608,7 +1773,7 @@ onMounted(() => {
         activeTaskId.value = payload.conversationId
         // 保留 draftSlotVisible：从新对话点进历史后，列表顶仍显示「新对话」
       }
-      if (!messages.value.length) {
+      if (!bag.messages.length) {
         loadEmptyState()
       } else {
         pendingUserPin.value = false
@@ -1617,8 +1782,19 @@ onMounted(() => {
     } else if (data.type === 'conversationIdChanged') {
       const payload = data.data || data
       if (payload?.conversationId && payload.conversationId !== '-1') {
-        rekeyLiveTimer(payload.conversationId)
-        activeTaskId.value = payload.conversationId
+        const nextKey = String(payload.conversationId)
+        const slot = findSlotByRunKey(payload.runKey)
+          || (isDraftConversationId(payload.previousId) ? slots[DRAFT_TASK_ID] : null)
+        if (slot && slot.key !== nextKey) {
+          delete slots[slot.key]
+          slot.key = nextKey
+          slots[nextKey] = slot
+        }
+        const viewing = slot && ensureSlot(activeTaskId.value).runKey && slot.runKey === ensureSlot(activeTaskId.value).runKey
+        if (viewing) {
+          rekeyLiveTimer(payload.conversationId)
+          activeTaskId.value = payload.conversationId
+        }
         // 仅在未挂「新对话」入口时清理（例如当前草稿首次落成正式会话）
         if (!draftSlotVisible.value) {
           clearStashedDraftInput()
@@ -1662,7 +1838,7 @@ onMounted(() => {
       const toolCallId = payload.tool_call_id || payload.toolCallId
       const text = payload.text
       if (toolCallId && text) {
-        for (const msg of messages.value) {
+        for (const msg of bag.messages) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
@@ -1677,7 +1853,7 @@ onMounted(() => {
       const payload = data.data || data
       const toolCallId = payload.tool_call_id || payload.toolCallId
       if (toolCallId) {
-        for (const msg of messages.value) {
+        for (const msg of bag.messages) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
@@ -1694,7 +1870,7 @@ onMounted(() => {
       const current = Number(payload.current)
       const total = Number(payload.total)
       if (toolCallId && total > 1) {
-        for (const msg of messages.value) {
+        for (const msg of bag.messages) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
@@ -1710,7 +1886,7 @@ onMounted(() => {
       const payload = data.data || data
       const toolCallId = payload.tool_call_id || payload.toolCallId
       if (toolCallId) {
-        for (const msg of messages.value) {
+        for (const msg of bag.messages) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId

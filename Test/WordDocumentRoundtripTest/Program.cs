@@ -1135,6 +1135,41 @@ namespace WordDocumentRoundtripTest
                 return autonumRun.CasesFailed == 0 ? 0 : 1;
             }
 
+            if (caseFilter.StartsWith("tys-", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "tys", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("文字 目录更新改走样式（tys-）");
+                Console.WriteLine("经 Desktop 管道 " + DesktopToolPipe.PipeName + " 调本机已开的易写");
+                Console.WriteLine(host == "wps" ? "宿主 WPS 文字" : "宿主 Word");
+                Console.WriteLine("不 Quit 用户 Word / WPS。只关本夹临时稿。");
+                if (!DesktopLauncher.EnsureAvailable())
+                {
+                    Console.WriteLine("连不上易写 Desktop（已尝试自动拉起）。请手动打开易写应用，再跑本套。");
+                    return 1;
+                }
+
+                var styleRun = new TestRun { TotalTarget = TysCases.Target };
+                var styleWatch = Stopwatch.StartNew();
+                WdSession.SweepBeforeRun(host);
+                try
+                {
+                    TysCases.Run(styleRun, host, caseFilter);
+                }
+                finally
+                {
+                    WdSession.SweepAfterRun(host);
+                }
+
+                styleWatch.Stop();
+                Console.WriteLine();
+                Console.WriteLine("正式用例 通过 " + styleRun.CasesPassed
+                    + "  失败 " + styleRun.CasesFailed
+                    + "  跳过 " + styleRun.CasesSkipped
+                    + "  （目标 " + styleRun.TotalTarget + "）");
+                Console.WriteLine("ELAPSED_SEC=" + styleWatch.Elapsed.TotalSeconds.ToString("F1"));
+                return styleRun.CasesFailed == 0 ? 0 : 1;
+            }
+
             if (caseFilter.StartsWith("fd-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "fd", StringComparison.OrdinalIgnoreCase))
             {

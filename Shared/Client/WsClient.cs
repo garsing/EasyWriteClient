@@ -456,7 +456,6 @@ namespace WordAddIn1
                 {
                     _boundConversationId = conv;
                 }
-                SyncConversationContextFromBound();
                 CompletePendingBind(true);
                 return;
             }

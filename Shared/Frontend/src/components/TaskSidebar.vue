@@ -207,6 +207,8 @@
                 @contextmenu.prevent
               />
               <span v-else class="task-title">{{ item.title || '未命名任务' }}</span>
+              <span v-if="runMark(item) === 'running'" class="run-mark run-mark--spin" aria-label="正在跑" />
+              <span v-else-if="runMark(item) === 'done'" class="run-mark run-mark--dot" aria-label="已跑完" />
               <span v-if="!item.isDraft" class="task-time">{{ formatRelativeTime(item.last_message_at || item.updated_at) }}</span>
             </div>
             <div v-if="loadingMore" class="hint">加载更多…</div>
@@ -402,8 +404,14 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   loadingMore: { type: Boolean, default: false },
   hasMore: { type: Boolean, default: false },
-  error: { type: String, default: '' }
+  error: { type: String, default: '' },
+  runMarks: { type: Object, default: () => ({}) }
 })
+
+function runMark (item) {
+  if (!item || item.isDraft) return ''
+  return props.runMarks[String(item.id)] || ''
+}
 
 const emit = defineEmits(['toggle', 'new-task', 'select', 'select-open-file', 'load-more', 'refresh-open-files', 'rename', 'delete'])
 
@@ -2059,6 +2067,30 @@ button.section-header {
 
 .task-item.active .task-title {
   font-weight: 700;
+}
+
+.run-mark {
+  flex-shrink: 0;
+}
+
+.run-mark--spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #d0d0d0;
+  border-top-color: #3b82f6;
+  border-radius: 50%;
+  animation: run-spin 0.8s linear infinite;
+}
+
+.run-mark--dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3b82f6;
+}
+
+@keyframes run-spin {
+  to { transform: rotate(360deg); }
 }
 
 .task-title {

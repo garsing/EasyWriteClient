@@ -29,12 +29,24 @@ namespace EasyWriteClient.Desktop
         private WebView2Bridge _bridge;
         private ToolOutputBridge _toolOutput;
         private McpClient _mcpClient;
-        private WsClient _wsClient;
-        private readonly List<ChatMessage> _conversationHistory = new List<ChatMessage>();
+        private WsClientHub _wsHub;
+        private readonly Dictionary<string, ChatRun> _runs =
+            new Dictionary<string, ChatRun>(StringComparer.Ordinal);
+        private readonly object _runLock = new object();
         private string _currentConversationId = "-1";
-        private System.Threading.CancellationTokenSource _cts;
-        private bool _isProcessing;
+        private string _stopRunKey;
+        private string _visibleRunKey;
         private volatile bool _newSessionResetPending;
+
+        private sealed class ChatRun
+        {
+            public string RunKey;
+            public string ConversationId;
+            public CancellationTokenSource Cts;
+            public long MessageId;
+            public System.Text.StringBuilder Response = new System.Text.StringBuilder();
+            public System.Text.StringBuilder Reasoning = new System.Text.StringBuilder();
+        }
         private bool _webReady;
         private OpenFilesMonitor _openFilesMonitor;
         private readonly SynchronizationContext _uiSync;
@@ -90,10 +102,8 @@ namespace EasyWriteClient.Desktop
                 }
                 _toolOutput?.Dispose();
                 _toolOutput = null;
-                if (_wsClient != null)
-                {
-                    _wsClient.ServerUiMessage -= OnWsServerUiMessage;
-                }
+                _wsHub?.Dispose();
+                _wsHub = null;
                 if (ReferenceEquals(HostCallbacks.WordApplicationResolved, (Action<object>)OnWordApplicationResolved))
                 {
                     HostCallbacks.WordApplicationResolved = null;
@@ -179,10 +189,7 @@ namespace EasyWriteClient.Desktop
         private void OnWordApplicationResolved(object wordApp)
         {
             WordHost.Attach(wordApp);
-            if (_wsClient != null)
-            {
-                _wsClient.SetWordApplication(wordApp);
-            }
+            _wsHub?.SetWordApplication(wordApp);
 
             try
             {
@@ -756,7 +763,16 @@ namespace EasyWriteClient.Desktop
         }
 
         /// <summary>是否正在处理对话/流式（供主窗闲置收球门闩）。</summary>
-        internal bool IsProcessing => _isProcessing;
+        internal bool IsProcessing
+        {
+            get
+            {
+                lock (_runLock)
+                {
+                    return _runs.Count > 0;
+                }
+            }
+        }
 
         private Task<object> HandleCompactUiBusyAsync(object data)
         {
@@ -941,6 +957,22 @@ namespace EasyWriteClient.Desktop
                     return Task.FromResult<object>(new { success = false, message = "无效的会话目录" });
                 }
 
+                ChatRun running = FindRun(null, raw);
+                if (running != null)
+                {
+                    AgentRunCancellation.RequestCancelRun(running.RunKey);
+                    try
+                    {
+                        if (!running.Cts.IsCancellationRequested)
+                        {
+                            running.Cts.Cancel();
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+
                 if (Directory.Exists(dir))
                 {
                     Directory.Delete(dir, true);
@@ -1099,14 +1131,8 @@ namespace EasyWriteClient.Desktop
             // wordApp 可为 null：纯聊天不强制 Word；但必须挂上 WS Registry，
             // 否则 document.open 在进工具前就被 WsClient 以 not ready 拒绝。
             _mcpClient = new McpClient(ApiKey, wordApp);
-            if (_wsClient == null)
-            {
-                _wsClient = new WsClient(this);
-                _wsClient.ServerUiMessage += OnWsServerUiMessage;
-                _wsClient.InvokeCompleted += OnWsInvokeCompleted;
-            }
-
-            _wsClient.SetWordApplication(wordApp);
+            EnsureHub();
+            _wsHub.SetWordApplication(wordApp);
             StartDesktopToolPipe();
         }
 
@@ -1146,12 +1172,14 @@ namespace EasyWriteClient.Desktop
 
         private Task<ToolResult> InvokeToolOnUiCoreAsync(string tool, Dictionary<string, object> args)
         {
-            if (_wsClient == null)
+            EnsureHub();
+            WsClient tools = _wsHub.ToolsClient();
+            if (tools == null)
             {
                 return Task.FromResult(new ToolResult { Success = false, Error = "Desktop 工具未就绪" });
             }
 
-            return _wsClient.InvokeToolNameAsync(tool, args);
+            return tools.InvokeToolNameAsync(tool, args);
         }
 
         private void OnWsServerUiMessage(string type, Dictionary<string, object> msg)
@@ -1349,26 +1377,47 @@ namespace EasyWriteClient.Desktop
                     await ToolDrainState.WaitIdleAsync().ConfigureAwait(true);
                 }
 
-                Invoke((MethodInvoker)delegate
+                string runKey = messageData["runKey"]?.ToString();
+                if (string.IsNullOrWhiteSpace(runKey))
                 {
-                    _cts = new System.Threading.CancellationTokenSource();
-                    AgentRunCancellation.BeginRun(_cts);
-                    _isProcessing = true;
-                    _bridge.SendToJavaScript("requestStateChanged", new { isProcessing = true });
-                    (FindForm() as MainForm)?.NotifyAgentBusy(true);
-                });
+                    runKey = Guid.NewGuid().ToString("N");
+                }
 
-                _conversationHistory.Add(new ChatMessage { role = "user", content = content });
+                var run = new ChatRun
+                {
+                    RunKey = runKey,
+                    ConversationId = _currentConversationId,
+                    Cts = new CancellationTokenSource(),
+                    MessageId = DateTimeOffset.Now.ToUnixTimeMilliseconds()
+                };
+                lock (_runLock)
+                {
+                    _runs[run.RunKey] = run;
+                }
+
+                _visibleRunKey = run.RunKey;
+
+                AgentRunCancellation.BeginRun(run.RunKey, run.ConversationId, run.Cts);
+                _bridge.SendToJavaScript("requestStateChanged", new
+                {
+                    isProcessing = true,
+                    conversationId = run.ConversationId,
+                    runKey = run.RunKey
+                });
+                (FindForm() as MainForm)?.NotifyAgentBusy(true);
+
                 _bridge.SendToJavaScript("userMessage", new
                 {
-                    id = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
+                    id = run.MessageId,
                     content,
-                    timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds()
+                    timestamp = run.MessageId,
+                    conversationId = run.ConversationId,
+                    runKey = run.RunKey
                 });
 
                 // 整轮 SSE 可能远超前端 sendMessage 超时；在 WebMessageReceived 里等完
                 // 会卡住桥、拖死 PostWebMessage，界面只剩用户气泡，切会话才能从库里看到回复。
-                _ = ProcessChatRequestAsync(content);
+                _ = ProcessChatRequestAsync(content, run);
                 return new { success = true };
             }
             catch (Exception ex)
@@ -1377,7 +1426,7 @@ namespace EasyWriteClient.Desktop
             }
         }
 
-        private async Task ProcessChatRequestAsync(string userInput)
+        private async Task ProcessChatRequestAsync(string userInput, ChatRun run)
         {
             var responseBuilder = new System.Text.StringBuilder();
             var reasoningBuilder = new System.Text.StringBuilder();
@@ -1389,7 +1438,10 @@ namespace EasyWriteClient.Desktop
                     EnsureClients(createWordIfMissing: false);
                 }
 
-                await EnsureWsBoundAsync(_currentConversationId).ConfigureAwait(true);
+                if (IsRealConversationId(run.ConversationId))
+                {
+                    await EnsureWsBoundAsync(run.ConversationId).ConfigureAwait(true);
+                }
 
                 string lastToolFinishReason = null;
                 var streamPump = new SystemMessageStreamPump(
@@ -1410,7 +1462,9 @@ namespace EasyWriteClient.Desktop
                             finishReason,
                             timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                             isStreaming = true,
-                            isUpdate = !first
+                            isUpdate = !first,
+                            conversationId = run.ConversationId,
+                            runKey = run.RunKey
                         });
                     });
                 bool maxRoundsReached = false;
@@ -1422,7 +1476,12 @@ namespace EasyWriteClient.Desktop
                 {
                     roundContentLen = responseBuilder.Length;
                     roundReasoningLen = reasoningBuilder.Length;
-                    _bridge.SendToJavaScript("roundStart", new { id = messageId });
+                    _bridge.SendToJavaScript("roundStart", new
+                    {
+                        id = messageId,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
+                    });
                 }
 
                 void RewindModelRound()
@@ -1440,7 +1499,12 @@ namespace EasyWriteClient.Desktop
                     string content = responseBuilder.ToString();
                     string reasoning = reasoningBuilder.Length > 0 ? reasoningBuilder.ToString() : null;
                     streamPump.Rewind(content, reasoning);
-                    _bridge.SendToJavaScript("roundRewind", new { id = messageId });
+                    _bridge.SendToJavaScript("roundRewind", new
+                    {
+                        id = messageId,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
+                    });
                     _bridge.SendToJavaScript("systemMessage", new
                     {
                         id = messageId,
@@ -1448,7 +1512,9 @@ namespace EasyWriteClient.Desktop
                         reasoningContent = reasoning,
                         timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                         isStreaming = true,
-                        isUpdate = true
+                        isUpdate = true,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
                     });
                 }
 
@@ -1477,7 +1543,9 @@ namespace EasyWriteClient.Desktop
                         {
                             _bridge.SendToJavaScript("turnTiming", new
                             {
-                                duration_ms = chunk.easywrite_meta.duration_ms
+                                duration_ms = chunk.easywrite_meta.duration_ms,
+                                conversationId = run.ConversationId,
+                                runKey = run.RunKey
                             });
                             return;
                         }
@@ -1497,7 +1565,9 @@ namespace EasyWriteClient.Desktop
                             _bridge.SendToJavaScript("loopConfirm", new
                             {
                                 repeats = chunk.easywrite_meta.repeats,
-                                steps = chunk.easywrite_meta.steps
+                                steps = chunk.easywrite_meta.steps,
+                                conversationId = run.ConversationId,
+                                runKey = run.RunKey
                             });
                             return;
                         }
@@ -1551,29 +1621,22 @@ namespace EasyWriteClient.Desktop
                         }
                     },
                     maxIterations: 30,
-                    cancellationTokenSource: _cts,
-                    conversationId: _currentConversationId,
+                    cancellationTokenSource: run.Cts,
+                    conversationId: run.ConversationId,
                     buildHeaders: CreateApiHeaders,
                     resetAuthoritativeUploadContext: ResetUploadContext,
-                    onConversationIdKnown: OnConversationIdKnownAsync,
+                    onConversationIdKnown: id => OnRunConversationIdKnownAsync(run, id),
                     openChannels: openChannels).ConfigureAwait(true);
                 streamPump.Dispose();
 
                 if (mcpChatResult != null
-                    && !string.IsNullOrEmpty(mcpChatResult.ConversationId)
-                    && mcpChatResult.ConversationId != "-1")
+                    && IsRealConversationId(mcpChatResult.ConversationId)
+                    && !string.Equals(run.ConversationId, mcpChatResult.ConversationId, StringComparison.Ordinal))
                 {
-                    _currentConversationId = mcpChatResult.ConversationId;
-                    SyncConversationContext();
-                    await BindWsAsync(_currentConversationId).ConfigureAwait(true);
-                    _bridge.SendToJavaScript("conversationIdChanged", new
-                    {
-                        conversationId = _currentConversationId
-                    });
+                    await OnRunConversationIdKnownAsync(run, mcpChatResult.ConversationId).ConfigureAwait(true);
                 }
 
                 string finalContent = responseBuilder.ToString();
-                _conversationHistory.Add(new ChatMessage { role = "system", content = finalContent });
                 Invoke((MethodInvoker)delegate
                 {
                     _bridge.SendToJavaScript("systemMessage", new
@@ -1586,16 +1649,20 @@ namespace EasyWriteClient.Desktop
                         finishReason = lastToolFinishReason,
                         timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                         isStreaming = false,
-                        isUpdate = true
+                        isUpdate = true,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
                     });
                     if (maxRoundsReached)
                     {
                         _bridge.SendToJavaScript("orchestratorMaxRoundsReached", new
                         {
-                            maxRounds = maxRoundsLimit > 0 ? maxRoundsLimit : (int?)null
+                            maxRounds = maxRoundsLimit > 0 ? maxRoundsLimit : (int?)null,
+                            conversationId = run.ConversationId,
+                            runKey = run.RunKey
                         });
                     }
-                    CleanupRequestState();
+                    FinishRun(run);
                 });
             }
             catch (DailyQuotaExceededException)
@@ -1608,9 +1675,11 @@ namespace EasyWriteClient.Desktop
                         content = "灵感值已经用完",
                         timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                         isStreaming = false,
-                        isHint = true
+                        isHint = true,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
                     });
-                    CleanupRequestState();
+                    FinishRun(run);
                 });
             }
             catch (LlmException ex) when (ex.Message.Contains("认证") || ex.Message.Contains("登录"))
@@ -1620,9 +1689,11 @@ namespace EasyWriteClient.Desktop
                     _bridge.SendToJavaScript("requiresLogin", new
                     {
                         userInput,
-                        message = ex.Message
+                        message = ex.Message,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
                     });
-                    CleanupRequestState();
+                    FinishRun(run);
                 });
                 _ = LoginForm.ShowDialogAsync(FindForm() ?? (IWin32Window)this, logoutFirst: true);
             }
@@ -1641,12 +1712,14 @@ namespace EasyWriteClient.Desktop
                                 content = partial,
                                 timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                                 isStreaming = false,
-                                isUpdate = true
+                                isUpdate = true,
+                                conversationId = run.ConversationId,
+                                runKey = run.RunKey
                             });
                         });
                     }
 
-                    CleanupRequestState();
+                    FinishRun(run);
                 }
             }
             catch (Exception ex)
@@ -1660,9 +1733,11 @@ namespace EasyWriteClient.Desktop
                         content = ChatTurnHint.ForConversationFailure(ex),
                         timestamp = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
                         isStreaming = false,
-                        isHint = true
+                        isHint = true,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
                     });
-                    CleanupRequestState();
+                    FinishRun(run);
                 });
             }
             finally
@@ -1694,18 +1769,38 @@ namespace EasyWriteClient.Desktop
         {
             try
             {
+                var jo = data as JObject ?? (data != null ? JObject.FromObject(data) : null);
+                string runKey = jo?["runKey"]?.ToString();
+                string conversationId = jo?["conversationId"]?.ToString();
+                if (string.IsNullOrWhiteSpace(conversationId))
+                {
+                    conversationId = _currentConversationId;
+                }
+
+                ChatRun run = FindRun(runKey, conversationId);
+                if (run == null)
+                {
+                    return new { success = true };
+                }
+
+                _stopRunKey = run.RunKey;
+                WsClient client = _wsHub?.ClientFor(run.ConversationId);
                 await AgentStopHelper
-                    .RequestStopAsync(_wsClient, _currentConversationId, _cts)
+                    .RequestStopAsync(client, run.ConversationId, run.Cts)
                     .ConfigureAwait(true);
+                AgentRunCancellation.RequestCancelRun(run.RunKey);
                 if (AgentStopHelper.ShouldHoldUiForHighRollback())
                 {
-                    _isProcessing = true;
                     StartStopWatchdogIfNeeded();
                 }
                 else
                 {
-                    _isProcessing = false;
-                    _bridge?.SendToJavaScript("requestStateChanged", new { isProcessing = false });
+                    _bridge?.SendToJavaScript("requestStateChanged", new
+                    {
+                        isProcessing = false,
+                        conversationId = run.ConversationId,
+                        runKey = run.RunKey
+                    });
                     StartStopWatchdogIfNeeded();
                 }
 
@@ -1721,7 +1816,23 @@ namespace EasyWriteClient.Desktop
         {
             try
             {
-                bool ok = await _wsClient.SendLoopIgnoreAsync(_currentConversationId).ConfigureAwait(true);
+                var jo = data as JObject ?? (data != null ? JObject.FromObject(data) : null);
+                string runKey = jo?["runKey"]?.ToString();
+                string conversationId = jo?["conversationId"]?.ToString();
+                if (string.IsNullOrWhiteSpace(conversationId))
+                {
+                    conversationId = _currentConversationId;
+                }
+
+                ChatRun run = FindRun(runKey, conversationId);
+                string id = run != null ? run.ConversationId : conversationId;
+                WsClient client = _wsHub?.ClientFor(id);
+                if (client == null)
+                {
+                    return new { success = false };
+                }
+
+                bool ok = await client.SendLoopIgnoreAsync(id).ConfigureAwait(true);
                 return new { success = ok };
             }
             catch (Exception ex)
@@ -1737,15 +1848,22 @@ namespace EasyWriteClient.Desktop
             {
                 bool active = ToolDrainState.Active;
                 string risk = ToolDrainState.RiskWireName();
+                ChatRun drainRun = FindRun(_stopRunKey, null);
                 _bridge?.SendToJavaScript("toolDrainChanged", new
                 {
                     active,
-                    risk
+                    risk,
+                    conversationId = drainRun != null ? drainRun.ConversationId : _currentConversationId,
+                    runKey = drainRun != null ? drainRun.RunKey : _stopRunKey
                 });
-                if (!active && risk == "high")
+                if (!active && risk == "high" && drainRun != null)
                 {
-                    _isProcessing = false;
-                    _bridge?.SendToJavaScript("requestStateChanged", new { isProcessing = false });
+                    _bridge?.SendToJavaScript("requestStateChanged", new
+                    {
+                        isProcessing = false,
+                        conversationId = drainRun.ConversationId,
+                        runKey = drainRun.RunKey
+                    });
                 }
             }
 
@@ -1801,12 +1919,16 @@ namespace EasyWriteClient.Desktop
                 return;
             }
 
-            if (_cts == null && !ToolDrainState.Active)
+            ChatRun run = FindRun(_stopRunKey, null);
+            if (run == null && !ToolDrainState.Active)
             {
                 return;
             }
 
-            CleanupRequestState();
+            if (run != null)
+            {
+                FinishRun(run);
+            }
         }
 
         private void CancelStopWatchdog()
@@ -1827,26 +1949,17 @@ namespace EasyWriteClient.Desktop
         {
             try
             {
-                _newSessionResetPending = true;
-                if (_isProcessing && _cts != null && !_cts.IsCancellationRequested)
-                {
-                    _cts.Cancel();
-                }
-
-                _conversationHistory.Clear();
-                DisposeTerminalFor(_currentConversationId);
+                _newSessionResetPending = false;
+                _visibleRunKey = null;
                 _currentConversationId = "-1";
                 SyncConversationContext();
-                if (_wsClient != null)
-                {
-                    await _wsClient.UnbindAsync().ConfigureAwait(false);
-                }
 
                 void Notify()
                 {
-                    _bridge.SendToJavaScript("clearMessages", new { });
-                    CleanupRequestState();
-                    _newSessionResetPending = false;
+                    _bridge.SendToJavaScript("clearMessages", new
+                    {
+                        conversationId = "-1"
+                    });
                 }
 
                 if (InvokeRequired)
@@ -1905,37 +2018,15 @@ namespace EasyWriteClient.Desktop
                     : (JsonConvert.DeserializeObject<List<JObject>>(content) ?? new List<JObject>());
                 var vueMessages = BuildVueHistoryMessages(rawMessages);
 
-                DisposeTerminalFor(_currentConversationId);
-                _currentConversationId = id.ToString();
-                SyncConversationContext();
-                _conversationHistory.Clear();
-                foreach (var m in vueMessages)
+                if (!HasRunFor(_currentConversationId))
                 {
-                    try
-                    {
-                        var dict = JsonConvert.DeserializeObject<Dictionary<string, object>>(
-                            JsonConvert.SerializeObject(m));
-                        if (dict == null)
-                        {
-                            continue;
-                        }
-
-                        string role = dict.ContainsKey("role") ? dict["role"]?.ToString() : null;
-                        string text = dict.ContainsKey("content") ? dict["content"]?.ToString() : null;
-                        if (!string.IsNullOrEmpty(role))
-                        {
-                            _conversationHistory.Add(new ChatMessage
-                            {
-                                role = role,
-                                content = text ?? ""
-                            });
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    DisposeTerminalFor(_currentConversationId);
                 }
 
+                _currentConversationId = id.ToString();
+                ChatRun visibleRun = FindRun(null, _currentConversationId);
+                _visibleRunKey = visibleRun != null ? visibleRun.RunKey : null;
+                SyncConversationContext();
                 _bridge.SendToJavaScript("conversationHistory", new
                 {
                     messages = vueMessages,
@@ -1958,12 +2049,20 @@ namespace EasyWriteClient.Desktop
                 string requestId = jo?["requestId"]?.ToString() ?? jo?["request_id"]?.ToString();
                 bool ok = jo?["ok"]?.Value<bool>() ?? false;
                 string error = jo?["error"]?.ToString();
-                if (string.IsNullOrEmpty(requestId) || _wsClient == null)
+                string conversationId = jo?["conversationId"]?.ToString() ?? jo?["conversation_id"]?.ToString();
+                if (string.IsNullOrWhiteSpace(conversationId))
+                {
+                    conversationId = _currentConversationId;
+                }
+
+                EnsureHub();
+                WsClient client = _wsHub.ClientFor(conversationId);
+                if (string.IsNullOrEmpty(requestId) || client == null)
                 {
                     return new { success = false };
                 }
 
-                await _wsClient.SendReplyAsync(requestId, ok, null, error).ConfigureAwait(false);
+                await client.SendReplyAsync(requestId, ok, null, error).ConfigureAwait(false);
                 return new { success = true };
             }
             catch (Exception ex)
@@ -2007,48 +2106,133 @@ namespace EasyWriteClient.Desktop
         {
         }
 
-        private void CleanupRequestState()
+        private void EnsureHub()
         {
-            CancelStopWatchdog();
-            AgentRunCancellation.EndRun();
-            _isProcessing = false;
-            if (_cts != null)
-            {
-                _cts.Dispose();
-                _cts = null;
-            }
-
-            _bridge?.SendToJavaScript("requestStateChanged", new { isProcessing = false });
-            void NotifyIdle()
-            {
-                (FindForm() as MainForm)?.NotifyAgentBusy(false);
-            }
-
-            if (InvokeRequired)
-            {
-                BeginInvoke((MethodInvoker)NotifyIdle);
-            }
-            else
-            {
-                NotifyIdle();
-            }
-        }
-
-        private async Task OnConversationIdKnownAsync(string conversationId)
-        {
-            if (string.IsNullOrWhiteSpace(conversationId)
-                || conversationId == "-1"
-                || conversationId == "0")
+            if (_wsHub != null)
             {
                 return;
             }
 
-            if (_currentConversationId != conversationId)
+            _wsHub = new WsClientHub(this, client =>
             {
-                DisposeTerminalFor(_currentConversationId);
-                _currentConversationId = conversationId;
-                SyncConversationContext();
-                _bridge.SendToJavaScript("conversationIdChanged", new { conversationId });
+                client.ServerUiMessage += OnWsServerUiMessage;
+                client.InvokeCompleted += OnWsInvokeCompleted;
+            });
+        }
+
+        private static bool IsRealConversationId(string conversationId)
+        {
+            return !string.IsNullOrWhiteSpace(conversationId)
+                && conversationId != "-1"
+                && conversationId != "0";
+        }
+
+        private static bool IsDraftVisibleId(string conversationId)
+        {
+            return string.IsNullOrWhiteSpace(conversationId)
+                || conversationId == "-1"
+                || conversationId == "0";
+        }
+
+        private ChatRun FindRun(string runKey, string conversationId)
+        {
+            lock (_runLock)
+            {
+                ChatRun byKey;
+                if (!string.IsNullOrEmpty(runKey) && _runs.TryGetValue(runKey, out byKey))
+                {
+                    return byKey;
+                }
+
+                if (string.IsNullOrEmpty(conversationId) || IsDraftVisibleId(conversationId))
+                {
+                    return null;
+                }
+
+                foreach (ChatRun run in _runs.Values)
+                {
+                    if (string.Equals(run.ConversationId, conversationId, StringComparison.Ordinal))
+                    {
+                        return run;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        private bool HasRunFor(string conversationId)
+        {
+            return FindRun(null, conversationId) != null;
+        }
+
+        private void FinishRun(ChatRun run)
+        {
+            if (run == null)
+            {
+                return;
+            }
+
+            lock (_runLock)
+            {
+                ChatRun current;
+                if (_runs.TryGetValue(run.RunKey, out current) && ReferenceEquals(current, run))
+                {
+                    _runs.Remove(run.RunKey);
+                }
+            }
+
+            AgentRunCancellation.EndRun(run.RunKey);
+            try
+            {
+                run.Cts.Dispose();
+            }
+            catch
+            {
+            }
+
+            _bridge?.SendToJavaScript("requestStateChanged", new
+            {
+                isProcessing = false,
+                conversationId = run.ConversationId,
+                runKey = run.RunKey
+            });
+            if (!IsProcessing)
+            {
+                (FindForm() as MainForm)?.NotifyAgentBusy(false);
+            }
+
+            if (IsRealConversationId(run.ConversationId)
+                && !string.Equals(_currentConversationId, run.ConversationId, StringComparison.Ordinal))
+            {
+                _ = _wsHub?.CloseAsync(run.ConversationId);
+            }
+        }
+
+        private async Task OnRunConversationIdKnownAsync(ChatRun run, string conversationId)
+        {
+            if (run == null || !IsRealConversationId(conversationId))
+            {
+                return;
+            }
+
+            string previous = run.ConversationId;
+            if (!string.Equals(previous, conversationId, StringComparison.Ordinal))
+            {
+                run.ConversationId = conversationId;
+                AgentRunCancellation.Retarget(run.RunKey, conversationId);
+                if (string.Equals(_visibleRunKey, run.RunKey, StringComparison.Ordinal))
+                {
+                    _currentConversationId = conversationId;
+                    SyncConversationContext();
+                }
+
+                _bridge.SendToJavaScript("conversationIdChanged", new
+                {
+                    conversationId,
+                    runKey = run.RunKey,
+                    previousId = previous
+                });
             }
 
             await EnsureWsBoundAsync(conversationId).ConfigureAwait(false);
@@ -2057,53 +2241,45 @@ namespace EasyWriteClient.Desktop
         private async Task EnsureWsReadyAsync()
         {
             EnsureClients(createWordIfMissing: false);
-            if (_wsClient == null || !UserService.Instance.CheckLoginStatus())
+            if (!IsRealConversationId(_currentConversationId) || !UserService.Instance.CheckLoginStatus())
             {
                 return;
             }
 
-            var user = UserService.Instance;
-            await _wsClient.ConnectAsync(
-                ConfigManager.Config.Api.BaseUrl,
-                user.AccessToken,
-                user.UserName).ConfigureAwait(false);
+            await EnsureWsBoundAsync(_currentConversationId).ConfigureAwait(false);
         }
 
         private async Task<bool> EnsureWsBoundAsync(string conversationId)
         {
-            if (string.IsNullOrWhiteSpace(conversationId)
-                || conversationId == "-1"
-                || conversationId == "0")
+            if (!IsRealConversationId(conversationId))
             {
                 return false;
             }
 
-            return await BindWsAsync(conversationId).ConfigureAwait(false);
-        }
-
-        private async Task<bool> BindWsAsync(string conversationId)
-        {
-            await EnsureWsReadyAsync().ConfigureAwait(false);
-            if (_wsClient == null || !_wsClient.IsConnected)
+            EnsureHub();
+            WsClient client = await _wsHub.EnsureBoundAsync(conversationId).ConfigureAwait(false);
+            if (client == null || !string.Equals(client.BoundConversationId, conversationId, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            bool bound = await _wsClient.BindAsync(conversationId).ConfigureAwait(false);
-            if (bound)
+            if (!string.Equals(_currentConversationId, conversationId, StringComparison.Ordinal))
             {
-                try
-                {
-                    await WorkspaceReconcile.PullForOpenConversationAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine("[DesktopChatSurface] 打开对话对账失败: " + ex.Message);
-                    ConversationContext.WorkspaceReady = false;
-                }
+                return true;
             }
 
-            return bound;
+            try
+            {
+                ConversationContext.CurrentId = conversationId;
+                await WorkspaceReconcile.PullForOpenConversationAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("[DesktopChatSurface] 打开对话对账失败: " + ex.Message);
+                ConversationContext.WorkspaceReady = false;
+            }
+
+            return true;
         }
 
         private async Task<object> HandleGetToolAliasAsync(object data)
@@ -2154,6 +2330,27 @@ namespace EasyWriteClient.Desktop
 
         private void OnUserLoggedOut(object sender, UserEventArgs e)
         {
+            List<ChatRun> runs;
+            lock (_runLock)
+            {
+                runs = new List<ChatRun>(_runs.Values);
+            }
+
+            foreach (ChatRun run in runs)
+            {
+                try
+                {
+                    if (run.Cts != null && !run.Cts.IsCancellationRequested)
+                    {
+                        run.Cts.Cancel();
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            _ = _wsHub?.DisconnectAllAsync();
             _ = HandleAddConversationAsync(null);
             PushAuthChanged();
         }

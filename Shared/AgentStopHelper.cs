@@ -20,7 +20,7 @@ namespace WordAddIn1
             }
 
             wsClient?.CancelActiveInvokeLocal();
-            AgentRunCancellation.RequestCancel();
+            AgentRunCancellation.RequestCancel(conversationId);
             if (runCts != null && !runCts.IsCancellationRequested)
             {
                 runCts.Cancel();
