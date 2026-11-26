@@ -241,7 +241,11 @@ namespace WordDocumentRoundtripTest
             var snap = new Dictionary<string, object>(format);
             if (useFix)
             {
-                FormatInheritHelper.FillUnspecifiedWriteDefaults(snap);
+                Word.Range resetAt = FormatInheritHelper.TrimTrailingMarks(written);
+                if (resetAt != null)
+                {
+                    resetAt.Font.Reset();
+                }
             }
 
             FormatInheritHelper.EnsureWrittenBackground(snap);

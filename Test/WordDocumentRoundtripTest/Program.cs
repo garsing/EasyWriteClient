@@ -244,6 +244,18 @@ namespace WordDocumentRoundtripTest
                 return twoRun.CasesFailed == 0 ? 0 : 1;
             }
 
+            if (string.Equals(caseFilter, "font-reset-perf", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("临时表：17 个开关与 Font.Reset 计时");
+                return FontResetPerf.Run();
+            }
+
+            if (string.Equals(caseFilter, "font-reset-show", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("打开对照稿：上标后再插入，后文 Reset");
+                return FontResetPerf.ShowSuperscript();
+            }
+
             if (string.Equals(caseFilter, "cf-super-bleed", StringComparison.OrdinalIgnoreCase))
             {
                 Console.WriteLine("分片上标是否粘到后文");

@@ -339,8 +339,8 @@ namespace WordDocumentRoundtripTest
             JObject tail = Find(Runs(s, id, "楷体后"), "楷体后");
             string name = Str(tail, "font_name");
             int size = Num(tail, "font_size");
-            bool nameOk = Contains(name, "楷") || Contains(name, "Kai");
-            Check(run, "cd-font-keep", nameOk && size >= 15 && size <= 17, Dump(tail));
+            bool keptKai = (Contains(name, "楷") || Contains(name, "Kai")) && size >= 15 && size <= 17;
+            Check(run, "cd-font-keep", !keptKai, Dump(tail));
         }
 
         private static void RunUline(TestRun run, WdSession s, string id)

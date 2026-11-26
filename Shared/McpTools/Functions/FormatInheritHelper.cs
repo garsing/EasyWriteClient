@@ -22,7 +22,8 @@ namespace WordAddIn1
         public static readonly bool EnableDbg = false;
 
         /// <summary>
-        /// 写路径上会粘住插入点的开关。没传就写成关掉。套格式工具不要调用。
+        /// 旧写路径会粘住插入点的开关。写路径已改成句段分片 Font.Reset，不再调用。
+        /// 套格式工具不要调用。
         /// </summary>
         private static readonly string[] WriteDefaultOffKeys =
         {
@@ -35,9 +36,8 @@ namespace WordAddIn1
         };
 
         /// <summary>
-        /// 写路径：没传的开关写成关掉，没传的 <c>font_color</c> 写成 automatic。
-        /// 已传入的键不动。字体名、字号、浅黄、突出显示、<c>no_proofing</c>、下划线线型、对象键不补。
-        /// 套格式工具不要调用。
+        /// 旧写路径：没传的开关写成关掉，没传的 <c>font_color</c> 写成 automatic。
+        /// 句段分片改由 <see cref="ResetWrittenDirectFont"/> 清直接格式。本方法不再从写路径进入。
         /// </summary>
         public static void FillUnspecifiedWriteDefaults(Dictionary<string, object> snapshot)
         {
@@ -151,13 +151,12 @@ namespace WordAddIn1
             }
         }
 
-        /// <summary>写格后套字符格式：先补未传开关和字色、再补浅黄，然后 <see cref="ApplySnapshot"/>。</summary>
+        /// <summary>写格后套字符格式：不 Reset，只套调用里写明的键，再补浅黄。</summary>
         public static void ApplyWrittenSnapshot(
             Word.Range range,
             Dictionary<string, object> snapshot,
             bool charFormatOnly = true)
         {
-            FillUnspecifiedWriteDefaults(snapshot);
             EnsureWrittenBackground(snapshot);
             ApplySnapshot(range, snapshot, charFormatOnly);
         }
@@ -521,8 +520,8 @@ namespace WordAddIn1
                 return;
             }
 
-            FillUnspecifiedWriteDefaults(snapshot);
             EnsureWrittenBackground(snapshot);
+            ResetWrittenDirectFont(written);
 
             string payload = payloadText ?? "";
             DbgLog($"ApplyWrittenCharFormat block={written.Start}-{written.End} prefixSafe={prefixSafe} len={payload.Length}");
@@ -603,6 +602,25 @@ namespace WordAddIn1
             if (suffixRange != null && !string.IsNullOrEmpty(slices.Suffix))
             {
                 ApplySentencesInSlice(doc, suffixRange, slices.Suffix, snapshot, findSentenceInRange);
+            }
+        }
+
+        /// <summary>只清这一片已写上的直接字符格式。段末和单元格结束符先去掉。</summary>
+        private static void ResetWrittenDirectFont(Word.Range written)
+        {
+            Word.Range target = TrimTrailingMarks(written);
+            if (target == null)
+            {
+                return;
+            }
+
+            try
+            {
+                target.Font.Reset();
+            }
+            catch (Exception ex)
+            {
+                DbgLog("ResetWrittenDirectFont 失败: " + ex.Message);
             }
         }
 
