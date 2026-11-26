@@ -904,7 +904,11 @@ namespace WordAddIn1
         {
             // 含段落标记时，后面的 Font.Bold 会把已打上的字符底纹清掉，或把底纹收成段落底纹。
             Word.Range whole = range;
-            range = TrimTrailingMarks(range);
+            using (EasyWriteDiagnostics.Time("format.trim"))
+            {
+                range = TrimTrailingMarks(range);
+            }
+
             if (range == null || format == null)
             {
                 return;
@@ -921,7 +925,10 @@ namespace WordAddIn1
 
                 try
                 {
-                    ApplyCharFormatKey(range, key, format[key]);
+                    using (EasyWriteDiagnostics.Time("format.key." + key))
+                    {
+                        ApplyCharFormatKey(range, key, format[key]);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -955,11 +962,14 @@ namespace WordAddIn1
             {
                 try
                 {
-                    Word.WdColorIndex highlight = ParseEnum<Word.WdColorIndex>(format["highlight_color_index"]);
-                    whole.HighlightColorIndex = highlight;
-                    foreach (Word.Range word in whole.Words)
+                    using (EasyWriteDiagnostics.Time("format.highlight_words"))
                     {
-                        word.HighlightColorIndex = highlight;
+                        Word.WdColorIndex highlight = ParseEnum<Word.WdColorIndex>(format["highlight_color_index"]);
+                        whole.HighlightColorIndex = highlight;
+                        foreach (Word.Range word in whole.Words)
+                        {
+                            word.HighlightColorIndex = highlight;
+                        }
                     }
                 }
                 catch (Exception ex)

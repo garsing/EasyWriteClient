@@ -1920,12 +1920,18 @@ namespace WordAddIn1
                         return result;
                     }
 
-                    if (!ActionFormatHelper.TryBuildSnapshot(
-                        doc, payload.FormatSpec, tableScope, out var snapshot, out var formatMode, out string fmtErr))
+                    Dictionary<string, object> snapshot;
+                    string formatMode;
+                    string fmtErr;
+                    using (EasyWriteDiagnostics.Time("process_actions.cell.snapshot"))
                     {
-                        result.success = false;
-                        result.message = fmtErr;
-                        return result;
+                        if (!ActionFormatHelper.TryBuildSnapshot(
+                            doc, payload.FormatSpec, tableScope, out snapshot, out formatMode, out fmtErr))
+                        {
+                            result.success = false;
+                            result.message = fmtErr;
+                            return result;
+                        }
                     }
 
                     var textWritten = ExecuteEmptyCellReplace(
@@ -2413,7 +2419,12 @@ namespace WordAddIn1
                 return result;
             }
 
-            CellWriteResult write = TableCellContentWriter.WriteCell(cell, first.Text ?? "");
+            CellWriteResult write;
+            using (EasyWriteDiagnostics.Time("process_actions.cell.write"))
+            {
+                write = TableCellContentWriter.WriteCell(cell, first.Text ?? "");
+            }
+
             if (!write.Success)
             {
                 result.ErrorMessage = write.Error ?? "写入单元格失败";
@@ -2422,7 +2433,10 @@ namespace WordAddIn1
 
             try
             {
-                FormatInheritHelper.ApplyWrittenSnapshot(cell.Range, firstSnap, charFormatOnly: true);
+                using (EasyWriteDiagnostics.Time("process_actions.cell.format"))
+                {
+                    FormatInheritHelper.ApplyWrittenSnapshot(cell.Range, firstSnap, charFormatOnly: true);
+                }
             }
             catch (Exception fmtEx)
             {
@@ -2464,7 +2478,11 @@ namespace WordAddIn1
                 sentences.AddRange(more);
             }
 
-            MoveSelectionAfterReplace(doc, cell.Range);
+            using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+            {
+                MoveSelectionAfterReplace(doc, cell.Range);
+            }
+
             result.NewSentences = sentences;
             result.FormatMode = firstMode;
             result.Success = true;
@@ -2571,7 +2589,12 @@ namespace WordAddIn1
                 }
             }
 
-            CellWriteResult write = TableCellContentWriter.WriteCell(cell, newContent ?? "");
+            CellWriteResult write;
+            using (EasyWriteDiagnostics.Time("process_actions.cell.write"))
+            {
+                write = TableCellContentWriter.WriteCell(cell, newContent ?? "");
+            }
+
             if (!write.Success)
             {
                 result.ErrorMessage = write.Error ?? "写入单元格失败";
@@ -2580,8 +2603,11 @@ namespace WordAddIn1
 
             try
             {
-                FormatInheritHelper.ApplyWrittenSnapshot(cell.Range, formatSnapshot, charFormatOnly: true);
-                result.FormatMode = formatMode;
+                using (EasyWriteDiagnostics.Time("process_actions.cell.format"))
+                {
+                    FormatInheritHelper.ApplyWrittenSnapshot(cell.Range, formatSnapshot, charFormatOnly: true);
+                    result.FormatMode = formatMode;
+                }
             }
             catch (Exception fmtEx)
             {
@@ -2590,7 +2616,10 @@ namespace WordAddIn1
                 return result;
             }
 
-            MoveSelectionAfterReplace(doc, cell.Range);
+            using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+            {
+                MoveSelectionAfterReplace(doc, cell.Range);
+            }
             result.NewSentences = SentenceSplitter.SplitForActionContent(newContent ?? "");
             result.Success = true;
             return result;
