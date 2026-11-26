@@ -522,8 +522,15 @@ namespace WordDocumentRoundtripTest
                 return "";
             }
 
-            foreach (char c in text)
+            for (int i = 0; i < text.Length; i++)
             {
+                char c = text[i];
+                if (c == '^' && i + 1 < text.Length && text[i + 1] == 'b')
+                {
+                    i++;
+                    continue;
+                }
+
                 if (c == '\r' || c == '\n' || c == '\a' || c == '\v' || c == '\f' || c == '^' || char.IsWhiteSpace(c))
                 {
                     continue;
