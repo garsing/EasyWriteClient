@@ -268,6 +268,46 @@ namespace WordDocumentRoundtripTest
                 return SuperBleedProbe.Show();
             }
 
+            if (caseFilter.StartsWith("fr-", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "fr", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("文字 写字先 Reset 再套指明格式（fr-）");
+                Console.WriteLine("经 Desktop 管道 " + DesktopToolPipe.PipeName + " 调本机已开的易写");
+                Console.WriteLine(host == "wps" ? "宿主 WPS 文字" : "宿主 Word");
+                if (!DesktopLauncher.EnsureAvailable())
+                {
+                    Console.WriteLine("连不上易写 Desktop。");
+                    return 1;
+                }
+
+                int wordBeforeFr = OfficeAlive.Count("WINWORD");
+                int wpsBeforeFr = OfficeAlive.Count("wps");
+                bool wordWinBeforeFr = OfficeAlive.HasWindow("WINWORD");
+                bool wpsWinBeforeFr = OfficeAlive.HasWindow("wps");
+                WdSession.SweepBeforeRun(host);
+                var frRun = new TestRun { TotalTarget = FrCases.Count(caseFilter) };
+                var frSw = Stopwatch.StartNew();
+                try
+                {
+                    FrCases.Run(
+                        frRun, host, caseFilter,
+                        wordBeforeFr, wpsBeforeFr, wordWinBeforeFr, wpsWinBeforeFr);
+                }
+                finally
+                {
+                    frSw.Stop();
+                    WdSession.SweepAfterRun(host);
+                }
+
+                Console.WriteLine();
+                Console.WriteLine("正式用例 通过 " + frRun.CasesPassed
+                    + "  失败 " + frRun.CasesFailed
+                    + "  跳过 " + frRun.CasesSkipped
+                    + "  （目标 " + frRun.TotalTarget + "）");
+                Console.WriteLine("ELAPSED_SEC=" + frSw.Elapsed.TotalSeconds.ToString("F1"));
+                return frRun.CasesFailed == 0 ? 0 : 1;
+            }
+
             if (caseFilter.StartsWith("cd-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "cd", StringComparison.OrdinalIgnoreCase))
             {

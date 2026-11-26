@@ -806,6 +806,19 @@ namespace WordDocumentRoundtripTest
             return WithWordDoc(fullPath, action);
         }
 
+        /// <summary>把第一格没有正文的单元格直接格式设成上标。几何码不 Reset 的对照用。</summary>
+        public bool PaintFirstEmptyCellSuperscript(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath))
+            {
+                return false;
+            }
+
+            return IsWps
+                ? WithWpsDoc(fullPath, PaintFirstEmptyCellSuperscriptLate)
+                : WithWordDoc(fullPath, PaintFirstEmptyCellSuperscriptWord);
+        }
+
         public string GetLiveWordOpenXml(string fullPath)
         {
             string xml = null;
@@ -3907,6 +3920,71 @@ namespace WordDocumentRoundtripTest
             uint dwObjectID,
             ref Guid riid,
             [MarshalAs(UnmanagedType.IDispatch)] out object ppvObject);
+
+        private static bool PaintFirstEmptyCellSuperscriptWord(Word.Document doc)
+        {
+            foreach (Word.Table table in doc.Tables)
+            {
+                foreach (Word.Cell cell in table.Range.Cells)
+                {
+                    string plain = (cell.Range.Text ?? "")
+                        .Replace("\r", "")
+                        .Replace("\a", "")
+                        .Replace("\n", "");
+                    if (plain.Length > 0)
+                    {
+                        continue;
+                    }
+
+                    cell.Range.Font.Superscript = 1;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool PaintFirstEmptyCellSuperscriptLate(object doc)
+        {
+            object tables = GetProp(doc, "Tables");
+            int tableCount = Convert.ToInt32(GetProp(tables, "Count"));
+            for (int i = 1; i <= tableCount; i++)
+            {
+                object table = IndexedProp(tables, "Item", i);
+                int rows = Convert.ToInt32(GetProp(GetProp(table, "Rows"), "Count"));
+                int cols = Convert.ToInt32(GetProp(GetProp(table, "Columns"), "Count"));
+                for (int r = 1; r <= rows; r++)
+                {
+                    for (int c = 1; c <= cols; c++)
+                    {
+                        object cell;
+                        try
+                        {
+                            cell = Invoke(table, "Cell", r, c);
+                        }
+                        catch
+                        {
+                            continue;
+                        }
+
+                        object range = GetProp(cell, "Range");
+                        string plain = ((GetProp(range, "Text") as string) ?? "")
+                            .Replace("\r", "")
+                            .Replace("\a", "")
+                            .Replace("\n", "");
+                        if (plain.Length > 0)
+                        {
+                            continue;
+                        }
+
+                        SetProp(GetProp(range, "Font"), "Superscript", 1);
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
 
         private static bool WithWordDoc(string fullPath, Func<Word.Document, bool> action)
         {
