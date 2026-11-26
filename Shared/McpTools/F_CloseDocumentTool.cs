@@ -111,9 +111,29 @@ namespace WordAddIn1
             }
 
             path = disk;
-            doc.Save();
+            int objectId = DocumentIdentity.GetObjectId(doc);
+            string detail = "objectId=" + objectId;
+            DocumentCloseProbe.Enter("Save", detail);
+            try
+            {
+                doc.Save();
+            }
+            finally
+            {
+                DocumentCloseProbe.Leave("Save");
+            }
+
             object save = Word.WdSaveOptions.wdDoNotSaveChanges;
-            doc.Close(ref save);
+            DocumentCloseProbe.Enter("Close", detail);
+            try
+            {
+                doc.Close(ref save);
+            }
+            finally
+            {
+                DocumentCloseProbe.Leave("Close");
+            }
+
             return true;
         }
 

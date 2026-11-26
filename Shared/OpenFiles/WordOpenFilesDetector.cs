@@ -198,6 +198,7 @@ namespace WordAddIn1.OpenFiles
                 return;
             }
 
+            DocumentCloseProbe.Enter("BeforeClose", "objectId=" + RuntimeHelpers.GetHashCode(doc));
             try
             {
                 string id = null;
@@ -213,12 +214,21 @@ namespace WordAddIn1.OpenFiles
 
                 if (string.IsNullOrEmpty(id))
                 {
-                    var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var item = MapDocument(doc, used);
-                    id = item?.Id;
+                    DocumentCloseProbe.Enter("BeforeClose.Map");
+                    try
+                    {
+                        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var item = MapDocument(doc, used);
+                        id = item?.Id;
+                    }
+                    finally
+                    {
+                        DocumentCloseProbe.Leave("BeforeClose.Map");
+                    }
                 }
 
                 // 幂等：EnsureCloseHandler 也会 RemoveByDocUuid；此处补齐探测路径
+                DocumentCloseProbe.Enter("BeforeClose.RemoveChannel");
                 try
                 {
                     string uuid = DocumentIdentity.TryResolveUuid(doc);
@@ -230,16 +240,32 @@ namespace WordAddIn1.OpenFiles
                 catch (Exception)
                 {
                 }
+                finally
+                {
+                    DocumentCloseProbe.Leave("BeforeClose.RemoveChannel");
+                }
 
                 if (!string.IsNullOrEmpty(id))
                 {
-                    DocumentClosed?.Invoke(id);
+                    DocumentCloseProbe.Enter("BeforeClose.Notify");
+                    try
+                    {
+                        DocumentClosed?.Invoke(id);
+                    }
+                    finally
+                    {
+                        DocumentCloseProbe.Leave("BeforeClose.Notify");
+                    }
                 }
             }
             catch (Exception ex)
             {
                 EasyWriteDiagnostics.Log(DebugCategory.OpenFiles,
                     "[WordOpenFilesDetector] DocumentBeforeClose: " + ex.Message);
+            }
+            finally
+            {
+                DocumentCloseProbe.Leave("BeforeClose");
             }
         }
 

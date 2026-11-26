@@ -56,6 +56,7 @@ namespace WordAddIn1
 
         private static void HandleDocumentClose(Word.Document document, int objectId)
         {
+            DocumentCloseProbe.Enter("CloseEvent", "objectId=" + objectId);
             try
             {
                 DocumentCheckpointService.ClearOnDocumentClose(document);
@@ -68,6 +69,7 @@ namespace WordAddIn1
             }
             finally
             {
+                DocumentCloseProbe.Leave("CloseEvent");
                 lock (SyncRoot)
                 {
                     CloseHandlerRegistered.Remove(objectId);
