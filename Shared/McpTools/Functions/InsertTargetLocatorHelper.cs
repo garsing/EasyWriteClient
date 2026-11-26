@@ -137,6 +137,7 @@ namespace WordAddIn1
             public Word.Range Range { get; set; }
             public LocatorSpec Spec { get; set; }
             public Word.Table Table { get; set; }
+            public Word.Cell Cell { get; set; }
             public Word.InlineShape Image { get; set; }
             public ChartResolveHelper.BodyChart Chart { get; set; }
         }
@@ -1249,6 +1250,7 @@ namespace WordAddIn1
                 item.Success = false;
                 item.Range = null;
                 item.Table = null;
+                item.Cell = null;
                 item.Error = "locate_failed: " + (string.IsNullOrEmpty(error)
                     ? "找不到表格编号 '" + (spec.TableId ?? "") + "'，请确认表格编号是否正确"
                     : error);
@@ -1256,10 +1258,12 @@ namespace WordAddIn1
             }
 
             item.Table = table;
+            item.Cell = cell;
             item.Range = cell.Range;
             item.Success = item.Range != null;
             if (!item.Success)
             {
+                item.Cell = null;
                 item.Error = "locate_failed: 无法定位空格";
                 return;
             }
@@ -1278,6 +1282,7 @@ namespace WordAddIn1
             {
                 item.Success = false;
                 item.Range = null;
+                item.Cell = null;
                 item.Error = narrowed == null || string.IsNullOrEmpty(narrowed.Error)
                     ? "locate_failed: 无法定位空格"
                     : narrowed.Error;

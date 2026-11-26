@@ -1772,8 +1772,7 @@ namespace WordAddIn1
                 return results;
             }
 
-            TableRowValuesHelper.PrepareLogicalCellMap(table);
-            DocumentActionPathLog.Record(DocumentActionPathLog.LogTag + " map=once");
+            DocumentActionPathLog.Record(DocumentActionPathLog.LogTag + " map=locate");
 
             Word.Application app = null;
             try
@@ -1795,6 +1794,7 @@ namespace WordAddIn1
             {
                 bool stop = false;
                 string stopReason = null;
+                Word.Cell scrollCell = null;
                 for (int i = 0; i < members.Count; i++)
                 {
                     AgentRunCancellation.ThrowIfCancelled();
@@ -1815,7 +1815,7 @@ namespace WordAddIn1
                         continue;
                     }
 
-                    Word.Cell cell = TableRowValuesHelper.TryGetMappedCell(table, geo.Row, geo.Col);
+                    Word.Cell cell = member.Action?.Located?.Cell;
                     ActionResult written = WriteGeoMember(
                         doc, cell, member, geo, tableScope, disallowBackendApi);
                     results.Add(written);
@@ -1823,6 +1823,17 @@ namespace WordAddIn1
                     {
                         stop = true;
                         stopReason = "集合内前一格失败，本格未写";
+                        continue;
+                    }
+
+                    scrollCell = cell;
+                }
+
+                if (scrollCell != null)
+                {
+                    using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+                    {
+                        MoveSelectionAfterReplace(doc, scrollCell.Range);
                     }
                 }
 
@@ -1883,7 +1894,7 @@ namespace WordAddIn1
                     string type = member.Action.Type?.ToLowerInvariant();
                     if (type == "delete")
                     {
-                        var del = ExecuteEmptyCellClear(doc, geo, disallowBackendApi, cell);
+                        var del = ExecuteEmptyCellClear(doc, geo, disallowBackendApi, cell, moveSelection: false);
                         FillDeleteActionResult(result, del);
                         return result;
                     }
@@ -1899,7 +1910,7 @@ namespace WordAddIn1
                     if (payload.IsRuns)
                     {
                         var written = ExecuteEmptyCellReplaceRuns(
-                            doc, geo, payload, tableScope, disallowBackendApi, cell);
+                            doc, geo, payload, tableScope, disallowBackendApi, cell, moveSelection: false);
                         if (type == "insert")
                         {
                             var ins = new InsertExecutionResult
@@ -1935,7 +1946,7 @@ namespace WordAddIn1
                     }
 
                     var textWritten = ExecuteEmptyCellReplace(
-                        doc, geo, payload.Text, snapshot, formatMode, disallowBackendApi, cell);
+                        doc, geo, payload.Text, snapshot, formatMode, disallowBackendApi, cell, moveSelection: false);
                     if (type == "insert")
                     {
                         var ins = new InsertExecutionResult
@@ -2390,7 +2401,8 @@ namespace WordAddIn1
             TableScopeIndex tableScope,
             bool disallowBackendApi,
             Word.Cell resolvedCell = null,
-            InsertTargetLocatorHelper.LocateSpanItem located = null)
+            InsertTargetLocatorHelper.LocateSpanItem located = null,
+            bool moveSelection = true)
         {
             var result = new ReplaceExecutionResult { Success = false, NewSentences = new List<string>() };
             result.OriginalCodes = new List<string> { emptyCell.Code };
@@ -2469,7 +2481,8 @@ namespace WordAddIn1
                     replaceFirst: false,
                     WrittenFormatGlueHelper.PreviousRunEndsWithBreak(first.Text),
                     out string writeErr,
-                    out List<string> more))
+                    out List<string> more,
+                    moveSelection))
                 {
                     result.ErrorMessage = writeErr;
                     return result;
@@ -2478,9 +2491,12 @@ namespace WordAddIn1
                 sentences.AddRange(more);
             }
 
-            using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+            if (moveSelection)
             {
-                MoveSelectionAfterReplace(doc, cell.Range);
+                using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+                {
+                    MoveSelectionAfterReplace(doc, cell.Range);
+                }
             }
 
             result.NewSentences = sentences;
@@ -2509,7 +2525,8 @@ namespace WordAddIn1
             bool replaceFirst,
             bool firstPrefixSafe,
             out string error,
-            out List<string> newSentences)
+            out List<string> newSentences,
+            bool moveSelection = true)
         {
             error = null;
             newSentences = new List<string>();
@@ -2549,7 +2566,11 @@ namespace WordAddIn1
                 cursor = written;
             }
 
-            MoveSelectionAfterInsert(doc, cursor);
+            if (moveSelection)
+            {
+                MoveSelectionAfterInsert(doc, cursor);
+            }
+
             return true;
         }
 
@@ -2561,7 +2582,8 @@ namespace WordAddIn1
             string formatMode,
             bool disallowBackendApi,
             Word.Cell resolvedCell = null,
-            InsertTargetLocatorHelper.LocateSpanItem located = null)
+            InsertTargetLocatorHelper.LocateSpanItem located = null,
+            bool moveSelection = true)
         {
             var result = new ReplaceExecutionResult { Success = false, NewSentences = new List<string>() };
             if (emptyCell == null)
@@ -2616,10 +2638,14 @@ namespace WordAddIn1
                 return result;
             }
 
-            using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+            if (moveSelection)
             {
-                MoveSelectionAfterReplace(doc, cell.Range);
+                using (EasyWriteDiagnostics.Time("process_actions.cell.selection"))
+                {
+                    MoveSelectionAfterReplace(doc, cell.Range);
+                }
             }
+
             result.NewSentences = SentenceSplitter.SplitForActionContent(newContent ?? "");
             result.Success = true;
             return result;
@@ -2630,7 +2656,8 @@ namespace WordAddIn1
             EmptyCellCode.Parsed emptyCell,
             bool disallowBackendApi,
             Word.Cell resolvedCell = null,
-            InsertTargetLocatorHelper.LocateSpanItem located = null)
+            InsertTargetLocatorHelper.LocateSpanItem located = null,
+            bool moveSelection = true)
         {
             var result = new DeleteExecutionResult { Success = false };
             if (emptyCell == null)
@@ -2659,7 +2686,11 @@ namespace WordAddIn1
                 return result;
             }
 
-            MoveSelectionAfterReplace(doc, cell.Range);
+            if (moveSelection)
+            {
+                MoveSelectionAfterReplace(doc, cell.Range);
+            }
+
             result.Success = true;
             return result;
         }
