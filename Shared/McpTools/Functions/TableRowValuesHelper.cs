@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace WordAddIn1
@@ -40,6 +41,117 @@ namespace WordAddIn1
         /// <summary>写入完成时格内文末的 story 位置（cell.Range.End-1）。</summary>
         public int LastWrittenNavPos { get; set; }
         public List<string> Warnings { get; set; } = new List<string>();
+    }
+
+    /// <summary>
+    /// 一次 <c>TryLocateSpans</c> 里几何码要用的表和逻辑行列表。不进静态单表缓存。
+    /// </summary>
+    public sealed class GeometricTableBatch
+    {
+        private readonly Dictionary<string, Word.Table> _tables =
+            new Dictionary<string, Word.Table>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Dictionary<(int Row, int Col), Word.Cell>> _maps =
+            new Dictionary<string, Dictionary<(int Row, int Col), Word.Cell>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _misses =
+            new Dictionary<string, string>(StringComparer.Ordinal);
+
+        public int TableIdCount { get; private set; }
+
+        public int BuildCount { get; private set; }
+
+        public static GeometricTableBatch Prepare(Word.Document document, IList<string> tableIds)
+        {
+            var batch = new GeometricTableBatch();
+            var distinct = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (tableIds != null)
+            {
+                for (int i = 0; i < tableIds.Count; i++)
+                {
+                    string id = tableIds[i];
+                    if (string.IsNullOrEmpty(id) || !seen.Add(id))
+                    {
+                        continue;
+                    }
+
+                    distinct.Add(id);
+                }
+            }
+
+            batch.TableIdCount = distinct.Count;
+            if (document == null || distinct.Count == 0)
+            {
+                return batch;
+            }
+
+            var sw = Stopwatch.StartNew();
+            string markup = DocumentState.GetNumberedTableMarkup();
+            if (string.IsNullOrEmpty(markup))
+            {
+                markup = TableMarkupSkeleton.FromDocument(document);
+            }
+
+            List<Word.Table> allTables = TableResolveHelper.GetAllTablesInOrder(document, markup);
+            for (int i = 0; i < distinct.Count; i++)
+            {
+                string id = distinct[i];
+                Word.Table table = TableResolveHelper.TryResolveFromList(allTables, id, markup, out string error);
+                if (table == null)
+                {
+                    batch._misses[id] = string.IsNullOrEmpty(error)
+                        ? "找不到表格编号 '" + id + "'，请确认表格编号是否正确"
+                        : error;
+                    continue;
+                }
+
+                batch._tables[id] = table;
+                batch._maps[id] = TableLogicalCellMap.Build(table);
+                batch.BuildCount++;
+            }
+
+            sw.Stop();
+            string detail = "tables=" + batch.TableIdCount
+                + " resolve_pass=1 build=" + batch.BuildCount;
+            EasyWriteDiagnostics.LogTiming("locate.geo_prepare", sw.ElapsedMilliseconds, detail);
+            LocateProbeLog.Line("locate.geo_prepare " + detail);
+            return batch;
+        }
+
+        public bool TryGetCell(
+            string tableId,
+            int row,
+            int col,
+            out Word.Table table,
+            out Word.Cell cell,
+            out string error)
+        {
+            table = null;
+            cell = null;
+            error = null;
+            if (string.IsNullOrEmpty(tableId) || !_tables.TryGetValue(tableId, out table))
+            {
+                if (!_misses.TryGetValue(tableId ?? "", out error) || string.IsNullOrEmpty(error))
+                {
+                    error = "找不到表格编号 '" + (tableId ?? "") + "'，请确认表格编号是否正确";
+                }
+
+                table = null;
+                return false;
+            }
+
+            Dictionary<(int Row, int Col), Word.Cell> map;
+            if (_maps.TryGetValue(tableId, out map)
+                && map != null
+                && map.TryGetValue((row, col), out cell)
+                && cell != null)
+            {
+                return true;
+            }
+
+            cell = null;
+            error = TableRowValuesHelper.BuildUnresolvableCellError(row, col);
+            return false;
+        }
     }
 
     /// <summary>

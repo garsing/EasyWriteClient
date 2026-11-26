@@ -1080,6 +1080,8 @@ namespace WordAddIn1
                 }
             }
 
+            GeometricTableBatch geoBatch = PrepareGeometricTables(doc, result);
+
             for (int i = 0; i < count; i++)
             {
                 LocateSpanItem item = result.Items[i];
@@ -1102,7 +1104,7 @@ namespace WordAddIn1
                     continue;
                 }
 
-                FillWholeSpan(doc, item);
+                FillWholeSpan(doc, item, geoBatch);
             }
 
             FillLocateProblems(result, inputs);
@@ -1205,7 +1207,90 @@ namespace WordAddIn1
             }
         }
 
-        private static void FillWholeSpan(Word.Document doc, LocateSpanItem item)
+        private static GeometricTableBatch PrepareGeometricTables(
+            Word.Document doc,
+            LocateSpanBatchResult result)
+        {
+            var ids = new List<string>();
+            if (result?.Items != null)
+            {
+                for (int i = 0; i < result.Items.Count; i++)
+                {
+                    LocatorSpec spec = result.Items[i]?.Spec;
+                    if (spec == null || spec.Kind != LocatorKind.EmptyCell)
+                    {
+                        continue;
+                    }
+
+                    ids.Add(spec.TableId);
+                }
+            }
+
+            if (ids.Count == 0)
+            {
+                return null;
+            }
+
+            return GeometricTableBatch.Prepare(doc, ids);
+        }
+
+        private static void FillEmptyCellFromBatch(
+            Word.Document doc,
+            LocateSpanItem item,
+            LocatorSpec spec,
+            GeometricTableBatch geoBatch)
+        {
+            Word.Table table;
+            Word.Cell cell;
+            string error = null;
+            if (geoBatch == null
+                || !geoBatch.TryGetCell(spec.TableId, spec.Row, spec.Col, out table, out cell, out error))
+            {
+                item.Success = false;
+                item.Range = null;
+                item.Table = null;
+                item.Error = "locate_failed: " + (string.IsNullOrEmpty(error)
+                    ? "找不到表格编号 '" + (spec.TableId ?? "") + "'，请确认表格编号是否正确"
+                    : error);
+                return;
+            }
+
+            item.Table = table;
+            item.Range = cell.Range;
+            item.Success = item.Range != null;
+            if (!item.Success)
+            {
+                item.Error = "locate_failed: 无法定位空格";
+                return;
+            }
+
+            if (spec.TextSpan == null || string.IsNullOrEmpty(spec.TextSpan.Value))
+            {
+                return;
+            }
+
+            ResolveRangeResult narrowed = TextSpanNarrower.TryNarrow(
+                doc,
+                item.Range,
+                spec.TextSpan,
+                spec.Codes);
+            if (narrowed == null || !narrowed.Success || narrowed.Range == null)
+            {
+                item.Success = false;
+                item.Range = null;
+                item.Error = narrowed == null || string.IsNullOrEmpty(narrowed.Error)
+                    ? "locate_failed: 无法定位空格"
+                    : narrowed.Error;
+                return;
+            }
+
+            item.Range = narrowed.Range;
+        }
+
+        private static void FillWholeSpan(
+            Word.Document doc,
+            LocateSpanItem item,
+            GeometricTableBatch geoBatch)
         {
             LocatorSpec spec = item.Spec;
             try
@@ -1240,34 +1325,7 @@ namespace WordAddIn1
 
                 if (spec.Kind == LocatorKind.EmptyCell)
                 {
-                    ResolveRangeResult located = TryResolveEmptyCellRange(doc, spec);
-                    item.Success = located.Success && located.Range != null;
-                    item.Range = located.Range;
-                    item.Error = item.Success ? null : (located.Error ?? "locate_failed: 无法定位空格");
-                    if (item.Success)
-                    {
-                        item.Table = TableResolveHelper.TryResolveTableById(doc, spec.TableId, out _);
-                        if (spec.TextSpan != null && !string.IsNullOrEmpty(spec.TextSpan.Value))
-                        {
-                            ResolveRangeResult narrowed = TextSpanNarrower.TryNarrow(
-                                doc,
-                                item.Range,
-                                spec.TextSpan,
-                                spec.Codes);
-                            if (narrowed == null || !narrowed.Success || narrowed.Range == null)
-                            {
-                                item.Success = false;
-                                item.Range = null;
-                                item.Error = narrowed == null || string.IsNullOrEmpty(narrowed.Error)
-                                    ? "locate_failed: 无法定位空格"
-                                    : narrowed.Error;
-                                return;
-                            }
-
-                            item.Range = narrowed.Range;
-                        }
-                    }
-
+                    FillEmptyCellFromBatch(doc, item, spec, geoBatch);
                     return;
                 }
 
