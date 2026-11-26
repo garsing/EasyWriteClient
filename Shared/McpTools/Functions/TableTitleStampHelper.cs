@@ -226,14 +226,15 @@ namespace WordAddIn1
             }
 
             List<Word.Table> tables = TableResolveHelper.GetAllTablesInOrder(document, skeletonMarkup);
-            string channel = DecideChannel(document, tables);
+            var bookmarkIndex = new TableBookmarkIndex(document);
+            string channel = DecideChannel(document, tables, bookmarkIndex);
             result.Channel = channel;
             var occupied = new HashSet<string>(StringComparer.Ordinal);
             var ids = new List<string>();
             for (int i = 0; i < tables.Count; i++)
             {
                 Word.Table table = tables[i];
-                string id = ReadExistingId(document, table, channel, occupied);
+                string id = ReadExistingId(document, table, channel, occupied, bookmarkIndex);
                 string how = string.IsNullOrEmpty(id) ? "新发" : (channel == ChannelTitle ? "沿用Title" : "沿用书签");
                 if (string.IsNullOrEmpty(id))
                 {
@@ -281,7 +282,10 @@ namespace WordAddIn1
             return pass.Ids;
         }
 
-        private static string DecideChannel(Word.Document document, IList<Word.Table> tables)
+        private static string DecideChannel(
+            Word.Document document,
+            IList<Word.Table> tables,
+            TableBookmarkIndex bookmarkIndex)
         {
             bool anyTitle = false;
             bool anyBookmark = false;
@@ -294,7 +298,7 @@ namespace WordAddIn1
                     break;
                 }
 
-                if (!string.IsNullOrEmpty(BookmarkNameOnTable(document, tables[i])))
+                if (!string.IsNullOrEmpty(bookmarkIndex.NameOn(tables[i])))
                 {
                     anyBookmark = true;
                     break;
@@ -345,7 +349,8 @@ namespace WordAddIn1
             Word.Document document,
             Word.Table table,
             string channel,
-            ISet<string> occupied)
+            ISet<string> occupied,
+            TableBookmarkIndex bookmarkIndex)
         {
             if (channel == ChannelTitle)
             {
@@ -359,7 +364,7 @@ namespace WordAddIn1
                 return null;
             }
 
-            string nameOwned = BookmarkNameOnTable(document, table);
+            string nameOwned = bookmarkIndex.NameOn(table);
             if (!string.IsNullOrEmpty(nameOwned)
                 && TryParseBookmark(nameOwned, out string fromBookmark)
                 && occupied.Add(fromBookmark))
@@ -463,50 +468,128 @@ namespace WordAddIn1
             }
         }
 
-        private static string BookmarkNameOnTable(Word.Document document, Word.Table table)
+        /// <summary>
+        /// 表书签按范围记一次。Title 通道在第一次 NameOn 之前返回，不会建这份记录。
+        /// 同一范围多条时留书签集合里先出现的那条。
+        /// </summary>
+        private sealed class TableBookmarkIndex
         {
-            if (document == null || table == null)
+            private readonly Word.Document _document;
+            private Dictionary<RangeKey, string> _byRange;
+
+            public TableBookmarkIndex(Word.Document document)
             {
-                return null;
+                _document = document;
             }
 
-            try
+            public string NameOn(Word.Table table)
             {
-                int start;
-                int end;
-                try
-                {
-                    start = table.Range.Start;
-                    end = table.Range.End;
-                }
-                catch (Exception)
+                if (!TryTableRange(table, out int start, out int end))
                 {
                     return null;
                 }
 
-                int count = document.Bookmarks.Count;
-                for (int i = 1; i <= count; i++)
+                Ensure();
+                if (_byRange != null && _byRange.TryGetValue(new RangeKey(start, end), out string name))
                 {
-                    Word.Bookmark bookmark = document.Bookmarks[i];
-                    if (!TryParseBookmark(bookmark.Name, out _))
-                    {
-                        continue;
-                    }
+                    return name;
+                }
 
-                    int markStart = bookmark.Range.Start;
-                    int markEnd = bookmark.Range.End;
-                    if (markStart == start && markEnd == end)
+                return null;
+            }
+
+            private void Ensure()
+            {
+                if (_byRange != null || _document == null)
+                {
+                    return;
+                }
+
+                _byRange = new Dictionary<RangeKey, string>();
+                try
+                {
+                    int count = _document.Bookmarks.Count;
+                    for (int i = 1; i <= count; i++)
                     {
-                        return bookmark.Name;
+                        Word.Bookmark bookmark;
+                        try
+                        {
+                            bookmark = _document.Bookmarks[i];
+                            if (!TryParseBookmark(bookmark.Name, out _))
+                            {
+                                continue;
+                            }
+
+                            int markStart = bookmark.Range.Start;
+                            int markEnd = bookmark.Range.End;
+                            var key = new RangeKey(markStart, markEnd);
+                            if (!_byRange.ContainsKey(key))
+                            {
+                                _byRange.Add(key, bookmark.Name);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            LogStamp("[TableStamp] 读书签失败: " + Describe(ex));
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogStamp("[TableStamp] 读书签失败: " + Describe(ex));
+                }
+            }
+
+            private static bool TryTableRange(Word.Table table, out int start, out int end)
+            {
+                start = 0;
+                end = 0;
+                if (table == null)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    start = table.Range.Start;
+                    end = table.Range.End;
+                    return true;
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+            }
+
+            private struct RangeKey : IEquatable<RangeKey>
+            {
+                private readonly int _start;
+                private readonly int _end;
+
+                public RangeKey(int start, int end)
+                {
+                    _start = start;
+                    _end = end;
+                }
+
+                public bool Equals(RangeKey other)
+                {
+                    return _start == other._start && _end == other._end;
+                }
+
+                public override bool Equals(object obj)
+                {
+                    return obj is RangeKey other && Equals(other);
+                }
+
+                public override int GetHashCode()
+                {
+                    unchecked
+                    {
+                        return (_start * 397) ^ _end;
                     }
                 }
             }
-            catch (Exception ex)
-            {
-                LogStamp("[TableStamp] 读书签失败: " + Describe(ex));
-            }
-
-            return null;
         }
 
         private static bool BookmarkCoversTable(Word.Bookmark bookmark, Word.Table table)

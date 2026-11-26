@@ -104,20 +104,50 @@ namespace WordAddIn1
                 warnings.Add(warning);
             }
 
+            InsertTargetLocatorHelper.LocateSpanBatchResult located = null;
+            if (compiled.Ops.Count > 0)
+            {
+                FormatApplyBatchCompiler.CollectParagraphLocateKeys(
+                    compiled.Ops, args, "char_format", out List<string> codeCsv, out List<string> texts);
+                located = InsertTargetLocatorHelper.LocateParagraphCodeGroups(
+                    doc,
+                    codeCsv,
+                    texts,
+                    docHandle.DisallowBackendApi,
+                    InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatApply,
+                    ApplyFormatAmbiguityHelper.ParseScopeArgs(args),
+                    "F_apply_document_format");
+                if (located.BatchBlocked)
+                {
+                    if (located.Ambiguity != null && located.Ambiguity.HasBlockingError)
+                    {
+                        return Task.FromResult(SentenceCodeAmbiguityHelper.BuildApplyAmbiguityFailureResult(
+                            "F_apply_document_format",
+                            located.Ambiguity));
+                    }
+
+                    return Done(false, located.Error ?? "无法定位");
+                }
+            }
+
             int itemCount = FormatApplyBatchCompiler.ProgressItemCount(args, compiled);
             string progressId = ToolUiProgress.ResolveToolCallId(args);
             for (int k = 1; k <= itemCount; k++)
             {
                 ToolUiProgress.Report(progressId, k, itemCount);
-                foreach (FormatApplyBatchCompiler.CompiledOp op in compiled.Ops)
+                for (int i = 0; i < compiled.Ops.Count; i++)
                 {
+                    FormatApplyBatchCompiler.CompiledOp op = compiled.Ops[i];
                     if (op.ItemIndex != k - 1)
                     {
                         continue;
                     }
 
                     Dictionary<string, object> oneArgs = FormatApplyBatchCompiler.CopyArgsForOp(args, op, "char_format");
-                    ToolResult one = ApplyOne(oneArgs, doc, docHandle, wordApplication).GetAwaiter().GetResult();
+                    InsertTargetLocatorHelper.LocateSpanItem preset = located != null && i < located.Items.Count
+                        ? located.Items[i]
+                        : null;
+                    ToolResult one = ApplyOne(oneArgs, doc, docHandle, wordApplication, preset).GetAwaiter().GetResult();
                     string codes = string.Join(",", op.Codes ?? new List<string>());
                     if (one != null && one.Success)
                     {
@@ -170,7 +200,8 @@ namespace WordAddIn1
             Dictionary<string, object> args,
             Word.Document doc,
             InteropDocumentHandle docHandle,
-            object wordApplication)
+            object wordApplication,
+            InsertTargetLocatorHelper.LocateSpanItem presetLocated = null)
         {
                 try
                 {
@@ -203,6 +234,13 @@ namespace WordAddIn1
                         return Done(false, textError);
                     }
 
+                    InsertTargetLocatorHelper.LocateSpanItem locatedItem;
+                    if (presetLocated != null)
+                    {
+                        locatedItem = presetLocated;
+                    }
+                    else
+                    {
                     var locator = new Dictionary<string, object>
                     {
                         ["paragraph_codes"] = string.Join(",", targetCodes)
@@ -231,10 +269,10 @@ namespace WordAddIn1
                         return Done(false, locatedBatch.Error);
                     }
 
-                    InsertTargetLocatorHelper.LocateSpanItem locatedItem = locatedBatch.Items[0];
-
+                    locatedItem = locatedBatch.Items[0];
                     AmbiguityCheckResult ambiguityResult = locatedBatch.Ambiguity;
                     TableScopeIndex tableScope = locatedBatch.TableScope;
+                    }
                     Dictionary<string, object> snapshot;
                     string responseMode;
                     List<string> explicitFieldsApplied = null;

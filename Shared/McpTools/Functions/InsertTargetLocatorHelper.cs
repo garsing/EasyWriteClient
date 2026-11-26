@@ -909,6 +909,39 @@ namespace WordAddIn1
             return TryLocateSpans(doc, inputs, disallowBackendApi, stream, formatScope, formatToolName);
         }
 
+        /// <summary>
+        /// 一批段落定位只走一次统一定位。下标与 <paramref name="paragraphCodeCsv"/> 对齐。
+        /// 套格式不改 Range，调用方拿到后逐项套用。
+        /// </summary>
+        public static LocateSpanBatchResult LocateParagraphCodeGroups(
+            Word.Document doc,
+            IReadOnlyList<string> paragraphCodeCsv,
+            IReadOnlyList<string> textValues,
+            bool disallowBackendApi,
+            LocatePrecheckStream stream,
+            ApplyFormatScopeArgs formatScope,
+            string formatToolName)
+        {
+            var locators = new List<Dictionary<string, object>>();
+            int count = paragraphCodeCsv == null ? 0 : paragraphCodeCsv.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var locator = new Dictionary<string, object>
+                {
+                    ["paragraph_codes"] = paragraphCodeCsv[i] ?? ""
+                };
+                string text = textValues != null && i < textValues.Count ? textValues[i] : null;
+                if (!string.IsNullOrEmpty(text))
+                {
+                    locator["text"] = text;
+                }
+
+                locators.Add(locator);
+            }
+
+            return TryLocateSpans(doc, locators, disallowBackendApi, stream, formatScope, formatToolName);
+        }
+
         public static LocateSpanBatchResult LocateFormatSpan(
             Word.Document doc,
             IReadOnlyList<string> codes,

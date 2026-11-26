@@ -498,6 +498,34 @@ namespace WordAddIn1
             };
         }
 
+        public static void CollectParagraphLocateKeys(
+            IList<CompiledOp> ops,
+            Dictionary<string, object> args,
+            string formatKey,
+            out List<string> codeCsv,
+            out List<string> texts)
+        {
+            codeCsv = new List<string>();
+            texts = new List<string>();
+            if (ops == null)
+            {
+                return;
+            }
+
+            foreach (CompiledOp op in ops)
+            {
+                codeCsv.Add(string.Join(",", op?.Codes ?? new List<string>()));
+                string text = null;
+                Dictionary<string, object> one = CopyArgsForOp(args, op, formatKey);
+                if (TextSpanArg.TryRead(one, out TextSpan span, out _))
+                {
+                    text = span == null ? null : span.Value;
+                }
+
+                texts.Add(text);
+            }
+        }
+
         public static Dictionary<string, object> CopyArgsForOp(
             Dictionary<string, object> args,
             CompiledOp op,

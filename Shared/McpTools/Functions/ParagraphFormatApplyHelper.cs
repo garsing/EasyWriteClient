@@ -13,7 +13,8 @@ namespace WordAddIn1
             Word.Application wordApp,
             Dictionary<string, object> args,
             Word.Document document = null,
-            bool disallowBackendApi = false)
+            bool disallowBackendApi = false,
+            InsertTargetLocatorHelper.LocateSpanItem presetLocated = null)
         {
             Word.Document doc = document;
             if (doc == null)
@@ -66,31 +67,39 @@ namespace WordAddIn1
             }
 
             List<string> locateCodes = targetParagraphCodes;
-            InsertTargetLocatorHelper.LocateSpanBatchResult locatedBatch = InsertTargetLocatorHelper.LocateFormatSpan(
-                doc,
-                locateCodes,
-                paragraph: true,
-                scopeArgs.TableId,
-                earlyTextSpan,
-                disallowBackendApi,
-                InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatApply,
-                scopeArgs,
-                "F_apply_paragraph_format");
-            if (locatedBatch.BatchBlocked)
+            InsertTargetLocatorHelper.LocateSpanItem locatedItem;
+            if (presetLocated != null)
             {
-                if (locatedBatch.Ambiguity != null && locatedBatch.Ambiguity.HasBlockingError)
+                locatedItem = presetLocated;
+            }
+            else
+            {
+                InsertTargetLocatorHelper.LocateSpanBatchResult locatedBatch = InsertTargetLocatorHelper.LocateFormatSpan(
+                    doc,
+                    locateCodes,
+                    paragraph: true,
+                    scopeArgs.TableId,
+                    earlyTextSpan,
+                    disallowBackendApi,
+                    InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatApply,
+                    scopeArgs,
+                    "F_apply_paragraph_format");
+                if (locatedBatch.BatchBlocked)
                 {
-                    return Task.FromResult(SentenceCodeAmbiguityHelper.BuildApplyAmbiguityFailureResult(
-                        "F_apply_paragraph_format",
-                        locatedBatch.Ambiguity));
+                    if (locatedBatch.Ambiguity != null && locatedBatch.Ambiguity.HasBlockingError)
+                    {
+                        return Task.FromResult(SentenceCodeAmbiguityHelper.BuildApplyAmbiguityFailureResult(
+                            "F_apply_paragraph_format",
+                            locatedBatch.Ambiguity));
+                    }
+
+                    return Task.FromResult(new ToolResult { Success = false, Error = locatedBatch.Error });
                 }
 
-                return Task.FromResult(new ToolResult { Success = false, Error = locatedBatch.Error });
+                AmbiguityCheckResult ambiguityResult = locatedBatch.Ambiguity;
+                TableScopeIndex tableScope = locatedBatch.TableScope;
+                locatedItem = locatedBatch.Items[0];
             }
-
-            AmbiguityCheckResult ambiguityResult = locatedBatch.Ambiguity;
-            TableScopeIndex tableScope = locatedBatch.TableScope;
-            InsertTargetLocatorHelper.LocateSpanItem locatedItem = locatedBatch.Items[0];
 
             var appliedParagraphCodes = new List<string>();
             var skippedParagraphCodes = new List<string>();

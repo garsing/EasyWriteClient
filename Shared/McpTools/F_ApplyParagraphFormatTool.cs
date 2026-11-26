@@ -120,21 +120,51 @@ namespace WordAddIn1
                 warnings.Add(warning);
             }
 
+            InsertTargetLocatorHelper.LocateSpanBatchResult located = null;
+            if (compiled.Ops.Count > 0)
+            {
+                FormatApplyBatchCompiler.CollectParagraphLocateKeys(
+                    compiled.Ops, args, "para_format", out List<string> codeCsv, out List<string> texts);
+                located = InsertTargetLocatorHelper.LocateParagraphCodeGroups(
+                    doc,
+                    codeCsv,
+                    texts,
+                    disallowBackendApi,
+                    InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatApply,
+                    ApplyFormatAmbiguityHelper.ParseScopeArgs(args),
+                    "F_apply_paragraph_format");
+                if (located.BatchBlocked)
+                {
+                    if (located.Ambiguity != null && located.Ambiguity.HasBlockingError)
+                    {
+                        return SentenceCodeAmbiguityHelper.BuildApplyAmbiguityFailureResult(
+                            "F_apply_paragraph_format",
+                            located.Ambiguity);
+                    }
+
+                    return new ToolResult { Success = false, Error = located.Error ?? "无法定位" };
+                }
+            }
+
             int itemCount = FormatApplyBatchCompiler.ProgressItemCount(args, compiled);
             string progressId = ToolUiProgress.ResolveToolCallId(args);
             for (int k = 1; k <= itemCount; k++)
             {
                 ToolUiProgress.Report(progressId, k, itemCount);
-                foreach (FormatApplyBatchCompiler.CompiledOp op in compiled.Ops)
+                for (int i = 0; i < compiled.Ops.Count; i++)
                 {
+                    FormatApplyBatchCompiler.CompiledOp op = compiled.Ops[i];
                     if (op.ItemIndex != k - 1)
                     {
                         continue;
                     }
 
                     Dictionary<string, object> oneArgs = FormatApplyBatchCompiler.CopyArgsForOp(args, op, "para_format");
+                    InsertTargetLocatorHelper.LocateSpanItem preset = located != null && i < located.Items.Count
+                        ? located.Items[i]
+                        : null;
                     ToolResult one = await ParagraphFormatApplyHelper.RunApplyAsync(
-                        app, oneArgs, doc, disallowBackendApi);
+                        app, oneArgs, doc, disallowBackendApi, preset);
                     string codes = string.Join(",", op.Codes ?? new List<string>());
                     if (one != null && one.Success)
                     {
