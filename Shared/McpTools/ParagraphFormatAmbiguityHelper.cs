@@ -90,6 +90,47 @@ namespace WordAddIn1
                 out cacheError);
         }
 
+        /// <summary>
+        /// 一批里已经按 locator 拆开的锚。不把各段码再拼成一条序列。
+        /// </summary>
+        public static AmbiguityCheckResult CheckPreparedAnchors(
+            IReadOnlyList<DocumentActionAmbiguityAnchor> anchors,
+            ApplyFormatScopeArgs scopeArgs,
+            string toolName,
+            bool contextRead,
+            out TableScopeIndex tableScope,
+            out string cacheError)
+        {
+            tableScope = null;
+            cacheError = null;
+            scopeArgs = scopeArgs ?? new ApplyFormatScopeArgs();
+            if (!string.IsNullOrEmpty(scopeArgs.TableId) && anchors != null)
+            {
+                for (int i = 0; i < anchors.Count; i++)
+                {
+                    DocumentActionAmbiguityAnchor anchor = anchors[i];
+                    if (anchor != null && string.IsNullOrEmpty(anchor.TableId))
+                    {
+                        anchor.TableId = scopeArgs.TableId;
+                    }
+                }
+            }
+
+            if (anchors == null || anchors.Count == 0)
+            {
+                return new AmbiguityCheckResult();
+            }
+
+            AmbiguityHintContext hint = contextRead
+                ? CreateContextReadHintContext(toolName)
+                : CreateApplyHintContext(toolName);
+            return ParagraphCodeAmbiguityHelper.CheckBatch(
+                anchors,
+                ConfigManager.GetDocumentActionsAmbiguitySettings(),
+                null,
+                hint);
+        }
+
         private static AmbiguityCheckResult RunPrecheckInternal(
             ApplyFormatScopeArgs scopeArgs,
             IReadOnlyList<string> targetParagraphCodes,

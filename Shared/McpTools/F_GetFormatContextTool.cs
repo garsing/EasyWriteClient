@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using WordAddIn1.DocumentHost;
@@ -69,13 +68,14 @@ namespace WordAddIn1
                 return Task.FromResult(new ToolResult { Success = false, Error = compiled.ContractError });
             }
 
+            if (!TryReadContextWindow(args, out int contextWindow, out string windowError))
+            {
+                return Task.FromResult(new ToolResult { Success = false, Error = windowError });
+            }
+
             bool passthrough = !FormatApplyBatchCompiler.HasItems(args)
                 && compiled.Ops.Count == 1
                 && compiled.Warnings.Count == 0;
-            if (passthrough)
-            {
-                return ReadOne(args, doc, docHandle);
-            }
 
             var entries = new List<object>();
             var warnings = new List<object>();
@@ -84,40 +84,116 @@ namespace WordAddIn1
                 warnings.Add(warning);
             }
 
+            if (compiled.Ops.Count == 0)
+            {
+                return Task.FromResult(EmptyContextResult(warnings));
+            }
+
+            ApplyFormatScopeArgs scopeArgs = ApplyFormatAmbiguityHelper.ParseScopeArgs(args);
+            InsertTargetLocatorHelper.LocateSpanBatchResult located = InsertTargetLocatorHelper.TryLocateSpans(
+                doc,
+                LocatorsForOps(compiled.Ops),
+                docHandle.DisallowBackendApi,
+                InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatContext,
+                scopeArgs,
+                "F_get_format_context");
+            if (located.BatchBlocked)
+            {
+                if (located.Ambiguity != null && located.Ambiguity.HasBlockingError)
+                {
+                    return Task.FromResult(SentenceCodeAmbiguityHelper.BuildApplyAmbiguityFailureResult(
+                        "F_get_format_context",
+                        located.Ambiguity));
+                }
+
+                return Task.FromResult(new ToolResult
+                {
+                    Success = false,
+                    Error = located.Error ?? "locate_failed"
+                });
+            }
+
             int itemCount = FormatApplyBatchCompiler.ProgressItemCount(args, compiled);
             string progressId = ToolUiProgress.ResolveToolCallId(args);
-            for (int k = 1; k <= itemCount; k++)
+            int reportedItem = 0;
+            FormatContextHelper.FormatContextBuildResult passthroughBuilt = null;
+            for (int opIndex = 0; opIndex < compiled.Ops.Count; opIndex++)
             {
-                ToolUiProgress.Report(progressId, k, itemCount);
-                foreach (FormatApplyBatchCompiler.CompiledOp op in compiled.Ops)
+                FormatApplyBatchCompiler.CompiledOp op = compiled.Ops[opIndex];
+                if (op.ItemIndex + 1 != reportedItem)
                 {
-                    if (op.ItemIndex != k - 1)
-                    {
-                        continue;
-                    }
+                    reportedItem = op.ItemIndex + 1;
+                    ToolUiProgress.Report(progressId, reportedItem, itemCount);
+                }
 
-                    Dictionary<string, object> oneArgs = FormatApplyBatchCompiler.CopyArgsForOp(args, op, null);
-                    ToolResult one = ReadOne(oneArgs, doc, docHandle).GetAwaiter().GetResult();
-                    string codes = string.Join(",", op.Codes ?? new List<string>());
-                    if (one != null && one.Success)
+                string codes = string.Join(",", op.Codes ?? new List<string>());
+                InsertTargetLocatorHelper.LocateSpanItem span = opIndex < located.Items.Count
+                    ? located.Items[opIndex]
+                    : null;
+                if (span == null)
+                {
+                    span = new InsertTargetLocatorHelper.LocateSpanItem
                     {
-                        foreach (Dictionary<string, object> entry in ReadEntries(one.Data))
+                        Success = false,
+                        Error = "无法定位"
+                    };
+                }
+                FormatContextHelper.FormatContextBuildResult built = FormatContextHelper.BuildParagraphContext(
+                    doc,
+                    codes,
+                    contextWindow,
+                    scopeArgs.TableId,
+                    located.TableScope,
+                    located.Ambiguity,
+                    docHandle.DisallowBackendApi,
+                    null,
+                    span);
+                if (built != null && built.Success)
+                {
+                    passthroughBuilt = built;
+                    foreach (Dictionary<string, object> entry in built.Entries)
+                    {
+                        if (!passthrough)
                         {
                             entry["item_index"] = op.ItemIndex;
-                            entries.Add(entry);
                         }
+
+                        entries.Add(entry);
                     }
-                    else
-                    {
-                        warnings.Add(FormatApplyBatchCompiler.Warning(
-                            op.ItemIndex,
-                            codes,
-                            one?.Error ?? "无法定位"));
-                    }
+
+                    continue;
                 }
+
+                string error = built?.Error ?? "无法定位";
+                if (passthrough)
+                {
+                    return Task.FromResult(new ToolResult { Success = false, Error = error });
+                }
+
+                warnings.Add(FormatApplyBatchCompiler.Warning(op.ItemIndex, codes, error));
             }
 
             ToolUiProgress.Report(progressId, itemCount, itemCount);
+
+            if (passthrough)
+            {
+                var one = new Dictionary<string, object>
+                {
+                    ["context_window"] = passthroughBuilt == null ? 0 : passthroughBuilt.ContextWindow,
+                    ["entries"] = entries,
+                    ["target_paragraph_codes"] = passthroughBuilt == null
+                        ? new List<string>()
+                        : passthroughBuilt.TargetParagraphCodes
+                };
+                if (passthroughBuilt != null && passthroughBuilt.Errors.Count > 0)
+                {
+                    one["errors"] = passthroughBuilt.Errors;
+                }
+
+                FormatContextHelper.DbgLog(
+                    "F_get_format_context 成功 entries=" + entries.Count);
+                return Task.FromResult(new ToolResult { Success = true, Data = one });
+            }
 
             var data = new Dictionary<string, object>
             {
@@ -146,136 +222,78 @@ namespace WordAddIn1
             return Task.FromResult(new ToolResult { Success = true, Data = data });
         }
 
-        private static IEnumerable<Dictionary<string, object>> ReadEntries(object data)
+        private static bool TryReadContextWindow(
+            Dictionary<string, object> args,
+            out int contextWindow,
+            out string error)
         {
-            var dict = data as Dictionary<string, object>;
-            if (dict == null || !dict.TryGetValue("entries", out object raw) || raw == null)
+            contextWindow = FormatContextHelper.DefaultContextWindow;
+            error = null;
+            if (args == null || !args.ContainsKey("context_window") || args["context_window"] == null)
             {
-                yield break;
+                return true;
             }
 
-            if (raw is IEnumerable enumerable && !(raw is string))
+            if (!int.TryParse(args["context_window"].ToString(), out contextWindow) || contextWindow < 0)
             {
-                foreach (object item in enumerable)
-                {
-                    Dictionary<string, object> entry = item as Dictionary<string, object>
-                        ?? ActionFormatHelper.CoerceDict(item);
-                    if (entry != null)
-                    {
-                        yield return entry;
-                    }
-                }
+                error = "context_window 须为非负整数";
+                return false;
             }
+
+            return true;
         }
 
-        private static Task<ToolResult> ReadOne(
-            Dictionary<string, object> args,
-            Word.Document doc,
-            InteropDocumentHandle docHandle)
+        private static ToolResult EmptyContextResult(List<object> warnings)
         {
-                    if (!TextSpanArg.TryRead(args, out TextSpan textSpan, out string textError))
-                    {
-                        return Task.FromResult(new ToolResult { Success = false, Error = textError });
-                    }
+            string error = "未能读取任何格式";
+            if (warnings != null && warnings.Count > 0 && warnings[0] is Dictionary<string, object> first)
+            {
+                error = first.ContainsKey("message") ? first["message"]?.ToString() ?? error : error;
+            }
 
-                    bool hasTargetCodes = args.ContainsKey("target_codes") && args["target_codes"] != null
-                        && !string.IsNullOrWhiteSpace(args["target_codes"].ToString());
-                    bool hasTargetParagraphCodes = args.ContainsKey("target_paragraph_codes")
-                        && args["target_paragraph_codes"] != null
-                        && !string.IsNullOrWhiteSpace(args["target_paragraph_codes"].ToString());
+            return new ToolResult
+            {
+                Success = false,
+                Error = error,
+                Data = new Dictionary<string, object>
+                {
+                    ["context_window"] = 0,
+                    ["entries"] = new List<object>(),
+                    ["warnings"] = warnings ?? new List<object>()
+                }
+            };
+        }
 
-                    if (hasTargetCodes)
-                    {
-                        return Task.FromResult(new ToolResult
-                        {
-                            Success = false,
-                            Error = InsertTargetLocatorHelper.CodesRejectSentenceError.Replace(
-                                "paragraph_codes", "target_paragraph_codes")
-                        });
-                    }
+        private static List<InsertTargetLocatorHelper.LocateInput> LocatorsForOps(
+            IList<FormatApplyBatchCompiler.CompiledOp> ops)
+        {
+            var inputs = new List<InsertTargetLocatorHelper.LocateInput>();
+            if (ops == null)
+            {
+                return inputs;
+            }
 
-                    if (!hasTargetParagraphCodes)
-                    {
-                        return Task.FromResult(new ToolResult
-                        {
-                            Success = false,
-                            Error = "缺少 target_paragraph_codes（missing_target）"
-                        });
-                    }
+            for (int i = 0; i < ops.Count; i++)
+            {
+                FormatApplyBatchCompiler.CompiledOp op = ops[i];
+                var locator = new Dictionary<string, object>
+                {
+                    ["paragraph_codes"] = string.Join(",", op.Codes ?? new List<string>())
+                };
+                if (op.Text != null)
+                {
+                    locator["text"] = op.Text;
+                }
 
-                    int contextWindow = FormatContextHelper.DefaultContextWindow;
-                    if (args.ContainsKey("context_window") && args["context_window"] != null)
-                    {
-                        if (!int.TryParse(args["context_window"].ToString(), out contextWindow) || contextWindow < 0)
-                        {
-                            return Task.FromResult(new ToolResult { Success = false, Error = "context_window 须为非负整数" });
-                        }
-                    }
+                inputs.Add(new InsertTargetLocatorHelper.LocateInput
+                {
+                    Locator = locator,
+                    ActionIndex = i,
+                    Field = "target_paragraph_codes"
+                });
+            }
 
-                    string targetParagraphCodes = args["target_paragraph_codes"].ToString()?.Trim() ?? "";
-                    var parsedParagraphTargets = FormatContextHelper.ParseParagraphCodes(targetParagraphCodes);
-                    ApplyFormatScopeArgs scopeArgs = ApplyFormatAmbiguityHelper.ParseScopeArgs(args);
-                    InsertTargetLocatorHelper.LocateSpanBatchResult paraPrecheck = InsertTargetLocatorHelper.LocateFormatSpan(
-                        doc,
-                        parsedParagraphTargets,
-                        paragraph: true,
-                        scopeArgs.TableId,
-                        textSpan,
-                        docHandle.DisallowBackendApi,
-                        InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatContext,
-                        scopeArgs,
-                        "F_get_format_context");
-                    if (paraPrecheck.BatchBlocked)
-                    {
-                        if (paraPrecheck.Ambiguity != null && paraPrecheck.Ambiguity.HasBlockingError)
-                        {
-                            return Task.FromResult(SentenceCodeAmbiguityHelper.BuildApplyAmbiguityFailureResult(
-                                "F_get_format_context",
-                                paraPrecheck.Ambiguity));
-                        }
-
-                        return Task.FromResult(new ToolResult { Success = false, Error = paraPrecheck.Error });
-                    }
-
-                    FormatContextHelper.FormatContextBuildResult built = FormatContextHelper.BuildParagraphContext(
-                        doc,
-                        targetParagraphCodes,
-                        contextWindow,
-                        scopeArgs.TableId,
-                        paraPrecheck.TableScope,
-                        paraPrecheck.Ambiguity,
-                        docHandle.DisallowBackendApi,
-                        textSpan);
-
-                    if (!built.Success)
-                    {
-                        return Task.FromResult(new ToolResult
-                        {
-                            Success = false,
-                            Error = built.Error ?? "get_format_context 失败",
-                            Data = built.Errors.Count > 0
-                                ? new Dictionary<string, object> { ["errors"] = built.Errors }
-                                : null
-                        });
-                    }
-
-                    var data = new Dictionary<string, object>
-                    {
-                        ["context_window"] = built.ContextWindow,
-                        ["entries"] = built.Entries
-                    };
-
-                    data["target_paragraph_codes"] = built.TargetParagraphCodes;
-
-                    if (built.Errors.Count > 0)
-                    {
-                        data["errors"] = built.Errors;
-                    }
-
-                    FormatContextHelper.DbgLog(
-                        $"F_get_format_context 成功 entries={built.Entries.Count} " +
-                        $"paragraphMode={built.IsParagraphMode}");
-                    return Task.FromResult(new ToolResult { Success = true, Data = data });
+            return inputs;
         }
     }
 }

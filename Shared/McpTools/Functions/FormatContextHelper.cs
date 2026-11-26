@@ -133,7 +133,8 @@ namespace WordAddIn1
             TableScopeIndex tableScope,
             AmbiguityCheckResult precheckResult,
             bool disallowBackendApi = false,
-            TextSpan textSpan = null)
+            TextSpan textSpan = null,
+            InsertTargetLocatorHelper.LocateSpanItem locatedSpan = null)
         {
             var result = new FormatContextBuildResult
             {
@@ -167,26 +168,42 @@ namespace WordAddIn1
 
             result.TargetParagraphCodes = targetCodes;
 
-            if (precheckResult == null)
+            InsertTargetLocatorHelper.LocateSpanItem spanLocate;
+            if (locatedSpan != null)
             {
-                result.Success = false;
-                result.Error = "缺少段落消歧结果，请先完成 precheck";
-                return result;
+                spanLocate = locatedSpan;
+            }
+            else
+            {
+                if (precheckResult == null)
+                {
+                    result.Success = false;
+                    result.Error = "缺少段落消歧结果，请先完成 precheck";
+                    return result;
+                }
+
+                InsertTargetLocatorHelper.LocateSpanBatchResult spanBatch = InsertTargetLocatorHelper.LocateFormatSpan(
+                    doc,
+                    targetCodes,
+                    paragraph: true,
+                    tableId,
+                    textSpan,
+                    disallowBackendApi,
+                    InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatContext,
+                    new ApplyFormatScopeArgs { TableId = tableId },
+                    "F_get_format_context");
+                spanLocate = spanBatch.BatchBlocked
+                    ? new InsertTargetLocatorHelper.LocateSpanItem { Success = false, Error = spanBatch.Error }
+                    : spanBatch.Items[0];
             }
 
-            InsertTargetLocatorHelper.LocateSpanBatchResult spanBatch = InsertTargetLocatorHelper.LocateFormatSpan(
-                doc,
-                targetCodes,
-                paragraph: true,
-                tableId,
-                textSpan,
-                disallowBackendApi,
-                InsertTargetLocatorHelper.LocatePrecheckStream.ParagraphFormatContext,
-                new ApplyFormatScopeArgs { TableId = tableId },
-                "F_get_format_context");
-            InsertTargetLocatorHelper.LocateSpanItem spanLocate = spanBatch.BatchBlocked
-                ? new InsertTargetLocatorHelper.LocateSpanItem { Success = false, Error = spanBatch.Error }
-                : spanBatch.Items[0];
+            if (spanLocate.Spec != null
+                && spanLocate.Spec.Kind == InsertTargetLocatorHelper.LocatorKind.EmptyCell)
+            {
+                result.Success = false;
+                result.Error = EmptyCellCode.NoFormatError;
+                return result;
+            }
             if (!spanLocate.Success && TextSpanArg.IsDirectError(spanLocate.Error))
             {
                 result.Success = false;

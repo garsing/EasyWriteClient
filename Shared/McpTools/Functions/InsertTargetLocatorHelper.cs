@@ -789,25 +789,14 @@ namespace WordAddIn1
             if (stream == LocatePrecheckStream.ParagraphFormatApply
                 || stream == LocatePrecheckStream.ParagraphFormatContext)
             {
-                List<string> codes = FlattenAnchorCodes(anchors);
-                if (stream == LocatePrecheckStream.ParagraphFormatContext)
-                {
-                    ambiguity = ParagraphFormatAmbiguityHelper.RunContextReadPrecheck(
-                        codes,
-                        formatScope ?? new ApplyFormatScopeArgs(),
-                        formatToolName ?? "F_get_format_context",
-                        out tableScope,
-                        out cacheError);
-                }
-                else
-                {
-                    ambiguity = ParagraphFormatAmbiguityHelper.RunPrecheck(
-                        formatScope ?? new ApplyFormatScopeArgs(),
-                        codes,
-                        formatToolName ?? "F_apply_paragraph_format",
-                        out tableScope,
-                        out cacheError);
-                }
+                bool contextRead = stream == LocatePrecheckStream.ParagraphFormatContext;
+                ambiguity = ParagraphFormatAmbiguityHelper.CheckPreparedAnchors(
+                    anchors,
+                    formatScope ?? new ApplyFormatScopeArgs(),
+                    formatToolName ?? (contextRead ? "F_get_format_context" : "F_apply_paragraph_format"),
+                    contextRead,
+                    out tableScope,
+                    out cacheError);
             }
             else if (stream == LocatePrecheckStream.SentenceFormatApply
                 || stream == LocatePrecheckStream.SentenceFormatContext)
