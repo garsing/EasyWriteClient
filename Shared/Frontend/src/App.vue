@@ -865,7 +865,7 @@ const runMarks = computed(() => {
   const active = slotKey(activeTaskId.value)
   const marks = {}
   Object.values(slots).forEach((slot) => {
-    if (!slot.key || slot.key === DRAFT_TASK_ID) return
+    if (!slot.key || slot.key === DRAFT_TASK_ID || slot.key.startsWith('run:') || slot.key.startsWith('hold:')) return
     if (slot.isProcessing) marks[slot.key] = 'running'
     else if (slot.finishedUnseen && slot.key !== active) marks[slot.key] = 'done'
   })
@@ -1717,13 +1717,33 @@ onMounted(() => {
       if (isViewing(bag)) panelHint.value = bag.panelHint
     } else if (data.type === 'clearMessages') {
       console.log('[App] 清空消息列表')
-      bag.messages.splice(0, bag.messages.length)
-      bag.panelHint = ''
-      if (isViewing(bag)) {
-        messages.value = bag.messages
-        panelHint.value = ''
+      const payload = data.data || data
+      let target = bag
+      if (isDraftConversationId(payload.conversationId) && payload.conversationId != null && payload.conversationId !== '') {
+        const draft = slots[DRAFT_TASK_ID]
+        if (draft && draft.isProcessing) {
+          const holdKey = draft.runKey ? `run:${draft.runKey}` : `hold:${Date.now()}`
+          delete slots[DRAFT_TASK_ID]
+          draft.key = holdKey
+          slots[holdKey] = draft
+        }
+        target = ensureSlot(DRAFT_TASK_ID)
+        target.isProcessing = false
+        target.startedAtMs = null
+        target.loopConfirm = null
+        target.stoppedLocally = false
+        target.pendingSendPayload = null
+        target.drainActive = false
+        target.drainRisk = 'none'
+        target.runKey = null
+        activeTaskId.value = DRAFT_TASK_ID
       }
-      bag.accumulators.clear()
+      target.messages.splice(0, target.messages.length)
+      target.panelHint = ''
+      target.accumulators.clear()
+      if (isViewing(target) || target.key === DRAFT_TASK_ID && activeTaskId.value === DRAFT_TASK_ID) {
+        bindView()
+      }
       // 待发送附件与打开文件芯片一样：切会话 / 新建不清除，只在发送后 reset
       resetTodoProgressBar()
       loadEmptyState()
@@ -1785,12 +1805,12 @@ onMounted(() => {
         const nextKey = String(payload.conversationId)
         const slot = findSlotByRunKey(payload.runKey)
           || (isDraftConversationId(payload.previousId) ? slots[DRAFT_TASK_ID] : null)
+        const viewing = !!(slot && isViewing(slot))
         if (slot && slot.key !== nextKey) {
           delete slots[slot.key]
           slot.key = nextKey
           slots[nextKey] = slot
         }
-        const viewing = slot && ensureSlot(activeTaskId.value).runKey && slot.runKey === ensureSlot(activeTaskId.value).runKey
         if (viewing) {
           rekeyLiveTimer(payload.conversationId)
           activeTaskId.value = payload.conversationId
