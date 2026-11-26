@@ -452,7 +452,13 @@ namespace WordAddIn1
                 return false;
             }
 
-            point = doc.Range(located.Range.Start, located.Range.Start);
+            point = ObjectInsertRangeHelper.PointAtEnd(located.Range);
+            if (point == null)
+            {
+                error = "找不到插入位置";
+                return false;
+            }
+
             return true;
         }
 
