@@ -8,7 +8,7 @@ using Word = Microsoft.Office.Interop.Word;
 namespace WordAddIn1
 {
     /// <summary>
-    /// 目录增删改查。编号是 display 里的 ewC_。只改这一份目录的域指令和结果上的直接格式。
+    /// 目录增删改查。编号是 display 里的 ewC_。级别格式写进目录样式，域指令仍只改这一份。
     /// </summary>
     public static class F_TocTool
     {

@@ -442,7 +442,22 @@ namespace WordAddIn1
                 ["is_target"] = isTarget,
                 ["para_format"] = ParaFormatReader.Extract(paragraphRange),
             };
-            FormatLayerLookup.ApplyParagraph(paragraphRange.Document, paragraphCode, entry);
+            if (FormatLayerReader.TryReadParagraph(
+                paragraphRange,
+                out _,
+                out Dictionary<string, object> paragraphLayers,
+                out _))
+            {
+                if (paragraphLayers != null
+                    && paragraphLayers.TryGetValue("final", out object final)
+                    && final is Dictionary<string, object> finalMap)
+                {
+                    entry["para_format"] = finalMap;
+                }
+
+                entry["format_layers"] = paragraphLayers;
+            }
+
             return entry;
         }
 

@@ -47,13 +47,42 @@ namespace WordAddIn1
             return (int)fresh.Font.DiacriticColor & 0xFFFFFF;
         }
 
-        private static void ApplyCharFormatKey(Range range, string key, object value)
+        public static void ApplyStyleCharacter(Style style, Dictionary<string, object> format)
         {
-            Font font = range.Font;
+            if (style == null || format == null || format.Count == 0)
+            {
+                return;
+            }
+
+            foreach (string key in CharFormatCatalog.ApplyOrder)
+            {
+                if (!format.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    ApplyCharFormatKey(null, style.Font, style, key, format[key]);
+                }
+                catch (Exception ex)
+                {
+                    NoteFormatWarning(key, ex.Message);
+                }
+            }
+        }
+
+        private static void ApplyCharFormatKey(Range range, Font font, Style style, string key, object value)
+        {
+            if (font == null && range != null)
+            {
+                font = range.Font;
+            }
+
             switch (key)
             {
             case "font_name":
-                ApplyFontName(range, value?.ToString() ?? "");
+                ApplyFontName(font, value?.ToString() ?? "");
                 break;
             case "name":
                 font.Name = value?.ToString() ?? "";
@@ -231,13 +260,34 @@ namespace WordAddIn1
                 font.ContextualAlternates = TriInt(value);
                 break;
             case "background_color":
-                WriteCharBackground(range, ConvertRgbToWdColor(value?.ToString() ?? ""));
+                if (range != null)
+                {
+                    WriteCharBackground(range, ConvertRgbToWdColor(value?.ToString() ?? ""));
+                }
+                else if (font != null)
+                {
+                    font.Shading.BackgroundPatternColor = ConvertRgbToWdColor(value?.ToString() ?? "");
+                }
+
                 break;
             case "shading":
                 WriteShading(font, value);
                 break;
             case "highlight_color_index":
-                range.HighlightColorIndex = ParseEnum<WdColorIndex>(value);
+                if (range != null)
+                {
+                    range.HighlightColorIndex = ParseEnum<WdColorIndex>(value);
+                }
+                else if (font != null)
+                {
+                    font.GetType().InvokeMember(
+                        "HighlightColorIndex",
+                        System.Reflection.BindingFlags.SetProperty,
+                        null,
+                        font,
+                        new object[] { ParseEnum<WdColorIndex>(value) });
+                }
+
                 break;
             case "borders":
                 WriteBorders(font, value);
@@ -258,19 +308,44 @@ namespace WordAddIn1
                 WriteShadow(font.TextShadow, value);
                 break;
             case "language_id":
-                range.LanguageID = ParseEnum<WdLanguageID>(value);
+                if (range != null)
+                {
+                    range.LanguageID = ParseEnum<WdLanguageID>(value);
+                }
+                else if (style != null)
+                {
+                    style.LanguageID = ParseEnum<WdLanguageID>(value);
+                }
+
                 break;
             case "language_id_far_east":
-                range.LanguageIDFarEast = ParseEnum<WdLanguageID>(value);
+                if (range != null)
+                {
+                    range.LanguageIDFarEast = ParseEnum<WdLanguageID>(value);
+                }
+                else if (style != null)
+                {
+                    style.LanguageIDFarEast = ParseEnum<WdLanguageID>(value);
+                }
+
                 break;
             case "no_proofing":
-                range.NoProofing = TriInt(value);
+                int proofBit = TriInt(value);
+                if (range != null)
+                {
+                    range.NoProofing = proofBit;
+                }
+                else if (style != null)
+                {
+                    style.NoProofing = proofBit;
+                }
+
                 if (ReadBool(value))
                 {
                     int proof = 0;
                     try
                     {
-                        proof = range.NoProofing;
+                        proof = range != null ? range.NoProofing : (style != null ? style.NoProofing : 0);
                     }
                     catch (Exception)
                     {
@@ -285,6 +360,11 @@ namespace WordAddIn1
 
                 break;
             case "fit_text_width":
+                if (range == null)
+                {
+                    throw new InvalidOperationException("样式上写不了 fit_text_width");
+                }
+
                 range.FitTextWidth = ParseFloat(value);
                 break;
             }

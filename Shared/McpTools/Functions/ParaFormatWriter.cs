@@ -39,63 +39,11 @@ namespace WordAddIn1
                 return applied;
             }
 
+            Apply(paragraphRange.ParagraphFormat, snap, applied, formatWarnings, paragraphRange);
             if (snap.ContainsKey("paragraph_style"))
             {
                 TryWrite(applied, formatWarnings, "paragraph_style", () =>
                     WriteStyle(paragraphRange, snap["paragraph_style"]));
-            }
-
-            TryBool(paragraphRange, snap, applied, formatWarnings, "space_before_auto", (pf, v) => pf.SpaceBeforeAuto = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "space_after_auto", (pf, v) => pf.SpaceAfterAuto = v);
-
-            TryAlignment(paragraphRange, snap, applied, formatWarnings);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "left_indent", (pf, v) => pf.LeftIndent = v);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "right_indent", (pf, v) => pf.RightIndent = v);
-            TryFirstOrHanging(paragraphRange, snap, applied, formatWarnings);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "space_before", (pf, v) => pf.SpaceBefore = v);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "space_after", (pf, v) => pf.SpaceAfter = v);
-            TryLineSpacing(paragraphRange, snap, applied, formatWarnings);
-
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "character_unit_left_indent", (pf, v) => pf.CharacterUnitLeftIndent = v);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "character_unit_right_indent", (pf, v) => pf.CharacterUnitRightIndent = v);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "character_unit_first_line_indent", (pf, v) => pf.CharacterUnitFirstLineIndent = v);
-
-            TryEnum<Word.WdOutlineLevel>(paragraphRange, snap, applied, formatWarnings, "outline_level", (pf, v) => pf.OutlineLevel = v);
-            TryEnum<Word.WdBaselineAlignment>(paragraphRange, snap, applied, formatWarnings, "baseline_alignment", (pf, v) => pf.BaseLineAlignment = v);
-            TryEnum<Word.WdReadingOrder>(paragraphRange, snap, applied, formatWarnings, "reading_order", (pf, v) => pf.ReadingOrder = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "mirror_indents", (pf, v) => pf.MirrorIndents = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "auto_adjust_right_indent", (pf, v) => pf.AutoAdjustRightIndent = v);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "line_unit_before", (pf, v) => pf.LineUnitBefore = v);
-            TryFloat(paragraphRange, snap, applied, formatWarnings, "line_unit_after", (pf, v) => pf.LineUnitAfter = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "disable_line_height_grid", (pf, v) => pf.DisableLineHeightGrid = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "widow_control", (pf, v) => pf.WidowControl = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "keep_with_next", (pf, v) => pf.KeepWithNext = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "keep_together", (pf, v) => pf.KeepTogether = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "page_break_before", (pf, v) => pf.PageBreakBefore = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "no_line_number", (pf, v) => pf.NoLineNumber = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "hyphenation", (pf, v) => pf.Hyphenation = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "far_east_line_break_control", (pf, v) => pf.FarEastLineBreakControl = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "word_wrap", (pf, v) => pf.WordWrap = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "hanging_punctuation", (pf, v) => pf.HangingPunctuation = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "half_width_punctuation_on_top_of_line", (pf, v) => pf.HalfWidthPunctuationOnTopOfLine = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "add_space_between_far_east_and_alpha", (pf, v) => WriteFarEastSpacing(paragraphRange, pf, v, true));
-            TryBool(paragraphRange, snap, applied, formatWarnings, "add_space_between_far_east_and_digit", (pf, v) => WriteFarEastSpacing(paragraphRange, pf, v, false));
-            TryEnum<Word.WdTextboxTightWrap>(paragraphRange, snap, applied, formatWarnings, "textbox_tight_wrap", (pf, v) => pf.TextboxTightWrap = v);
-            TryBool(paragraphRange, snap, applied, formatWarnings, "collapsed_by_default", (pf, v) => pf.CollapsedByDefault = v);
-
-            if (snap.ContainsKey("shading"))
-            {
-                TryWrite(applied, formatWarnings, "shading", () => WriteShading(paragraphRange, snap["shading"]));
-            }
-
-            if (snap.ContainsKey("borders"))
-            {
-                TryWrite(applied, formatWarnings, "borders", () => WriteBorders(paragraphRange, snap["borders"]));
-            }
-
-            if (snap.ContainsKey("tab_stops"))
-            {
-                TryWrite(applied, formatWarnings, "tab_stops", () => WriteTabStops(paragraphRange, snap["tab_stops"]));
             }
 
             if (snap.ContainsKey("list"))
@@ -111,8 +59,93 @@ namespace WordAddIn1
             return applied;
         }
 
+        public static List<string> Apply(
+            Word.ParagraphFormat format,
+            IReadOnlyDictionary<string, object> paraFormat,
+            out List<string> warnings,
+            out List<Dictionary<string, object>> formatWarnings)
+        {
+            warnings = new List<string>();
+            formatWarnings = new List<Dictionary<string, object>>();
+            var applied = new List<string>();
+            Dictionary<string, object> snap = ParaFormatCatalog.PrepareWriteSnapshot(paraFormat, formatWarnings);
+            if (format == null || snap.Count == 0)
+            {
+                return applied;
+            }
+
+            Apply(format, snap, applied, formatWarnings, null);
+            if (snap.ContainsKey("paragraph_style") || snap.ContainsKey("list") || snap.ContainsKey("drop_cap"))
+            {
+                Warn(formatWarnings, "paragraph_style", "样式定义上不写 list、drop_cap、paragraph_style");
+            }
+
+            return applied;
+        }
+
+        private static void Apply(
+            Word.ParagraphFormat format,
+            Dictionary<string, object> snap,
+            List<string> applied,
+            List<Dictionary<string, object>> formatWarnings,
+            Word.Range paragraphRange)
+        {
+            TryBool(format, snap, applied, formatWarnings, "space_before_auto", (pf, v) => pf.SpaceBeforeAuto = v);
+            TryBool(format, snap, applied, formatWarnings, "space_after_auto", (pf, v) => pf.SpaceAfterAuto = v);
+
+            TryAlignment(format, snap, applied, formatWarnings);
+            TryFloat(format, snap, applied, formatWarnings, "left_indent", (pf, v) => pf.LeftIndent = v);
+            TryFloat(format, snap, applied, formatWarnings, "right_indent", (pf, v) => pf.RightIndent = v);
+            TryFirstOrHanging(format, snap, applied, formatWarnings);
+            TryFloat(format, snap, applied, formatWarnings, "space_before", (pf, v) => pf.SpaceBefore = v);
+            TryFloat(format, snap, applied, formatWarnings, "space_after", (pf, v) => pf.SpaceAfter = v);
+            TryLineSpacing(format, snap, applied, formatWarnings);
+
+            TryFloat(format, snap, applied, formatWarnings, "character_unit_left_indent", (pf, v) => pf.CharacterUnitLeftIndent = v);
+            TryFloat(format, snap, applied, formatWarnings, "character_unit_right_indent", (pf, v) => pf.CharacterUnitRightIndent = v);
+            TryFloat(format, snap, applied, formatWarnings, "character_unit_first_line_indent", (pf, v) => pf.CharacterUnitFirstLineIndent = v);
+
+            TryEnum<Word.WdOutlineLevel>(format, snap, applied, formatWarnings, "outline_level", (pf, v) => pf.OutlineLevel = v);
+            TryEnum<Word.WdBaselineAlignment>(format, snap, applied, formatWarnings, "baseline_alignment", (pf, v) => pf.BaseLineAlignment = v);
+            TryEnum<Word.WdReadingOrder>(format, snap, applied, formatWarnings, "reading_order", (pf, v) => pf.ReadingOrder = v);
+            TryBool(format, snap, applied, formatWarnings, "mirror_indents", (pf, v) => pf.MirrorIndents = v);
+            TryBool(format, snap, applied, formatWarnings, "auto_adjust_right_indent", (pf, v) => pf.AutoAdjustRightIndent = v);
+            TryFloat(format, snap, applied, formatWarnings, "line_unit_before", (pf, v) => pf.LineUnitBefore = v);
+            TryFloat(format, snap, applied, formatWarnings, "line_unit_after", (pf, v) => pf.LineUnitAfter = v);
+            TryBool(format, snap, applied, formatWarnings, "disable_line_height_grid", (pf, v) => pf.DisableLineHeightGrid = v);
+            TryBool(format, snap, applied, formatWarnings, "widow_control", (pf, v) => pf.WidowControl = v);
+            TryBool(format, snap, applied, formatWarnings, "keep_with_next", (pf, v) => pf.KeepWithNext = v);
+            TryBool(format, snap, applied, formatWarnings, "keep_together", (pf, v) => pf.KeepTogether = v);
+            TryBool(format, snap, applied, formatWarnings, "page_break_before", (pf, v) => pf.PageBreakBefore = v);
+            TryBool(format, snap, applied, formatWarnings, "no_line_number", (pf, v) => pf.NoLineNumber = v);
+            TryBool(format, snap, applied, formatWarnings, "hyphenation", (pf, v) => pf.Hyphenation = v);
+            TryBool(format, snap, applied, formatWarnings, "far_east_line_break_control", (pf, v) => pf.FarEastLineBreakControl = v);
+            TryBool(format, snap, applied, formatWarnings, "word_wrap", (pf, v) => pf.WordWrap = v);
+            TryBool(format, snap, applied, formatWarnings, "hanging_punctuation", (pf, v) => pf.HangingPunctuation = v);
+            TryBool(format, snap, applied, formatWarnings, "half_width_punctuation_on_top_of_line", (pf, v) => pf.HalfWidthPunctuationOnTopOfLine = v);
+            TryBool(format, snap, applied, formatWarnings, "add_space_between_far_east_and_alpha", (pf, v) => WriteFarEastSpacing(paragraphRange, pf, v, true));
+            TryBool(format, snap, applied, formatWarnings, "add_space_between_far_east_and_digit", (pf, v) => WriteFarEastSpacing(paragraphRange, pf, v, false));
+            TryEnum<Word.WdTextboxTightWrap>(format, snap, applied, formatWarnings, "textbox_tight_wrap", (pf, v) => pf.TextboxTightWrap = v);
+            TryBool(format, snap, applied, formatWarnings, "collapsed_by_default", (pf, v) => pf.CollapsedByDefault = v);
+
+            if (snap.ContainsKey("shading"))
+            {
+                TryWrite(applied, formatWarnings, "shading", () => WriteShading(format, snap["shading"]));
+            }
+
+            if (snap.ContainsKey("borders"))
+            {
+                TryWrite(applied, formatWarnings, "borders", () => WriteBorders(format, snap["borders"]));
+            }
+
+            if (snap.ContainsKey("tab_stops"))
+            {
+                TryWrite(applied, formatWarnings, "tab_stops", () => WriteTabStops(format, snap["tab_stops"]));
+            }
+        }
+
         private static void TryAlignment(
-            Word.Range range,
+            Word.ParagraphFormat format,
             Dictionary<string, object> snap,
             List<string> applied,
             List<Dictionary<string, object>> warnings)
@@ -124,12 +157,12 @@ namespace WordAddIn1
 
             TryWrite(applied, warnings, "alignment", () =>
             {
-                range.ParagraphFormat.Alignment = ParseAlignment(snap["alignment"]?.ToString());
+                format.Alignment = ParseAlignment(snap["alignment"]?.ToString());
             });
         }
 
         private static void TryFirstOrHanging(
-            Word.Range range,
+            Word.ParagraphFormat format,
             Dictionary<string, object> snap,
             List<string> applied,
             List<Dictionary<string, object>> warnings)
@@ -138,7 +171,7 @@ namespace WordAddIn1
             {
                 TryWrite(applied, warnings, "hanging_indent", () =>
                 {
-                    range.ParagraphFormat.FirstLineIndent = -ToFloat(snap["hanging_indent"]);
+                    format.FirstLineIndent = -ToFloat(snap["hanging_indent"]);
                 });
                 return;
             }
@@ -147,13 +180,13 @@ namespace WordAddIn1
             {
                 TryWrite(applied, warnings, "first_line_indent", () =>
                 {
-                    range.ParagraphFormat.FirstLineIndent = ToFloat(snap["first_line_indent"]);
+                    format.FirstLineIndent = ToFloat(snap["first_line_indent"]);
                 });
             }
         }
 
         private static void TryLineSpacing(
-            Word.Range range,
+            Word.ParagraphFormat format,
             Dictionary<string, object> snap,
             List<string> applied,
             List<Dictionary<string, object>> warnings)
@@ -173,7 +206,7 @@ namespace WordAddIn1
                     : 1.0;
                 Dictionary<string, object> normalized = ParaFormatReader.NormalizeLineSpacingPair(rule, spacing);
                 ApplyLineSpacingPair(
-                    range.ParagraphFormat,
+                    format,
                     normalized["line_spacing_rule"]?.ToString(),
                     Convert.ToDouble(normalized["line_spacing"], CultureInfo.InvariantCulture));
                 if (snap.ContainsKey("line_spacing_rule"))
@@ -193,7 +226,7 @@ namespace WordAddIn1
         }
 
         private static void TryFloat(
-            Word.Range range,
+            Word.ParagraphFormat format,
             Dictionary<string, object> snap,
             List<string> applied,
             List<Dictionary<string, object>> warnings,
@@ -205,11 +238,11 @@ namespace WordAddIn1
                 return;
             }
 
-            TryWrite(applied, warnings, key, () => write(range.ParagraphFormat, ToFloat(snap[key])));
+            TryWrite(applied, warnings, key, () => write(format, ToFloat(snap[key])));
         }
 
         private static void TryBool(
-            Word.Range range,
+            Word.ParagraphFormat format,
             Dictionary<string, object> snap,
             List<string> applied,
             List<Dictionary<string, object>> warnings,
@@ -221,11 +254,11 @@ namespace WordAddIn1
                 return;
             }
 
-            TryWrite(applied, warnings, key, () => write(range.ParagraphFormat, ToBoolInt(snap[key])));
+            TryWrite(applied, warnings, key, () => write(format, ToBoolInt(snap[key])));
         }
 
         private static void TryEnum<T>(
-            Word.Range range,
+            Word.ParagraphFormat format,
             Dictionary<string, object> snap,
             List<string> applied,
             List<Dictionary<string, object>> warnings,
@@ -238,7 +271,7 @@ namespace WordAddIn1
                 return;
             }
 
-            TryWrite(applied, warnings, key, () => write(range.ParagraphFormat, ParseEnum<T>(snap[key])));
+            TryWrite(applied, warnings, key, () => write(format, ParseEnum<T>(snap[key])));
         }
 
         private static void TryWrite(
@@ -270,7 +303,7 @@ namespace WordAddIn1
             range.set_Style(ref styleRef);
         }
 
-        private static void WriteShading(Word.Range range, object raw)
+        private static void WriteShading(Word.ParagraphFormat format, object raw)
         {
             Dictionary<string, object> shading = AsDict(raw);
             if (shading == null)
@@ -278,7 +311,7 @@ namespace WordAddIn1
                 throw new InvalidOperationException("shading 须为对象");
             }
 
-            Word.Shading target = range.ParagraphFormat.Shading;
+            Word.Shading target = format.Shading;
             if (shading.ContainsKey("texture"))
             {
                 target.Texture = ParseEnum<Word.WdTextureIndex>(shading["texture"]);
@@ -295,7 +328,7 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteBorders(Word.Range range, object raw)
+        private static void WriteBorders(Word.ParagraphFormat format, object raw)
         {
             Dictionary<string, object> borders = AsDict(raw);
             if (borders == null)
@@ -303,7 +336,7 @@ namespace WordAddIn1
                 throw new InvalidOperationException("borders 须为对象");
             }
 
-            Word.Borders target = range.ParagraphFormat.Borders;
+            Word.Borders target = format.Borders;
             WriteBorder(target, borders, "top", Word.WdBorderType.wdBorderTop);
             WriteBorder(target, borders, "bottom", Word.WdBorderType.wdBorderBottom);
             WriteBorder(target, borders, "left", Word.WdBorderType.wdBorderLeft);
@@ -345,14 +378,14 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteTabStops(Word.Range range, object raw)
+        private static void WriteTabStops(Word.ParagraphFormat format, object raw)
         {
             if (raw is string || raw is IDictionary)
             {
                 throw new InvalidOperationException("tab_stops 须为数组");
             }
 
-            Word.TabStops stops = range.ParagraphFormat.TabStops;
+            Word.TabStops stops = format.TabStops;
             for (int i = stops.Count; i >= 1; i--)
             {
                 object index = i;
@@ -847,6 +880,11 @@ namespace WordAddIn1
                 pf,
                 new object[] { value != 0 });
             if (FarEastSpacingMatches(pf, value, alpha))
+            {
+                return;
+            }
+
+            if (range == null)
             {
                 return;
             }

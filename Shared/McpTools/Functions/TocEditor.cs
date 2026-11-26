@@ -24,7 +24,7 @@ namespace WordAddIn1
     }
 
     /// <summary>
-    /// 一份目录的域指令、结果文字和这一份结果上的直接格式。
+    /// 一份目录的域指令和结果文字。级别格式写在目录样式上。
     /// 目录 1–9 和目录标题仍是文档共用的内置样式。标题按 wdStyleTocHeading 取，本地名可能是「目录标题」「TOC 标题」或 TOC Heading。
     /// </summary>
     public static class TocEditor
@@ -97,6 +97,12 @@ namespace WordAddIn1
             }
 
             spec.Bookmark = bookmark;
+            string styleError = WriteTocStyles(doc, spec, spec.AlignRight, out List<Dictionary<string, object>> styleWarnings);
+            if (styleError != null)
+            {
+                return Fail(styleError);
+            }
+
             Word.Field field = AddField(doc, point, TocXml.BuildInstruction(spec));
             if (field == null)
             {
@@ -111,8 +117,7 @@ namespace WordAddIn1
                 field = FindField(doc, id) ?? field;
             }
 
-            List<Dictionary<string, object>> warnings = ApplyOverlays(doc, field, spec, reset: false);
-            return WithWarnings(Ok(id, "已插入目录 " + id, TocXml.Write(spec, id, includeDefaults: false), LinesOf(doc, field, false)), warnings);
+            return WithWarnings(Ok(id, "已插入目录 " + id, TocXml.Write(spec, id, includeDefaults: false), LinesOf(doc, field, false)), styleWarnings);
         }
 
         private static ToolResult Get(Word.Document doc, TocHit hit)
@@ -150,7 +155,6 @@ namespace WordAddIn1
                 spec.HasRange = true;
             }
 
-            ReadDirect(doc, hit.Field, spec);
             string title = TitleText(doc, hit.Field);
             if (!string.IsNullOrWhiteSpace(title))
             {
@@ -158,12 +162,18 @@ namespace WordAddIn1
                 spec.Title = title;
             }
 
+            List<XElement> layers = ReadLevelLayers(doc, hit.Field, out error);
+            if (error != null)
+            {
+                return Fail(error);
+            }
+
             List<Dictionary<string, object>> body = LinesOf(doc, hit.Field, false);
             bool empty = body.Count == 0;
             return Ok(
                 hit.Id,
                 empty ? "目录 " + hit.Id + " 没有条目" : "目录 " + hit.Id,
-                TocXml.Write(spec, hit.Id, includeDefaults: false),
+                TocXml.Write(spec, hit.Id, includeDefaults: false, layers),
                 body,
                 empty);
         }
@@ -186,11 +196,11 @@ namespace WordAddIn1
             }
 
             current.Bookmark = ExtractSwitch(hit.Field.Code.Text ?? "", "b");
-            ReadDirect(doc, hit.Field, current);
             string title = TitleText(doc, hit.Field);
             current.HasTitle = title != null;
             current.Title = title ?? "";
-            bool instructionChanged = TocXml.Merge(current, patch, out error);
+            string beforeInstruction = TocXml.BuildInstruction(current);
+            TocXml.Merge(current, patch, out error);
             if (error != null)
             {
                 return Fail(error);
@@ -211,16 +221,29 @@ namespace WordAddIn1
 
                 ForgetRangeBookmark(doc, current.Bookmark);
                 current.Bookmark = bookmark;
-                instructionChanged = true;
             }
             else if (patch.ClearRange)
             {
                 ForgetRangeBookmark(doc, current.Bookmark);
                 current.Bookmark = null;
-                instructionChanged = true;
             }
 
-            if (instructionChanged)
+            string styleError = null;
+            List<Dictionary<string, object>> styleWarnings = new List<Dictionary<string, object>>();
+            if (patch.Reset)
+            {
+                RestoreBuiltinTocStyles(doc);
+            }
+            else
+            {
+                styleError = WriteTocStyles(doc, patch, false, out styleWarnings);
+                if (styleError != null)
+                {
+                    return Fail(styleError);
+                }
+            }
+
+            if (!string.Equals(beforeInstruction, TocXml.BuildInstruction(current), StringComparison.Ordinal))
             {
                 hit.Field.Code.Text = " " + TocXml.BuildInstruction(current) + " ";
                 UpdateField(hit.Field);
@@ -253,20 +276,19 @@ namespace WordAddIn1
                 }
             }
 
-            List<Dictionary<string, object>> warnings = ApplyOverlays(doc, hit.Field, current, current.Reset);
             if (patch.HasTitle)
             {
-                LogTitleSpot("after-overlay", doc, hit.Field);
+                LogTitleSpot("after-title", doc, hit.Field);
             }
 
             AddBookmarkAtCode(doc, hit.Field, hit.Id);
-            string blocked = FormatBlocked(warnings);
+            string blocked = FormatBlocked(styleWarnings);
             if (blocked != null)
             {
                 return Fail(blocked);
             }
 
-            return WithWarnings(Ok(hit.Id, "已更新目录 " + hit.Id, TocXml.Write(current, hit.Id, includeDefaults: false), LinesOf(doc, hit.Field, false)), warnings);
+            return WithWarnings(Ok(hit.Id, "已更新目录 " + hit.Id, TocXml.Write(current, hit.Id, includeDefaults: false), LinesOf(doc, hit.Field, false)), styleWarnings);
         }
 
         private static ToolResult ReplacePlaceholder(Word.Document doc, TocHit hit, TocSpec patch)
@@ -298,6 +320,21 @@ namespace WordAddIn1
                 return Fail("把占位目录换成目录域失败");
             }
 
+            string styleError = null;
+            List<Dictionary<string, object>> styleWarnings = new List<Dictionary<string, object>>();
+            if (spec.Reset)
+            {
+                RestoreBuiltinTocStyles(doc);
+            }
+            else
+            {
+                styleError = WriteTocStyles(doc, spec, spec.AlignRight, out styleWarnings);
+                if (styleError != null)
+                {
+                    return Fail(styleError);
+                }
+            }
+
             UpdateField(field);
             AddBookmarkAtCode(doc, field, hit.Id);
             if (spec.HasTitle && !string.IsNullOrEmpty(spec.Title))
@@ -306,8 +343,7 @@ namespace WordAddIn1
                 field = FindField(doc, hit.Id) ?? field;
             }
 
-            List<Dictionary<string, object>> warnings = ApplyOverlays(doc, field, spec, spec.Reset);
-            return WithWarnings(Ok(hit.Id, "已把占位目录换成目录域 " + hit.Id, TocXml.Write(spec, hit.Id, includeDefaults: false), LinesOf(doc, field, false)), warnings);
+            return WithWarnings(Ok(hit.Id, "已把占位目录换成目录域 " + hit.Id, TocXml.Write(spec, hit.Id, includeDefaults: false), LinesOf(doc, field, false)), styleWarnings);
         }
 
         private static ToolResult Delete(Word.Document doc, TocHit hit)
@@ -330,13 +366,8 @@ namespace WordAddIn1
 
         private static ToolResult Reset(Word.Document doc, TocHit hit)
         {
-            if (hit.Field == null)
-            {
-                return Ok(hit.Id, "占位目录没有直接格式", "", LinesOf(doc, null, true));
-            }
-
-            ClearDirect(doc, hit.Field);
-            return Ok(hit.Id, "已复位目录 " + hit.Id + " 的直接格式", "", LinesOf(doc, hit.Field, false));
+            RestoreBuiltinTocStyles(doc);
+            return Ok(hit.Id, "已复位目录样式", "", LinesOf(doc, hit.Field, hit.Field == null));
         }
 
         private static bool TryLocate(Word.Document doc, string id, out TocHit hit, out string error)
@@ -563,6 +594,496 @@ namespace WordAddIn1
             catch (Exception)
             {
             }
+        }
+
+        private static string WriteTocStyles(
+            Word.Document doc,
+            TocSpec spec,
+            bool forceTabs,
+            out List<Dictionary<string, object>> warnings)
+        {
+            warnings = new List<Dictionary<string, object>>();
+            if (spec == null)
+            {
+                return null;
+            }
+
+            foreach (KeyValuePair<string, TocLevelFormat> pair in spec.LevelsFormat)
+            {
+                Word.Style style = BuiltinTocStyle(doc, pair.Key, out string error);
+                if (style == null)
+                {
+                    return error;
+                }
+
+                if (pair.Value.Font.Count > 0)
+                {
+                    Dictionary<string, object> snapshot = FormatInheritHelper.BuildSnapshotFromCharFormat(pair.Value.Font);
+                    FormatInheritHelper.ResetFormatWarnings();
+                    FormatInheritHelper.ApplyStyleCharacter(style, snapshot);
+                    Word.Style link = null;
+                    try
+                    {
+                        link = style.get_LinkStyle() as Word.Style;
+                    }
+                    catch (Exception)
+                    {
+                        link = null;
+                    }
+
+                    if (link != null)
+                    {
+                        FormatInheritHelper.ApplyStyleCharacter(link, snapshot);
+                    }
+
+                    List<Dictionary<string, object>> taken = FormatInheritHelper.TakeFormatWarnings();
+                    if (taken != null)
+                    {
+                        warnings.AddRange(taken);
+                    }
+                }
+
+                if (pair.Value.Paragraph.Count > 0)
+                {
+                    ParaFormatWriter.Apply(style.ParagraphFormat, pair.Value.Paragraph, out _, out List<Dictionary<string, object>> formatWarnings);
+                    if (formatWarnings != null)
+                    {
+                        warnings.AddRange(formatWarnings);
+                    }
+                }
+            }
+
+            if (forceTabs || spec.HasAlign || spec.HasLeader || spec.WriteTabs)
+            {
+                ApplyStyleTabs(doc, spec);
+            }
+
+            return null;
+        }
+
+        private static void ApplyStyleTabs(Word.Document doc, TocSpec spec)
+        {
+            if (spec == null || !spec.AlignRight)
+            {
+                return;
+            }
+
+            Word.WdTabLeader leader = TabLeader(spec.Leader);
+            float fallback = SectionContentWidth(doc);
+            for (int level = 1; level <= 9; level++)
+            {
+                string key = level.ToString(CultureInfo.InvariantCulture);
+                if (spec.LevelsFormat.TryGetValue(key, out TocLevelFormat format)
+                    && format.Paragraph.ContainsKey("tab_stops"))
+                {
+                    continue;
+                }
+
+                Word.Style style = BuiltinTocStyle(doc, key, out _);
+                if (style == null)
+                {
+                    continue;
+                }
+
+                bool found = false;
+                try
+                {
+                    foreach (Word.TabStop tab in style.ParagraphFormat.TabStops)
+                    {
+                        if (tab.Alignment != Word.WdTabAlignment.wdAlignTabRight)
+                        {
+                            continue;
+                        }
+
+                        tab.Leader = leader;
+                        found = true;
+                    }
+                }
+                catch (Exception)
+                {
+                }
+
+                if (found)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    style.ParagraphFormat.TabStops.Add(fallback, Word.WdTabAlignment.wdAlignTabRight, leader);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        private static float SectionContentWidth(Word.Document doc)
+        {
+            try
+            {
+                Word.PageSetup setup = doc.Sections[1].PageSetup;
+                float width = setup.PageWidth - setup.LeftMargin - setup.RightMargin;
+                if (width > 20f)
+                {
+                    return width;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return 415f;
+        }
+
+        private static Word.WdTabLeader TabLeader(string leader)
+        {
+            switch (LeaderEnum(leader))
+            {
+                case "wdTabLeaderDashes":
+                    return Word.WdTabLeader.wdTabLeaderDashes;
+                case "wdTabLeaderLines":
+                    return Word.WdTabLeader.wdTabLeaderLines;
+                case "wdTabLeaderHeavy":
+                    return Word.WdTabLeader.wdTabLeaderHeavy;
+                case "wdTabLeaderMiddleDot":
+                    return Word.WdTabLeader.wdTabLeaderMiddleDot;
+                case "wdTabLeaderSpaces":
+                    return Word.WdTabLeader.wdTabLeaderSpaces;
+                default:
+                    return Word.WdTabLeader.wdTabLeaderDots;
+            }
+        }
+
+        private static Word.Style BuiltinTocStyle(Word.Document doc, string level, out string error)
+        {
+            error = null;
+            Word.WdBuiltinStyle builtin;
+            if (level == "title")
+            {
+                builtin = Word.WdBuiltinStyle.wdStyleTocHeading;
+            }
+            else if (!TryTocBuiltin(level, out builtin))
+            {
+                error = "没有这一级目录样式 " + level;
+                return null;
+            }
+
+            try
+            {
+                return doc.Styles[builtin];
+            }
+            catch (Exception)
+            {
+                error = "这份宿主没有目录样式 " + level;
+                return null;
+            }
+        }
+
+        private static bool TryTocBuiltin(string level, out Word.WdBuiltinStyle builtin)
+        {
+            switch (level)
+            {
+                case "1":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC1;
+                    return true;
+                case "2":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC2;
+                    return true;
+                case "3":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC3;
+                    return true;
+                case "4":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC4;
+                    return true;
+                case "5":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC5;
+                    return true;
+                case "6":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC6;
+                    return true;
+                case "7":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC7;
+                    return true;
+                case "8":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC8;
+                    return true;
+                case "9":
+                    builtin = Word.WdBuiltinStyle.wdStyleTOC9;
+                    return true;
+                default:
+                    builtin = Word.WdBuiltinStyle.wdStyleNormal;
+                    return false;
+            }
+        }
+
+        private static void RestoreBuiltinTocStyles(Word.Document doc)
+        {
+            Word.Document blank = null;
+            try
+            {
+                blank = doc.Application.Documents.Add();
+                try
+                {
+                    blank.ActiveWindow.Visible = false;
+                }
+                catch (Exception)
+                {
+                }
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTocHeading);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC1);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC2);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC3);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC4);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC5);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC6);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC7);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC8);
+                CopyBuiltinStyle(blank, doc, Word.WdBuiltinStyle.wdStyleTOC9);
+            }
+            finally
+            {
+                if (blank != null)
+                {
+                    blank.Close(Word.WdSaveOptions.wdDoNotSaveChanges);
+                }
+            }
+        }
+
+        private static void CopyBuiltinStyle(Word.Document fromDoc, Word.Document toDoc, Word.WdBuiltinStyle builtin)
+        {
+            Word.Style from = null;
+            Word.Style to = null;
+            try
+            {
+                from = fromDoc.Styles[builtin];
+                to = toDoc.Styles[builtin];
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            CopyFont(from.Font, to.Font);
+            CopyParagraph(from.ParagraphFormat, to.ParagraphFormat);
+            try
+            {
+                Word.Style fromLink = from.get_LinkStyle() as Word.Style;
+                Word.Style toLink = to.get_LinkStyle() as Word.Style;
+                if (fromLink != null && toLink != null)
+                {
+                    CopyFont(fromLink.Font, toLink.Font);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void CopyFont(Word.Font from, Word.Font to)
+        {
+            TrySet(() => to.Name = from.Name);
+            TrySet(() => to.NameFarEast = from.NameFarEast);
+            TrySet(() => to.NameAscii = from.NameAscii);
+            TrySet(() => to.NameBi = from.NameBi);
+            TrySet(() => to.Size = from.Size);
+            TrySet(() => to.SizeBi = from.SizeBi);
+            TrySet(() => to.Bold = from.Bold);
+            TrySet(() => to.BoldBi = from.BoldBi);
+            TrySet(() => to.Italic = from.Italic);
+            TrySet(() => to.ItalicBi = from.ItalicBi);
+            TrySet(() => to.Color = from.Color);
+            TrySet(() => to.Underline = from.Underline);
+            TrySet(() => to.Spacing = from.Spacing);
+            TrySet(() => to.Scaling = from.Scaling);
+            TrySet(() => to.Position = from.Position);
+            TrySet(() => to.Kerning = from.Kerning);
+            TrySet(() => to.AllCaps = from.AllCaps);
+            TrySet(() => to.SmallCaps = from.SmallCaps);
+            TrySet(() => to.StrikeThrough = from.StrikeThrough);
+            TrySet(() => to.DoubleStrikeThrough = from.DoubleStrikeThrough);
+            TrySet(() => to.Subscript = from.Subscript);
+            TrySet(() => to.Superscript = from.Superscript);
+            TrySet(() => to.Hidden = from.Hidden);
+        }
+
+        private static void CopyParagraph(Word.ParagraphFormat from, Word.ParagraphFormat to)
+        {
+            TrySet(() => to.Alignment = from.Alignment);
+            TrySet(() => to.LeftIndent = from.LeftIndent);
+            TrySet(() => to.RightIndent = from.RightIndent);
+            TrySet(() => to.FirstLineIndent = from.FirstLineIndent);
+            TrySet(() => to.SpaceBefore = from.SpaceBefore);
+            TrySet(() => to.SpaceAfter = from.SpaceAfter);
+            TrySet(() => to.LineSpacingRule = from.LineSpacingRule);
+            TrySet(() => to.LineSpacing = from.LineSpacing);
+            TrySet(() => to.WidowControl = from.WidowControl);
+            TrySet(() => to.KeepWithNext = from.KeepWithNext);
+            TrySet(() => to.KeepTogether = from.KeepTogether);
+            TrySet(() => to.PageBreakBefore = from.PageBreakBefore);
+            try
+            {
+                to.TabStops.ClearAll();
+                foreach (Word.TabStop tab in from.TabStops)
+                {
+                    to.TabStops.Add(tab.Position, tab.Alignment, tab.Leader);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void TrySet(Action assign)
+        {
+            try
+            {
+                assign();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static List<XElement> ReadLevelLayers(Word.Document doc, Word.Field field, out string error)
+        {
+            error = null;
+            var levels = new List<XElement>();
+            Word.Paragraph title = TitleParagraph(doc, field);
+            if (title != null)
+            {
+                XElement element = LayerElement("title", title.Range, out error);
+                if (error != null)
+                {
+                    return null;
+                }
+
+                if (element != null)
+                {
+                    levels.Add(element);
+                }
+            }
+
+            var seen = new HashSet<string>();
+            foreach (Word.Paragraph paragraph in field.Result.Paragraphs)
+            {
+                if (SkipFieldCodeParagraph(field, paragraph))
+                {
+                    continue;
+                }
+
+                string level = LevelKey(StyleName(paragraph));
+                if (level == null || !seen.Add(level))
+                {
+                    continue;
+                }
+
+                XElement element = LayerElement(level, paragraph.Range, out error);
+                if (error != null)
+                {
+                    return null;
+                }
+
+                if (element != null)
+                {
+                    levels.Add(element);
+                }
+            }
+
+            return levels;
+        }
+
+        private static XElement LayerElement(string level, Word.Range range, out string error)
+        {
+            error = null;
+            if (!FormatLayerReader.TryReadParagraph(range, out Dictionary<string, object> fontLayers, out Dictionary<string, object> paragraphLayers, out error))
+            {
+                return null;
+            }
+
+            var element = new XElement("level", new XAttribute("n", level));
+            XElement font = LayerGroup("font", fontLayers);
+            XElement paragraph = LayerGroup("paragraph", paragraphLayers);
+            if (font != null)
+            {
+                element.Add(font);
+            }
+
+            if (paragraph != null)
+            {
+                element.Add(paragraph);
+            }
+
+            return element.HasElements ? element : null;
+        }
+
+        private static XElement LayerGroup(string name, Dictionary<string, object> layers)
+        {
+            if (layers == null)
+            {
+                return null;
+            }
+
+            var group = new XElement(name);
+            if (layers.TryGetValue("direct", out object direct))
+            {
+                XElement child = LayerNode("direct", direct);
+                if (child != null)
+                {
+                    group.Add(child);
+                }
+            }
+
+            if (layers.TryGetValue("style", out object style))
+            {
+                XElement child = LayerNode("style", style);
+                if (child != null)
+                {
+                    group.Add(child);
+                }
+            }
+
+            if (layers.TryGetValue("final", out object final))
+            {
+                XElement child = LayerNode("final", final);
+                if (child != null)
+                {
+                    group.Add(child);
+                }
+            }
+
+            return group.HasElements ? group : null;
+        }
+
+        private static XElement LayerNode(string name, object value)
+        {
+            if (value is List<Dictionary<string, object>> items)
+            {
+                if (items.Count == 0)
+                {
+                    return null;
+                }
+
+                var list = new XElement(name);
+                foreach (Dictionary<string, object> item in items)
+                {
+                    list.Add(TocXml.WriteKeys("item", item));
+                }
+
+                return list;
+            }
+
+            if (value is Dictionary<string, object> map)
+            {
+                if (map.Count == 0)
+                {
+                    return null;
+                }
+
+                return TocXml.WriteKeys(name, map);
+            }
+
+            return null;
         }
 
         private static List<Dictionary<string, object>> ApplyOverlays(Word.Document doc, Word.Field field, TocSpec spec, bool reset)
@@ -3235,7 +3756,7 @@ namespace WordAddIn1
             return true;
         }
 
-        public static string Write(TocSpec spec, string id, bool includeDefaults)
+        public static string Write(TocSpec spec, string id, bool includeDefaults, List<XElement> layerLevels = null)
         {
             var toc = new XElement("toc");
             var content = new XElement("content");
@@ -3364,6 +3885,18 @@ namespace WordAddIn1
                 any = true;
             }
 
+            if (layerLevels != null)
+            {
+                foreach (XElement level in layerLevels)
+                {
+                    if (level != null)
+                    {
+                        format.Add(level);
+                        any = true;
+                    }
+                }
+            }
+
             if (any)
             {
                 toc.Add(format);
@@ -3372,7 +3905,7 @@ namespace WordAddIn1
             return toc.ToString(SaveOptions.DisableFormatting);
         }
 
-        private static XElement WriteKeys(string name, Dictionary<string, object> keys)
+        internal static XElement WriteKeys(string name, Dictionary<string, object> keys)
         {
             var element = new XElement(name);
             foreach (KeyValuePair<string, object> pair in keys)

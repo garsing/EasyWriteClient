@@ -892,16 +892,16 @@ namespace WordAddIn1
             }
         }
 
-        private static void ApplyFontName(Word.Range range, string fontName)
+        private static void ApplyFontName(Word.Font font, string fontName)
         {
-            if (string.IsNullOrEmpty(fontName))
+            if (font == null || string.IsNullOrEmpty(fontName))
             {
                 return;
             }
 
             try
             {
-                range.Font.NameFarEast = fontName;
+                font.NameFarEast = fontName;
             }
             catch (Exception ex)
             {
@@ -910,7 +910,7 @@ namespace WordAddIn1
 
             try
             {
-                range.Font.Name = fontName;
+                font.Name = fontName;
             }
             catch (Exception ex)
             {
@@ -945,7 +945,7 @@ namespace WordAddIn1
                 {
                     using (EasyWriteDiagnostics.Time("format.key." + key))
                     {
-                        ApplyCharFormatKey(range, key, format[key]);
+                        ApplyCharFormatKey(range, range.Font, null, key, format[key]);
                     }
                 }
                 catch (Exception ex)
