@@ -44,7 +44,7 @@ namespace WordAddIn1
                     string action = Arg(args, "action").Trim().ToLowerInvariant();
                     try
                     {
-                        WordReader.ReadWord(document);
+                        EnsureDocumentMapped(document, docHandle.DisallowBackendApi);
                     }
                     catch (Exception ex)
                     {
@@ -56,7 +56,7 @@ namespace WordAddIn1
                     {
                         try
                         {
-                            WordReader.ReadWord(document);
+                            EnsureDocumentMapped(document, docHandle.DisallowBackendApi);
                         }
                         catch (Exception ex)
                         {
@@ -136,6 +136,13 @@ namespace WordAddIn1
             }
 
             return false;
+        }
+
+        private static void EnsureDocumentMapped(Word.Document document, bool disallowBackendApi)
+        {
+            ProcessDocumentOptions options = ProcessDocumentOptions.ForGetDocumentContent("toc");
+            options.DisallowBackendApi = disallowBackendApi;
+            WordDocumentExtractor.ProcessDocument(document, options);
         }
 
         internal static string Arg(Dictionary<string, object> args, string key)
