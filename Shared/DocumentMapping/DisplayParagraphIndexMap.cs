@@ -69,7 +69,7 @@ namespace WordAddIn1.DocumentMapping
                 }
                 else
                 {
-                    idx = marks.IndexOf(inner, cursor, StringComparison.Ordinal);
+                    idx = IndexOfInner(marks, inner, cursor);
                     if (idx < 0)
                     {
                         continue;
@@ -127,6 +127,34 @@ namespace WordAddIn1.DocumentMapping
             }
 
             return 0;
+        }
+
+        /// <summary>
+        /// 存文只有 \r 时，格末和行末的 \r\a 开头也是 \r，不能当成这段。
+        /// 有正文的段仍整段查找，单段格子的「文字\r\a」不受影响。
+        /// </summary>
+        private static int IndexOfInner(string marks, string inner, int cursor)
+        {
+            int from = cursor;
+            bool bareCr = inner.Length == 1 && inner[0] == '\r';
+            while (from < marks.Length)
+            {
+                int idx = marks.IndexOf(inner, from, StringComparison.Ordinal);
+                if (idx < 0)
+                {
+                    return -1;
+                }
+
+                if (bareCr && idx + 1 < marks.Length && marks[idx + 1] == '\a')
+                {
+                    from = idx + 2;
+                    continue;
+                }
+
+                return idx;
+            }
+
+            return -1;
         }
 
         private static int PieceAt(int[] starts, int idx, int markLen)

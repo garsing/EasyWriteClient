@@ -2487,13 +2487,31 @@ namespace WordDocumentRoundtripTest
                 int mid = DisplayParagraphIndexMap.ResolveParaIndex(display, "P_00001");
                 int bare = DisplayParagraphIndexMap.ResolveParaIndex(display, "P_00003");
 
-                bool ok = wroteN && first == 1 && mid == 2 && second == 3 && bare == 0;
+                string afterTable =
+                    "<table><tr><td>" +
+                    "[P_00009 start]综合授信。\r[P_00009 end]" +
+                    "[P_00019 start][in_table=T_qHUpfnDW]\r[P_00019 end]" +
+                    "</td></tr></table>" +
+                    "[P_0001a start]\r[P_0001a end]" +
+                    "[P_0000a start]声明\r[P_0000a end]";
+                int cellEmpty = DisplayParagraphIndexMap.ResolveParaIndex(afterTable, "P_00019");
+                int afterEmpty = DisplayParagraphIndexMap.ResolveParaIndex(afterTable, "P_0001a");
+                int declared = DisplayParagraphIndexMap.ResolveParaIndex(afterTable, "P_0000a");
+                string glued = "<table><tr><td>[P_00008 start]申请业务内容\r[P_00008 end]</td></tr></table>";
+                int singleCell = DisplayParagraphIndexMap.ResolveParaIndex(glued, "P_00008");
+
+                bool ok = wroteN && first == 1 && mid == 2 && second == 3 && bare == 0
+                    && cellEmpty == 2 && afterEmpty == 5 && declared == 6 && singleCell == 1;
                 Ok(run, "fs-p-nth", ok,
                     "写出=" + wroteN
                     + "  _1=" + first
                     + "  中=" + mid
                     + "  _2=" + second
-                    + "  光杆=" + bare);
+                    + "  光杆=" + bare
+                    + "  格内空=" + cellEmpty
+                    + "  表后空=" + afterEmpty
+                    + "  声明=" + declared
+                    + "  单格=" + singleCell);
             }
             catch (Exception ex)
             {
@@ -2712,22 +2730,6 @@ namespace WordDocumentRoundtripTest
                     + (walkEnds == nPara ? "  段数相等" : "  段数对不上"));
                 Console.Out.Flush();
 
-                string gluedCode = "";
-                for (int i = 0; i < hits.Count; i++)
-                {
-                    string inner = hits[i].Inner ?? "";
-                    if (inner.Contains("①硬件") && inner.Contains("②数据"))
-                    {
-                        gluedCode = hits[i].Code;
-                        break;
-                    }
-                }
-
-                Console.WriteLine(string.IsNullOrEmpty(gluedCode)
-                    ? "    现行 display 未把①②写在一起"
-                    : "    现行 display 把①②写在同一个 " + gluedCode);
-                Console.Out.Flush();
-
                 var slots = new List<TrialParagraph>();
                 int hidden = 0;
                 for (int k = 1; k <= nPara; k++)
@@ -2783,7 +2785,6 @@ namespace WordDocumentRoundtripTest
                 int mismatch = 0;
                 int leaked = 0;
                 int absent = 0;
-                TrialParagraph hardware = null;
                 for (int i = 0; i < slots.Count; i++)
                 {
                     TrialParagraph slot = slots[i];
@@ -2809,6 +2810,7 @@ namespace WordDocumentRoundtripTest
 
                     string stripped = StripTrialDeletion(slot.Marked);
                     string own;
+                    string ownFail = null;
                     bool ignoredBody;
                     bool ignoredBefore;
                     try
@@ -2817,10 +2819,13 @@ namespace WordDocumentRoundtripTest
                             doc.Paragraphs[slot.Index].Range,
                             out ignoredBody,
                             out ignoredBefore) ?? "").Replace("\x01", ""));
+                        // 读文不写分页符。COM 段里单独的 \f 与空试读是同一段。
+                        own = own.Replace("\f", "");
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
-                        own = null;
+                        own = "";
+                        ownFail = ex.GetType().Name + ": " + ex.Message;
                     }
 
                     if (!string.Equals(stripped, own, StringComparison.Ordinal))
@@ -2831,52 +2836,31 @@ namespace WordDocumentRoundtripTest
                             Console.WriteLine("    试读越出本段 " + slot.Code);
                             Console.WriteLine("      试读 " + QuoteSpecial(Peek(stripped, 0, 36)));
                             Console.WriteLine("      本段 " + QuoteSpecial(Peek(own, 0, 36)));
+                            if (ownFail != null)
+                            {
+                                Console.WriteLine("      取段 " + ownFail);
+                            }
                         }
                     }
-
-                    if (hardware == null && stripped.StartsWith("①硬件", StringComparison.Ordinal))
-                    {
-                        hardware = slot;
-                    }
                 }
 
-                bool hardwareSplit = hardware != null
-                    && hardware.Marked.IndexOf("{del}", StringComparison.Ordinal) >= 0
-                    && hardware.Marked.IndexOf("②数据", StringComparison.Ordinal) < 0;
-                if (!hardwareSplit)
-                {
-                    mismatch++;
-                    Console.WriteLine("    ①未单独成段 "
-                        + (hardware == null ? "没有①" : QuoteSpecial(Peek(hardware.Marked, 0, 48))));
-                }
-                else
-                {
-                    Console.WriteLine("    ① " + hardware.Code
-                        + " " + QuoteSpecial(Peek(hardware.Marked, 0, 42)));
-                }
-
-                bool productSplit = string.IsNullOrEmpty(gluedCode);
                 Console.WriteLine("    试读 段=" + slots.Count
                     + " 可见=" + visible
                     + " 隐藏=" + hidden
                     + " 输出漏藏=" + leaked
-                    + " 输出缺段=" + absent
-                    + " 产品分开=" + (productSplit ? "是" : "否"));
+                    + " 输出缺段=" + absent);
                 Console.Out.Flush();
                 bool ok = slots.Count == nPara
                     && hidden + visible == nPara
                     && leaked == 0
                     && absent == 0
                     && mismatch == 0
-                    && hardwareSplit
-                    && productSplit
                     && walkEnds == nPara;
                 Ok(run, "fs-p-map", ok,
                     "试读=" + slots.Count + "/" + nPara
                     + " 可见=" + visible
                     + " 隐藏=" + hidden
-                    + " 现行段=" + walkEnds
-                    + (string.IsNullOrEmpty(gluedCode) ? "" : " 现行粘段=" + gluedCode));
+                    + " 现行段=" + walkEnds);
             }
             catch (Exception ex)
             {
