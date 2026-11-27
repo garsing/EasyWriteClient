@@ -40,7 +40,7 @@
         </template>
       </div>
       <div v-if="showStreamingSpinner" class="streaming-indicator">
-        <a-spin size="small" />
+        <img class="streaming-spin" :src="loadingIcon" alt="正在回复" />
       </div>
     </div>
   </div>
@@ -48,6 +48,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import loadingIcon from '../assets/images/loading-spin.png'
 import ToolCallBoxDisplayRule from './ToolCallBoxDisplayRule.vue'
 import ToolRunFold from './ToolRunFold.vue'
 import ThinkingBox from './ThinkingBox.vue'
@@ -269,5 +270,16 @@ const showStreamingSpinner = computed(() => {
   margin-top: 8px;
   display: flex;
   align-items: center;
+}
+
+.streaming-spin {
+  width: 16px;
+  height: 16px;
+  display: block;
+  animation: streaming-spin 1.6s linear infinite;
+}
+
+@keyframes streaming-spin {
+  to { transform: rotate(360deg); }
 }
 </style>
