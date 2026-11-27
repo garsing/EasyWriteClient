@@ -1403,6 +1403,21 @@ function mergeToolOutputText (oldSegs, newSegs) {
   return newSegs
 }
 
+/** 工具进度、输出不带会话号。按 toolCallId 找到那条会话的消息，找不到就写眼前这条。 */
+function messagesForToolCall (toolCallId) {
+  if (toolCallId) {
+    for (const slot of Object.values(slots)) {
+      for (const msg of slot.messages) {
+        if (!msg.segments) continue
+        if (msg.segments.some((s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId)) {
+          return slot.messages
+        }
+      }
+    }
+  }
+  return messages.value
+}
+
 function normalizeHistoryMessage(m) {
   if (!m || typeof m !== 'object') {
     return {
@@ -1858,7 +1873,7 @@ onMounted(() => {
       const toolCallId = payload.tool_call_id || payload.toolCallId
       const text = payload.text
       if (toolCallId && text) {
-        for (const msg of bag.messages) {
+        for (const msg of messagesForToolCall(toolCallId)) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
@@ -1873,7 +1888,7 @@ onMounted(() => {
       const payload = data.data || data
       const toolCallId = payload.tool_call_id || payload.toolCallId
       if (toolCallId) {
-        for (const msg of bag.messages) {
+        for (const msg of messagesForToolCall(toolCallId)) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
@@ -1890,7 +1905,7 @@ onMounted(() => {
       const current = Number(payload.current)
       const total = Number(payload.total)
       if (toolCallId && total > 1) {
-        for (const msg of bag.messages) {
+        for (const msg of messagesForToolCall(toolCallId)) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
@@ -1906,7 +1921,7 @@ onMounted(() => {
       const payload = data.data || data
       const toolCallId = payload.tool_call_id || payload.toolCallId
       if (toolCallId) {
-        for (const msg of bag.messages) {
+        for (const msg of messagesForToolCall(toolCallId)) {
           if (!msg.segments) continue
           const seg = msg.segments.find(
             (s) => s && s.type === 'toolCall' && s.toolCallId === toolCallId
