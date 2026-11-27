@@ -87,8 +87,10 @@ namespace WordAddIn1
 
         /// <summary>
         /// 钉目录编号，并返回随后用来读文的 WordOpenXML。
+        /// <paramref name="existingXml"/> 非空时用这份原文做计划，开头不再导出。
+        /// 目录钉号改了稿时仍再导一次。
         /// </summary>
-        public static string Prepare(Word.Document doc)
+        public static string Prepare(Word.Document doc, string existingXml = null)
         {
             var ids = new List<string>();
             string xml = "";
@@ -105,7 +107,7 @@ namespace WordAddIn1
 
             try
             {
-                xml = doc.Content.WordOpenXML ?? "";
+                xml = string.IsNullOrEmpty(existingXml) ? (doc.Content.WordOpenXML ?? "") : existingXml;
                 List<TocSlot> slots = Plan(xml);
                 bool dirty = false;
                 for (int i = slots.Count - 1; i >= 0; i--)

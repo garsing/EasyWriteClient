@@ -239,11 +239,12 @@ namespace WordAddIn1
         /// <returns>文档内容文本</returns>
         public static string ReadWord(Word.Document document, string docPath = null)
         {
-            return ReadWord(document, docPath, extractImages: true);
+            return ReadWord(document, docPath, extractImages: true, openXml: null);
         }
 
         /// <param name="extractImages">为 false 时不抽图、不扫图表（process_actions 轻量路径）。</param>
-        public static string ReadWord(Word.Document document, string docPath, bool extractImages)
+        /// <param name="openXml">指纹刚导出的原文。空则读文自己导出。用完由调用方丢掉。</param>
+        public static string ReadWord(Word.Document document, string docPath, bool extractImages, string openXml = null)
         {
             if (document == null)
             {
@@ -266,12 +267,15 @@ namespace WordAddIn1
                 _tocFrames.Clear();
 
                 // 先钉目录编号。补了换行或写了控件 Tag 时，这里返回的是钉完之后的 XML。
+                // 指纹已导出则用那份原文，目录钉号改稿时 Prepare 里再导一次。
                 sw.Restart();
-                string docXml = TocFieldStamp.Prepare(document);
+                bool reusedOpenXml = !string.IsNullOrEmpty(openXml);
+                string docXml = TocFieldStamp.Prepare(document, openXml);
                 EasyWriteDiagnostics.LogTiming(
                     "content_WordOpenXML",
                     sw.ElapsedMilliseconds,
-                    "xmlChars=" + (docXml == null ? 0 : docXml.Length));
+                    "xmlChars=" + (docXml == null ? 0 : docXml.Length)
+                    + (reusedOpenXml ? " reused=1" : " reused=0"));
                 if (string.IsNullOrEmpty(docXml))
                 {
                     throw new Exception("无法获取文档的 XML 内容");

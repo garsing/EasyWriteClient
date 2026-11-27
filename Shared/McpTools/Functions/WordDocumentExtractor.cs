@@ -968,6 +968,7 @@ namespace WordAddIn1
             }
             var pdTotal = System.Diagnostics.Stopwatch.StartNew();
             bool cacheHit = false;
+            BodyFingerprintDetail bodyDetail = null;
             try
             {
             // 第一步：绑定活动文档并确保 doc_uuid
@@ -983,7 +984,7 @@ namespace WordAddIn1
                 ExtractDetailLog(true, $"[第一步] 当前文档UUID: {docUuid}");
             }
 
-            BodyFingerprintDetail bodyDetail = null;
+            bodyDetail = null;
             if (!options.SkipProcessCache)
             {
             ProcessDocumentCache.EnsureFingerprintVersion();
@@ -1038,6 +1039,7 @@ namespace WordAddIn1
                     }
 
                     cacheHit = true;
+                    bodyDetail.OpenXml = null;
                     return hitResult;
                 }
             }
@@ -1065,7 +1067,13 @@ namespace WordAddIn1
             }
 
             swStep.Restart();
-            string readText = WordReader.ReadWord(document, docCopyPath, options.ExtractImages);
+            string reusedOpenXml = bodyDetail == null ? null : bodyDetail.OpenXml;
+            string readText = WordReader.ReadWord(document, docCopyPath, options.ExtractImages, reusedOpenXml);
+            if (bodyDetail != null)
+            {
+                bodyDetail.OpenXml = null;
+            }
+
             EasyWriteDiagnostics.LogTiming(
                 "ReadWord",
                 swStep.ElapsedMilliseconds,
@@ -1323,6 +1331,11 @@ namespace WordAddIn1
             }
             finally
             {
+                if (bodyDetail != null)
+                {
+                    bodyDetail.OpenXml = null;
+                }
+
                 EasyWriteDiagnostics.LogTiming(
                     "ProcessDocument_total",
                     pdTotal.ElapsedMilliseconds,

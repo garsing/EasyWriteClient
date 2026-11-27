@@ -12,6 +12,9 @@ namespace WordAddIn1
     public sealed class BodyFingerprintDetail
     {
         public string Fingerprint { get; set; }
+
+        /// <summary>这一次导出的原文。只交给紧接着的未命中读文，用完置空。不进缓存。</summary>
+        public string OpenXml { get; set; }
     }
 
     public sealed class ProcessDocumentCacheEntry
@@ -142,7 +145,8 @@ namespace WordAddIn1
 
             return new BodyFingerprintDetail
             {
-                Fingerprint = HashUtf8(stableBodyXml)
+                Fingerprint = HashUtf8(stableBodyXml),
+                OpenXml = docXml
             };
         }
 
