@@ -18,6 +18,7 @@ namespace BrowserNavigateTest
                 Ac5,
                 Ac6,
                 Ac7,
+                CollapsedMenuText,
                 Ac8,
                 Ac9,
                 SignatureParagraphs,
@@ -135,6 +136,30 @@ namespace BrowserNavigateTest
             string tree = MustOk(BrowserAxTreeBuilder.BuildOverview(json));
             MustContain(tree, "提交");
             MustContain(tree, "(隐藏)");
+        }
+
+        private static void CollapsedMenuText()
+        {
+            string tree = string.Join(
+                "\n",
+                "- link ref=e14 \"成果录入\"",
+                "  - StaticText \"成果录入\"",
+                "- link ref=e119 \"\uE000 学术论文\"",
+                "  - StaticText \"学术论文\"",
+                "- StaticText \"学术论文\"",
+                "- tab ref=e200 \"学术论文\"",
+                "  - StaticText \"学术论文\"");
+            string got = BrowserDomClickableSupplement.DropRefSubtrees(
+                tree,
+                new List<string> { "e119" });
+            True(got.IndexOf("e119", StringComparison.Ordinal) < 0, "收起的子项不留");
+            True(got.IndexOf("ref=e14", StringComparison.Ordinal) >= 0, "父菜单还在");
+            True(got.IndexOf("ref=e200", StringComparison.Ordinal) >= 0, "已打开的标签还在");
+            int tab = got.IndexOf("ref=e200", StringComparison.Ordinal);
+            True(tab >= 0 && got.IndexOf("StaticText", tab, StringComparison.Ordinal) >= 0, "标签下的文字还在");
+            int parentEnd = got.IndexOf("成果录入\"", got.IndexOf("ref=e14", StringComparison.Ordinal) + 1, StringComparison.Ordinal);
+            int gap = got.IndexOf("学术论文", parentEnd + 1, StringComparison.Ordinal);
+            True(gap < 0 || gap >= tab, "父菜单和标签之间不再出现学术论文");
         }
 
         private static void Ac8()

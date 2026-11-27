@@ -705,6 +705,9 @@ namespace WordAddIn1.BrowserHost
                     await BrowserDomClickableSupplement
                         .PruneHiddenRowsAsync(form, built, sessionId)
                         .ConfigureAwait(true);
+                    await BrowserDomClickableSupplement
+                        .PruneCollapsedMenusAsync(form, built, stampFrame, sessionId)
+                        .ConfigureAwait(true);
                 }
 
                 await BrowserAccessibleNameFill
@@ -978,6 +981,9 @@ namespace WordAddIn1.BrowserHost
                 .ConfigureAwait(true);
             await BrowserDomClickableSupplement
                 .PruneHiddenRowsAsync(form, built, ax.SessionId)
+                .ConfigureAwait(true);
+            await BrowserDomClickableSupplement
+                .PruneCollapsedMenusAsync(form, built, frameId, ax.SessionId)
                 .ConfigureAwait(true);
             await BrowserAccessibleNameFill
                 .FillEmptyAsync(form, built, ax.SessionId)

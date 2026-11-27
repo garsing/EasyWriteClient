@@ -373,6 +373,146 @@ namespace WordAddIn1.BrowserHost
             built.TreeText = DropRefLines(built.TreeText, drop);
         }
 
+        private const string UnlaidMenuJs =
+            @"(function(){
+  function text(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
+  function hiddenBox(el){
+    var st; try { st=window.getComputedStyle(el); } catch (e) { return false; }
+    return !!(st && (st.display==='none' || st.visibility==='hidden'));
+  }
+  function classNameOf(el){
+    var c=el.className;
+    if (c && typeof c==='object' && c.baseVal!=null) return String(c.baseVal);
+    return String(c||'');
+  }
+  function iconBar(el){
+    var blob=classNameOf(el);
+    if (/icon-delete|icon-drag|deleeidt|drag-ct|icon-edit|icon-del/.test(blob)) return true;
+    return !!(el.querySelector && el.querySelector('.icon-delete, .icon-drag, .deleEidt, .icon-edit'));
+  }
+  function insideHiddenMenu(el){
+    var p=el.parentElement;
+    while (p && p!==document.body && p!==document.documentElement){
+      if (hiddenBox(p)){
+        var inner=text(p.textContent);
+        var bar=inner.length<=24 && iconBar(p);
+        if (!bar) return true;
+      }
+      p=p.parentElement;
+    }
+    return false;
+  }
+  function boxMissing(el){
+    try {
+      var r=el.getBoundingClientRect();
+      return !r || r.width<=0 || r.height<=0;
+    } catch (eB) { return true; }
+  }
+  function keepName(el){
+    var t='';
+    var nodes=el.childNodes||[];
+    for (var i=0;i<nodes.length;i++){
+      if (nodes[i].nodeType===3) t+=nodes[i].textContent||'';
+    }
+    t=text(t);
+    if (!t) t=text(el.getAttribute&&(el.getAttribute('aria-label')||el.getAttribute('title')));
+    if (t.indexOf('查看详情')>=0 || t.indexOf('查看更多')>=0 || t==='详情') return true;
+    return /\bimgtextbtn\b/.test(classNameOf(el));
+  }
+  var items=[];
+  var all=document.querySelectorAll('a,button,[role=link],[role=button],[role=menuitem]');
+  for (var i=0;i<all.length && items.length<80;i++){
+    var el=all[i];
+    if (!boxMissing(el) || !insideHiddenMenu(el) || keepName(el)) continue;
+    var mark='ywU'+items.length;
+    try { el.setAttribute('data-yw-clk', mark); } catch (e2) { continue; }
+    items.push(mark);
+  }
+  return items;
+})()";
+
+        /// <summary>
+        /// 没收起的子菜单没有布局盒，仍会进无障碍树。这种项连文字一起不给出。
+        /// 行内「编辑」「删除」和「查看详情」仍留。
+        /// </summary>
+        public static async Task PruneCollapsedMenusAsync(
+            IBrowserCdp cdp,
+            BrowserAxBuildResult built,
+            string frameId,
+            string sessionId)
+        {
+            if (cdp == null || built == null || !built.Success || built.Refs == null || built.Refs.Count == 0)
+            {
+                return;
+            }
+
+            int? contextId = null;
+            try
+            {
+                contextId = await TryCreateFrameWorldAsync(cdp, frameId, sessionId).ConfigureAwait(true);
+                JArray marks = await EvaluateArrayAsync(cdp, UnlaidMenuJs, contextId, sessionId)
+                    .ConfigureAwait(true);
+                if (marks == null || marks.Count == 0)
+                {
+                    return;
+                }
+
+                var backends = new HashSet<int>();
+                foreach (JToken markToken in marks)
+                {
+                    string mark = (string)markToken;
+                    if (string.IsNullOrEmpty(mark))
+                    {
+                        continue;
+                    }
+
+                    int? backend = await ResolveMarkedBackendAsync(cdp, mark, contextId, sessionId)
+                        .ConfigureAwait(true);
+                    if (backend.HasValue)
+                    {
+                        backends.Add(backend.Value);
+                    }
+                }
+
+                if (backends.Count == 0)
+                {
+                    return;
+                }
+
+                var drop = new List<string>();
+                foreach (var kv in built.Refs)
+                {
+                    BrowserRefEntry entry = kv.Value;
+                    if (entry != null
+                        && entry.BackendDomNodeId.HasValue
+                        && backends.Contains(entry.BackendDomNodeId.Value))
+                    {
+                        drop.Add(kv.Key);
+                    }
+                }
+
+                foreach (string id in drop)
+                {
+                    built.Refs.Remove(id);
+                }
+
+                built.TreeText = DropRefSubtrees(built.TreeText, drop);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                try
+                {
+                    await EvaluateAsync(cdp, CleanupJs, contextId, sessionId).ConfigureAwait(true);
+                }
+                catch
+                {
+                }
+            }
+        }
+
         public static async Task MergeAsync(
             IBrowserCdp cdp,
             BrowserAxBuildResult built,
@@ -623,6 +763,124 @@ namespace WordAddIn1.BrowserHost
             }
 
             return string.Join("\n", keep.ToArray()).TrimEnd();
+        }
+
+        internal static string DropRefSubtrees(string tree, List<string> refIds)
+        {
+            if (string.IsNullOrEmpty(tree) || refIds == null || refIds.Count == 0)
+            {
+                return tree;
+            }
+
+            string[] lines = tree.Replace("\r\n", "\n").Split('\n');
+            var keep = new List<string>();
+            int dropDeeperThan = -1;
+            string droppedName = null;
+            foreach (string line in lines)
+            {
+                int indent = 0;
+                while (indent < line.Length && line[indent] == ' ')
+                {
+                    indent++;
+                }
+
+                if (dropDeeperThan >= 0 && indent > dropDeeperThan)
+                {
+                    continue;
+                }
+
+                if (dropDeeperThan >= 0
+                    && droppedName != null
+                    && IsSameTextLine(line, droppedName))
+                {
+                    droppedName = null;
+                    dropDeeperThan = -1;
+                    continue;
+                }
+
+                dropDeeperThan = -1;
+                droppedName = null;
+                bool drop = false;
+                for (int i = 0; i < refIds.Count; i++)
+                {
+                    if (LineHasRef(line, refIds[i]))
+                    {
+                        drop = true;
+                        break;
+                    }
+                }
+
+                if (drop)
+                {
+                    dropDeeperThan = indent;
+                    droppedName = QuotedName(line);
+                    continue;
+                }
+
+                keep.Add(line);
+            }
+
+            return string.Join("\n", keep.ToArray()).TrimEnd();
+        }
+
+        private static bool IsSameTextLine(string line, string name)
+        {
+            if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(name) || line.IndexOf("ref=", StringComparison.Ordinal) >= 0)
+            {
+                return false;
+            }
+
+            bool text = line.IndexOf("StaticText", StringComparison.Ordinal) >= 0
+                || line.IndexOf("- text ", StringComparison.Ordinal) >= 0;
+            return text && string.Equals(FoldName(QuotedName(line)), FoldName(name), StringComparison.Ordinal);
+        }
+
+        private static string QuotedName(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+
+            int start = line.IndexOf('"');
+            if (start < 0 || start + 1 >= line.Length)
+            {
+                return null;
+            }
+
+            int end = line.IndexOf('"', start + 1);
+            if (end < 0)
+            {
+                return null;
+            }
+
+            return line.Substring(start + 1, end - start - 1);
+        }
+
+        private static string FoldName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return "";
+            }
+
+            var sb = new StringBuilder();
+            foreach (char c in name)
+            {
+                if (c >= '\uE000' && c <= '\uF8FF')
+                {
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(c))
+                {
+                    continue;
+                }
+
+                sb.Append(c);
+            }
+
+            return sb.ToString();
         }
 
         private static bool LineHasRef(string line, string refId)
