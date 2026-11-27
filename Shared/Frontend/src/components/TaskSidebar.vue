@@ -385,7 +385,7 @@ import userIcon from '../assets/images/avatar.png'
 import refreshIcon from '../assets/images/refresh.png'
 import renameEditIcon from '../assets/images/rename-edit.png'
 import deleteTaskIcon from '../assets/images/delete-task.png'
-import loadingIcon from '../assets/images/loading.png'
+import loadingIcon from '../assets/images/loading-spin.png'
 import { openFileSelectionKey } from '../utils/selectedOpenFiles.js'
 import { getToolAlias } from '../utils/toolAlias.js'
 import { listPersistentOpenFileGroups, resolveOpenFileAppGroupKey, resolveOpenFileTypeIcon } from '../utils/openFileAppIcon.js'
@@ -2078,7 +2078,7 @@ button.section-header {
   width: 16px;
   height: 16px;
   display: block;
-  animation: run-spin 0.8s linear infinite;
+  animation: run-spin 1.6s linear infinite;
 }
 
 .run-mark--dot {

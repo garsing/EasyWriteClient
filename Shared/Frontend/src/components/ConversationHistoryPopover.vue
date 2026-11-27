@@ -86,7 +86,7 @@ import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { formatRelativeTime, prepareRenameTitle } from '../services/conversationsApi.js'
 import renameEditIcon from '../assets/images/rename-edit.png'
 import deleteTaskIcon from '../assets/images/delete-task.png'
-import loadingIcon from '../assets/images/loading.png'
+import loadingIcon from '../assets/images/loading-spin.png'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
@@ -521,7 +521,7 @@ function onHistoryScroll (e) {
   width: 16px;
   height: 16px;
   display: block;
-  animation: run-spin 0.8s linear infinite;
+  animation: run-spin 1.6s linear infinite;
 }
 
 .run-mark--dot {
