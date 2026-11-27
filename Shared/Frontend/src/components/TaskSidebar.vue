@@ -207,7 +207,7 @@
                 @contextmenu.prevent
               />
               <span v-else class="task-title">{{ item.title || '未命名任务' }}</span>
-              <span v-if="runMark(item) === 'running'" class="run-mark run-mark--spin" aria-label="正在跑" />
+              <img v-if="runMark(item) === 'running'" class="run-mark run-mark--spin" :src="loadingIcon" alt="正在跑" />
               <span v-else-if="runMark(item) === 'done'" class="run-mark run-mark--dot" aria-label="已跑完" />
               <span v-if="!item.isDraft" class="task-time">{{ formatRelativeTime(item.last_message_at || item.updated_at) }}</span>
             </div>
@@ -385,6 +385,7 @@ import userIcon from '../assets/images/avatar.png'
 import refreshIcon from '../assets/images/refresh.png'
 import renameEditIcon from '../assets/images/rename-edit.png'
 import deleteTaskIcon from '../assets/images/delete-task.png'
+import loadingIcon from '../assets/images/loading.png'
 import { openFileSelectionKey } from '../utils/selectedOpenFiles.js'
 import { getToolAlias } from '../utils/toolAlias.js'
 import { listPersistentOpenFileGroups, resolveOpenFileAppGroupKey, resolveOpenFileTypeIcon } from '../utils/openFileAppIcon.js'
@@ -2074,11 +2075,9 @@ button.section-header {
 }
 
 .run-mark--spin {
-  width: 14px;
-  height: 14px;
-  border: 2px solid #d0d0d0;
-  border-top-color: #3b82f6;
-  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  display: block;
   animation: run-spin 0.8s linear infinite;
 }
 
