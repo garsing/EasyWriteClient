@@ -5,7 +5,7 @@ using Word = Microsoft.Office.Interop.Word;
 namespace WordAddIn1
 {
     /// <summary>
-    /// T_ → COM Table。书签通道按 ewT_ 取 Range；Title 通道用留下的编号骨架。
+    /// T_ → COM Table。编号骨架的顺序对 <see cref="GetAllTablesInOrder"/>。
     /// </summary>
     public static class TableResolveHelper
     {
@@ -41,26 +41,6 @@ namespace WordAddIn1
                     System.Diagnostics.Debug.WriteLine("[TableResolve] ProcessDocument 失败: " + ex.Message);
                     return null;
                 }
-            }
-
-            string channel = DocumentState.GetTableStampChannel();
-            if (channel == TableTitleStampHelper.ChannelBookmark)
-            {
-                Word.Range mark = TableTitleStampHelper.TryGetBookmarkRange(document, tableId);
-                if (mark == null)
-                {
-                    error = $"找不到表格编号 '{tableId}'，请确认表格编号是否正确";
-                    return null;
-                }
-
-                Word.Table fromBookmark = TableFromBookmarkRange(mark);
-                if (fromBookmark == null)
-                {
-                    error = $"找不到表格编号 '{tableId}'，请确认表格编号是否正确";
-                    return null;
-                }
-
-                return fromBookmark;
             }
 
             string markup = DocumentState.GetNumberedTableMarkup();
@@ -125,28 +105,6 @@ namespace WordAddIn1
 
             List<string> ids = NestedTableParentFinder.ListOpenIds(markup);
             return ids.IndexOf(tableId);
-        }
-
-        private static Word.Table TableFromBookmarkRange(Word.Range mark)
-        {
-            if (mark == null)
-            {
-                return null;
-            }
-
-            try
-            {
-                if (mark.Tables != null && mark.Tables.Count > 0)
-                {
-                    return mark.Tables[1];
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine("[TableResolve] 书签 Range.Tables 失败: " + ex.Message);
-            }
-
-            return null;
         }
 
         public static List<Word.Table> GetAllTablesInOrder(Word.Document document)

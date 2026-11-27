@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace WordAddIn1
@@ -207,12 +209,16 @@ namespace WordAddIn1
             public List<string> Ids = new List<string>();
         }
 
+        private static readonly XNamespace W =
+            "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
         /// <summary>
-        /// 骨架对齐 COM 后读戳或盖戳。一份文档只走 Title 或只走书签。已有号不动。
+        /// 一份文档只走 Title 或只走书签。Title 仍读写真源。书签在已解析的正文上认号，缺号才写 COM。
         /// </summary>
         public static StampPassResult StampAlignedTables(
             Word.Document document,
-            string skeletonMarkup)
+            string skeletonMarkup,
+            XElement body)
         {
             var result = new StampPassResult
             {
@@ -225,33 +231,58 @@ namespace WordAddIn1
                 return result;
             }
 
-            List<Word.Table> tables = TableResolveHelper.GetAllTablesInOrder(document, skeletonMarkup);
-            var bookmarkIndex = new TableBookmarkIndex(document);
-            string channel = DecideChannel(document, tables, bookmarkIndex);
-            result.Channel = channel;
-            var occupied = new HashSet<string>(StringComparer.Ordinal);
-            var ids = new List<string>();
-            for (int i = 0; i < tables.Count; i++)
+            if (body == null)
             {
-                Word.Table table = tables[i];
-                string id = ReadExistingId(document, table, channel, occupied, bookmarkIndex);
-                string how = string.IsNullOrEmpty(id) ? "新发" : (channel == ChannelTitle ? "沿用Title" : "沿用书签");
-                if (string.IsNullOrEmpty(id))
-                {
-                    id = NewRandomTableId(occupied);
-                    if (!string.IsNullOrEmpty(id) && WriteStamp(document, table, id, channel))
-                    {
-                        how = channel == ChannelTitle ? "写入 Title" : "写入书签";
-                    }
-                }
-
-                ids.Add(id);
-                LogStamp($"[TableStamp] Word真源 i={i} {how} {id ?? "(空)"}");
+                body = TryLoadBody(document);
             }
 
+            List<XElement> xmlTables = TableMarkupSkeleton.ListBodyTables(body);
+            if (XmlHasTitleStamp(xmlTables))
+            {
+                return StampTitleChannel(document, skeletonMarkup);
+            }
+
+            var occupied = new HashSet<string>(StringComparer.Ordinal);
+            var ids = new List<string>();
+            var missing = new List<int>();
+            for (int i = 0; i < xmlTables.Count; i++)
+            {
+                if (TryReadWrappingBookmarkId(xmlTables[i], out string id) && occupied.Add(id))
+                {
+                    ids.Add(id);
+                    LogStamp($"[TableStamp] Word真源 i={i} 沿用书签 {id}");
+                }
+                else
+                {
+                    ids.Add(null);
+                    missing.Add(i);
+                }
+            }
+
+            if (missing.Count > 0)
+            {
+                List<Word.Table> tables = TableResolveHelper.GetAllTablesInOrder(document, skeletonMarkup);
+                if (missing.Count == ids.Count
+                    && tables.Count > 0
+                    && TryWriteTitleProbe(tables[0]))
+                {
+                    return StampTitleChannel(document, skeletonMarkup);
+                }
+
+                WriteMissingBookmarks(document, ids, missing, tables, occupied);
+            }
+
+            result.Channel = ChannelBookmark;
             result.Ids = ids;
             result.NumberedMarkup = ReplaceSkeletonIds(skeletonMarkup, ids);
             return result;
+        }
+
+        public static StampPassResult StampAlignedTables(
+            Word.Document document,
+            string skeletonMarkup)
+        {
+            return StampAlignedTables(document, skeletonMarkup, null);
         }
 
         public static List<string> CollectIdsFromWord(Word.Document document, ISet<string> occupied)
@@ -264,7 +295,7 @@ namespace WordAddIn1
             ISet<string> occupied,
             string display)
         {
-            StampPassResult pass = StampAlignedTables(document, display);
+            StampPassResult pass = StampAlignedTables(document, display, null);
             if (occupied != null)
             {
                 occupied.Clear();
@@ -282,45 +313,127 @@ namespace WordAddIn1
             return pass.Ids;
         }
 
-        private static string DecideChannel(
-            Word.Document document,
-            IList<Word.Table> tables,
-            TableBookmarkIndex bookmarkIndex)
+        private static StampPassResult StampTitleChannel(Word.Document document, string skeletonMarkup)
         {
-            bool anyTitle = false;
-            bool anyBookmark = false;
+            var result = new StampPassResult
+            {
+                Channel = ChannelTitle,
+                NumberedMarkup = skeletonMarkup ?? "",
+                Ids = new List<string>()
+            };
+            List<Word.Table> tables = TableResolveHelper.GetAllTablesInOrder(document, skeletonMarkup);
+            var occupied = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < tables.Count; i++)
             {
-                if (TryReadTitle(tables[i], out string title)
-                    && TryParse(title, out _, out _))
+                Word.Table table = tables[i];
+                string id = null;
+                if (TryReadTitle(table, out string title)
+                    && TryParse(title, out string existing, out _)
+                    && occupied.Add(existing))
                 {
-                    anyTitle = true;
-                    break;
+                    id = existing;
                 }
 
-                if (!string.IsNullOrEmpty(bookmarkIndex.NameOn(tables[i])))
+                string how = string.IsNullOrEmpty(id) ? "新发" : "沿用Title";
+                if (string.IsNullOrEmpty(id))
                 {
-                    anyBookmark = true;
-                    break;
+                    id = NewRandomTableId(occupied);
+                    if (!string.IsNullOrEmpty(id) && WriteStamp(document, table, id, ChannelTitle))
+                    {
+                        how = "写入 Title";
+                    }
+                }
+
+                result.Ids.Add(id);
+                LogStamp($"[TableStamp] Word真源 i={i} {how} {id ?? "(空)"}");
+            }
+
+            result.NumberedMarkup = ReplaceSkeletonIds(skeletonMarkup, result.Ids);
+            return result;
+        }
+
+        private static void WriteMissingBookmarks(
+            Word.Document document,
+            List<string> ids,
+            List<int> missing,
+            List<Word.Table> tables,
+            ISet<string> occupied)
+        {
+            for (int n = 0; n < missing.Count; n++)
+            {
+                int i = missing[n];
+                if (tables == null || i >= tables.Count)
+                {
+                    LogStamp($"[TableStamp] Word真源 i={i} 新发 (空)");
+                    continue;
+                }
+
+                string id = NewRandomTableId(occupied);
+                string how = "新发";
+                if (!string.IsNullOrEmpty(id) && TryWriteBookmarkOnTable(document, tables[i], id))
+                {
+                    how = "写入书签";
+                }
+
+                ids[i] = id;
+                LogStamp($"[TableStamp] Word真源 i={i} {how} {id ?? "(空)"}");
+            }
+        }
+
+        private static bool XmlHasTitleStamp(IList<XElement> tables)
+        {
+            if (tables == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < tables.Count; i++)
+            {
+                if (TryReadXmlCaption(tables[i], out string caption) && TryParse(caption, out _, out _))
+                {
+                    return true;
                 }
             }
 
-            if (anyTitle)
+            return false;
+        }
+
+        private static bool TryReadXmlCaption(XElement tbl, out string caption)
+        {
+            caption = "";
+            XElement cap = tbl?.Element(W + "tblPr")?.Element(W + "tblCaption");
+            if (cap == null)
             {
-                return ChannelTitle;
+                return false;
             }
 
-            if (anyBookmark)
+            caption = cap.Attribute(W + "val")?.Value ?? "";
+            return true;
+        }
+
+        private static XElement TryLoadBody(Word.Document document)
+        {
+            if (document == null)
             {
-                return ChannelBookmark;
+                return null;
             }
 
-            if (tables.Count > 0 && TryWriteTitleProbe(tables[0]))
+            try
             {
-                return ChannelTitle;
-            }
+                string xml = document.Content.WordOpenXML;
+                if (string.IsNullOrEmpty(xml))
+                {
+                    return null;
+                }
 
-            return ChannelBookmark;
+                XDocument doc = XDocument.Parse(xml);
+                return doc.Descendants(W + "body").FirstOrDefault();
+            }
+            catch (Exception ex)
+            {
+                LogStamp("[TableStamp] 读正文 XML 失败: " + Describe(ex));
+                return null;
+            }
         }
 
         private static bool TryWriteTitleProbe(Word.Table table)
@@ -343,36 +456,6 @@ namespace WordAddIn1
             }
 
             return true;
-        }
-
-        private static string ReadExistingId(
-            Word.Document document,
-            Word.Table table,
-            string channel,
-            ISet<string> occupied,
-            TableBookmarkIndex bookmarkIndex)
-        {
-            if (channel == ChannelTitle)
-            {
-                if (TryReadTitle(table, out string title)
-                    && TryParse(title, out string existing, out _)
-                    && occupied.Add(existing))
-                {
-                    return existing;
-                }
-
-                return null;
-            }
-
-            string nameOwned = bookmarkIndex.NameOn(table);
-            if (!string.IsNullOrEmpty(nameOwned)
-                && TryParseBookmark(nameOwned, out string fromBookmark)
-                && occupied.Add(fromBookmark))
-            {
-                return fromBookmark;
-            }
-
-            return null;
         }
 
         private static bool WriteStamp(
@@ -469,127 +552,248 @@ namespace WordAddIn1
         }
 
         /// <summary>
-        /// 表书签按范围记一次。Title 通道在第一次 NameOn 之前返回，不会建这份记录。
-        /// 同一范围多条时留书签集合里先出现的那条。
+        /// 书签从第一格第一段的正文前开始，并且在表的内容结束处停下。半截不算。
         /// </summary>
-        private sealed class TableBookmarkIndex
+        private static bool TryReadWrappingBookmarkId(XElement tbl, out string tableId)
         {
-            private readonly Word.Document _document;
-            private Dictionary<RangeKey, string> _byRange;
-
-            public TableBookmarkIndex(Word.Document document)
+            tableId = null;
+            XElement start = BookmarkAtTableOpen(tbl);
+            if (start == null)
             {
-                _document = document;
+                return false;
             }
 
-            public string NameOn(Word.Table table)
+            string name = start.Attribute(W + "name")?.Value;
+            if (!TryParseBookmark(name, out tableId))
             {
-                if (!TryTableRange(table, out int start, out int end))
+                tableId = null;
+                return false;
+            }
+
+            string bookmarkId = start.Attribute(W + "id")?.Value;
+            if (!EndCoversWholeTable(tbl, bookmarkId))
+            {
+                tableId = null;
+                return false;
+            }
+
+            return true;
+        }
+
+        private static XElement BookmarkAtTableOpen(XElement tbl)
+        {
+            XElement paragraph = FirstCellFirstParagraph(tbl);
+            if (paragraph == null)
+            {
+                return null;
+            }
+
+            foreach (XElement child in paragraph.Elements())
+            {
+                string local = child.Name.LocalName;
+                if (local == "bookmarkStart"
+                    && TryParseBookmark(child.Attribute(W + "name")?.Value, out _))
                 {
-                    return null;
+                    return child;
                 }
 
-                Ensure();
-                if (_byRange != null && _byRange.TryGetValue(new RangeKey(start, end), out string name))
+                if (IsMarkBeforeContent(local))
                 {
-                    return name;
+                    continue;
                 }
 
                 return null;
             }
 
-            private void Ensure()
+            return null;
+        }
+
+        private static XElement FirstCellFirstParagraph(XElement tbl)
+        {
+            if (tbl == null)
             {
-                if (_byRange != null || _document == null)
-                {
-                    return;
-                }
+                return null;
+            }
 
-                _byRange = new Dictionary<RangeKey, string>();
-                try
+            foreach (XElement row in tbl.Elements(W + "tr"))
+            {
+                foreach (XElement cell in row.Elements(W + "tc"))
                 {
-                    int count = _document.Bookmarks.Count;
-                    for (int i = 1; i <= count; i++)
+                    foreach (XElement child in cell.Elements())
                     {
-                        Word.Bookmark bookmark;
-                        try
+                        if (child.Name == W + "p")
                         {
-                            bookmark = _document.Bookmarks[i];
-                            if (!TryParseBookmark(bookmark.Name, out _))
-                            {
-                                continue;
-                            }
-
-                            int markStart = bookmark.Range.Start;
-                            int markEnd = bookmark.Range.End;
-                            var key = new RangeKey(markStart, markEnd);
-                            if (!_byRange.ContainsKey(key))
-                            {
-                                _byRange.Add(key, bookmark.Name);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            LogStamp("[TableStamp] 读书签失败: " + Describe(ex));
+                            return child;
                         }
                     }
-                }
-                catch (Exception ex)
-                {
-                    LogStamp("[TableStamp] 读书签失败: " + Describe(ex));
+
+                    return null;
                 }
             }
 
-            private static bool TryTableRange(Word.Table table, out int start, out int end)
+            return null;
+        }
+
+        private static bool EndCoversWholeTable(XElement tbl, string bookmarkId)
+        {
+            if (tbl == null || string.IsNullOrEmpty(bookmarkId))
             {
-                start = 0;
-                end = 0;
-                if (table == null)
+                return false;
+            }
+
+            if (EndInsideAfterRows(tbl, bookmarkId))
+            {
+                return true;
+            }
+
+            XElement parent = tbl.Parent;
+            if (parent == null)
+            {
+                return false;
+            }
+
+            bool after = false;
+            foreach (XElement child in parent.Elements())
+            {
+                if (child == tbl)
                 {
-                    return false;
+                    after = true;
+                    continue;
                 }
 
-                try
+                if (!after)
                 {
-                    start = table.Range.Start;
-                    end = table.Range.End;
+                    continue;
+                }
+
+                if (IsBookmarkEnd(child, bookmarkId))
+                {
                     return true;
                 }
-                catch (Exception)
+
+                if (IsIgnorableMark(child.Name.LocalName))
+                {
+                    continue;
+                }
+
+                if (child.Name.LocalName == "p")
+                {
+                    return EndInParagraphBeforeRun(child, bookmarkId);
+                }
+
+                return false;
+            }
+
+            return false;
+        }
+
+        private static bool EndInsideAfterRows(XElement tbl, string bookmarkId)
+        {
+            XElement top = null;
+            foreach (XElement child in tbl.Elements())
+            {
+                if (child.Name.LocalName == "bookmarkEnd" && IsBookmarkEnd(child, bookmarkId))
+                {
+                    top = child;
+                    break;
+                }
+
+                if (ContainsBookmarkEnd(child, bookmarkId))
+                {
+                    top = child;
+                    break;
+                }
+            }
+
+            if (top == null)
+            {
+                return false;
+            }
+
+            bool seen = false;
+            foreach (XElement child in tbl.Elements())
+            {
+                if (child == top)
+                {
+                    seen = true;
+                    continue;
+                }
+
+                if (seen && child.Name.LocalName == "tr")
                 {
                     return false;
                 }
             }
 
-            private struct RangeKey : IEquatable<RangeKey>
+            return seen;
+        }
+
+        private static bool ContainsBookmarkEnd(XElement element, string bookmarkId)
+        {
+            if (element == null)
             {
-                private readonly int _start;
-                private readonly int _end;
+                return false;
+            }
 
-                public RangeKey(int start, int end)
+            foreach (XElement el in element.DescendantsAndSelf())
+            {
+                if (IsBookmarkEnd(el, bookmarkId))
                 {
-                    _start = start;
-                    _end = end;
-                }
-
-                public bool Equals(RangeKey other)
-                {
-                    return _start == other._start && _end == other._end;
-                }
-
-                public override bool Equals(object obj)
-                {
-                    return obj is RangeKey other && Equals(other);
-                }
-
-                public override int GetHashCode()
-                {
-                    unchecked
-                    {
-                        return (_start * 397) ^ _end;
-                    }
+                    return true;
                 }
             }
+
+            return false;
+        }
+
+        private static bool EndInParagraphBeforeRun(XElement paragraph, string bookmarkId)
+        {
+            foreach (XElement child in paragraph.Elements())
+            {
+                if (IsBookmarkEnd(child, bookmarkId))
+                {
+                    return true;
+                }
+
+                string local = child.Name.LocalName;
+                if (local == "pPr" || local == "bookmarkStart" || IsIgnorableMark(local))
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            return false;
+        }
+
+        private static bool IsBookmarkEnd(XElement element, string bookmarkId)
+        {
+            return element != null
+                && element.Name.LocalName == "bookmarkEnd"
+                && element.Attribute(W + "id")?.Value == bookmarkId;
+        }
+
+        private static bool IsMarkBeforeContent(string local)
+        {
+            return local == "pPr"
+                || local == "bookmarkEnd"
+                || local == "bookmarkStart"
+                || IsIgnorableMark(local);
+        }
+
+        private static bool IsIgnorableMark(string local)
+        {
+            return local == "proofErr"
+                || local == "permStart"
+                || local == "permEnd"
+                || local == "commentRangeStart"
+                || local == "commentRangeEnd"
+                || local == "moveFromRangeStart"
+                || local == "moveFromRangeEnd"
+                || local == "moveToRangeStart"
+                || local == "moveToRangeEnd"
+                || local == "lastRenderedPageBreak";
         }
 
         private static bool BookmarkCoversTable(Word.Bookmark bookmark, Word.Table table)

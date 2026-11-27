@@ -290,7 +290,7 @@ namespace WordAddIn1
                 sw.Restart();
                 string tableSkeleton = TableMarkupSkeleton.FromBody(body);
                 TableTitleStampHelper.StampPassResult stampPass =
-                    TableTitleStampHelper.StampAlignedTables(document, tableSkeleton);
+                    TableTitleStampHelper.StampAlignedTables(document, tableSkeleton, body);
                 _readWordAssignedIds = stampPass.Ids ?? new List<string>();
                 _readOccupiedTableIds = new HashSet<string>(_readWordAssignedIds, StringComparer.Ordinal);
                 DocumentState.SetTableStampChannel(stampPass.Channel);

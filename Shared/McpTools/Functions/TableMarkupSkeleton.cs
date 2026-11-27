@@ -18,11 +18,11 @@ namespace WordAddIn1
         private static readonly XNamespace W =
             "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-        public static string FromDocument(Word.Document document)
+        public static XElement BodyFromDocument(Word.Document document)
         {
             if (document == null)
             {
-                return "";
+                return null;
             }
 
             try
@@ -30,16 +30,22 @@ namespace WordAddIn1
                 string xml = document.Content.WordOpenXML;
                 if (string.IsNullOrEmpty(xml))
                 {
-                    return "";
+                    return null;
                 }
 
-                return FromOpenXml(xml);
+                XDocument doc = XDocument.Parse(xml);
+                return doc.Descendants(W + "body").FirstOrDefault();
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[TableResolve] 表骨架 WordOpenXML 失败: {ex.Message}");
-                return "";
+                return null;
             }
+        }
+
+        public static string FromDocument(Word.Document document)
+        {
+            return FromBody(BodyFromDocument(document));
         }
 
         public static string FromOpenXml(string xml)
@@ -76,11 +82,27 @@ namespace WordAddIn1
 
             var sb = new StringBuilder();
             int n = 0;
-            AppendElement(body, sb, ref n);
+            AppendElement(body, sb, ref n, null);
             return sb.ToString();
         }
 
-        private static void AppendElement(XElement element, StringBuilder sb, ref int n)
+        /// <summary>
+        /// 与 <see cref="FromBody"/> 同一条顺序：跳过 <c>w:del</c> 和名字以 Pr 结尾的元素，嵌套表在父格里按出现顺序。
+        /// </summary>
+        public static List<XElement> ListBodyTables(XElement body)
+        {
+            var tables = new List<XElement>();
+            if (body == null)
+            {
+                return tables;
+            }
+
+            int n = 0;
+            AppendElement(body, null, ref n, tables);
+            return tables;
+        }
+
+        private static void AppendElement(XElement element, StringBuilder sb, ref int n, List<XElement> tables)
         {
             if (element == null)
             {
@@ -96,27 +118,34 @@ namespace WordAddIn1
 
             if (element.Name == W + "tbl")
             {
-                AppendTable(element, sb, ref n);
+                tables?.Add(element);
+                AppendTable(element, sb, ref n, tables);
                 return;
             }
 
             foreach (XElement child in element.Elements())
             {
-                AppendElement(child, sb, ref n);
+                AppendElement(child, sb, ref n, tables);
             }
         }
 
-        private static void AppendTable(XElement table, StringBuilder sb, ref int n)
+        private static void AppendTable(XElement table, StringBuilder sb, ref int n, List<XElement> tables)
         {
             int id = n;
             n++;
-            sb.Append("<table id=\"").Append(IdPrefix).Append(id).Append("\">");
+            if (sb != null)
+            {
+                sb.Append("<table id=\"").Append(IdPrefix).Append(id).Append("\">");
+            }
             List<XElement> rows = table.Elements(W + "tr").ToList();
             Dictionary<(int row, int col), int> rowspanMap =
                 TableFormatExtractor.CalculateAllRowspansFromXml(rows, W);
             for (int rowIdx = 0; rowIdx < rows.Count; rowIdx++)
             {
-                sb.Append("<tr>");
+                if (sb != null)
+                {
+                    sb.Append("<tr>");
+                }
                 int logicalCol = 0;
                 foreach (XElement cell in rows[rowIdx].Elements(W + "tc"))
                 {
@@ -127,27 +156,40 @@ namespace WordAddIn1
                         continue;
                     }
 
-                    sb.Append("<td");
-                    if (colspan > 1)
+                    if (sb != null)
                     {
-                        sb.Append(" colspan=\"").Append(colspan).Append("\"");
+                        sb.Append("<td");
+                        if (colspan > 1)
+                        {
+                            sb.Append(" colspan=\"").Append(colspan).Append("\"");
+                        }
+
+                        if (rowspan > 1)
+                        {
+                            sb.Append(" rowspan=\"").Append(rowspan).Append("\"");
+                        }
+
+                        sb.Append(">");
                     }
 
-                    if (rowspan > 1)
+                    AppendElement(cell, sb, ref n, tables);
+                    if (sb != null)
                     {
-                        sb.Append(" rowspan=\"").Append(rowspan).Append("\"");
+                        sb.Append("</td>");
                     }
-
-                    sb.Append(">");
-                    AppendElement(cell, sb, ref n);
-                    sb.Append("</td>");
                     logicalCol += colspan;
                 }
 
-                sb.Append("</tr>");
+                if (sb != null)
+                {
+                    sb.Append("</tr>");
+                }
             }
 
-            sb.Append("</table>");
+            if (sb != null)
+            {
+                sb.Append("</table>");
+            }
         }
 
         private static void ReadCellSpans(

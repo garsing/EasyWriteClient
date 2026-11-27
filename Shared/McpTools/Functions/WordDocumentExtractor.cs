@@ -7,6 +7,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -2026,9 +2027,10 @@ namespace WordAddIn1
                 return;
             }
 
-            string skeleton = TableMarkupSkeleton.FromDocument(document);
+            XElement body = TableMarkupSkeleton.BodyFromDocument(document);
+            string skeleton = TableMarkupSkeleton.FromBody(body);
             TableTitleStampHelper.StampPassResult pass =
-                TableTitleStampHelper.StampAlignedTables(document, skeleton);
+                TableTitleStampHelper.StampAlignedTables(document, skeleton, body);
             DocumentState.SetTableStampChannel(pass.Channel);
             DocumentState.SetNumberedTableMarkup(pass.NumberedMarkup);
             ids = pass.Ids ?? ids;
