@@ -1135,6 +1135,47 @@ namespace WordDocumentRoundtripTest
                 return autonumRun.CasesFailed == 0 ? 0 : 1;
             }
 
+            if (caseFilter.StartsWith("tbx-", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "tbx", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("文字 表书签钉号改走 OOXML（tbx-）");
+                Console.WriteLine("经 Desktop 管道 " + DesktopToolPipe.PipeName + " 调本机已开的易写");
+                Console.WriteLine(host == "wps" ? "宿主 WPS 文字" : "宿主 Word");
+                Console.WriteLine("不 Quit 用户 Word / WPS。只关本夹临时稿和副本。");
+                if (!DesktopLauncher.EnsureAvailable())
+                {
+                    Console.WriteLine("连不上易写 Desktop（已尝试自动拉起）。请手动打开易写应用，再跑本套。");
+                    return 1;
+                }
+
+                int wordBeforeTbx = OfficeAlive.Count("WINWORD");
+                int wpsBeforeTbx = OfficeAlive.Count("wps");
+                bool wordWinBeforeTbx = OfficeAlive.HasWindow("WINWORD");
+                bool wpsWinBeforeTbx = OfficeAlive.HasWindow("wps");
+                var tbxRun = new TestRun { TotalTarget = TbxCases.Target };
+                var tbxWatch = Stopwatch.StartNew();
+                WdSession.SweepBeforeRun(host);
+                try
+                {
+                    TbxCases.Run(
+                        tbxRun, host, caseFilter,
+                        wordBeforeTbx, wpsBeforeTbx, wordWinBeforeTbx, wpsWinBeforeTbx);
+                }
+                finally
+                {
+                    WdSession.SweepAfterRun(host);
+                }
+
+                tbxWatch.Stop();
+                Console.WriteLine();
+                Console.WriteLine("正式用例 通过 " + tbxRun.CasesPassed
+                    + "  失败 " + tbxRun.CasesFailed
+                    + "  跳过 " + tbxRun.CasesSkipped
+                    + "  （目标 " + tbxRun.TotalTarget + "）");
+                Console.WriteLine("ELAPSED_SEC=" + tbxWatch.Elapsed.TotalSeconds.ToString("F1"));
+                return tbxRun.CasesFailed == 0 ? 0 : 1;
+            }
+
             if (caseFilter.StartsWith("tys-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "tys", StringComparison.OrdinalIgnoreCase))
             {
