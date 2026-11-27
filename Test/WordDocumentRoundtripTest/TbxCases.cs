@@ -517,33 +517,7 @@ namespace WordDocumentRoundtripTest
                     return beforeError;
                 }
 
-                string added = Edit(session, path, doc =>
-                {
-                    Word.Table outer = AddWordTable(doc, 2, 1);
-                    outer.Cell(1, 1).Range.Text = " ";
-                    Word.Range nestAt = outer.Cell(1, 1).Range.Duplicate;
-                    nestAt.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
-                    nestAt.MoveEnd(Word.WdUnits.wdCharacter, -1);
-                    nestAt.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
-                    Word.Table inner = doc.Tables.Add(nestAt, 1, 1);
-                    inner.Cell(1, 1).Range.Text = InnerMark;
-                    outer.Cell(2, 1).Range.Text = OuterMark;
-                    return null;
-                }, doc =>
-                {
-                    object outer = AddLateTable(doc, 2, 1, null);
-                    SetLateCell(outer, 1, 1, " ");
-                    object cell = WdSession.ComCall(outer, "Cell", 1, 1);
-                    object nestAt = WdSession.ComGet(cell, "Range");
-                    WdSession.ComCall(nestAt, "Collapse", 0);
-                    WdSession.ComCall(nestAt, "MoveEnd", 1, -1);
-                    WdSession.ComCall(nestAt, "Collapse", 0);
-                    object tables = WdSession.ComGet(doc, "Tables");
-                    object inner = WdSession.ComCall(tables, "Add", nestAt, 1, 1);
-                    SetLateCell(inner, 1, 1, InnerMark);
-                    SetLateCell(outer, 2, 1, OuterMark);
-                    return null;
-                });
+                string added = Edit(session, path, AddNestedWord, AddNestedLate);
                 if (added != null)
                 {
                     return added;
@@ -790,21 +764,218 @@ namespace WordDocumentRoundtripTest
             WdSession.ComSet(range, "Text", text ?? "");
         }
 
+        private static string AddNestedWord(Word.Document doc)
+        {
+            try
+            {
+                if (TryNestWord(doc) == null)
+                {
+                    return null;
+                }
+            }
+            catch
+            {
+            }
+
+            return InsertNestedXml(doc, true);
+        }
+
+        private static string AddNestedLate(object doc)
+        {
+            try
+            {
+                if (TryNestLate(doc) == null)
+                {
+                    return null;
+                }
+            }
+            catch
+            {
+            }
+
+            return InsertNestedXml(doc, false);
+        }
+
+        private static string TryNestWord(Word.Document doc)
+        {
+            Word.Table outer = AddWordTable(doc, 2, 1);
+            Word.Cell host = outer.Cell(1, 1);
+            host.Range.Text = "外前。";
+            Word.Range nestAt = host.Range;
+            nestAt.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
+            nestAt.MoveEnd(Word.WdUnits.wdCharacter, -1);
+            nestAt.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
+            Word.Table inner = doc.Tables.Add(nestAt, 1, 1);
+            if (host.Tables.Count < 1)
+            {
+                outer.Delete();
+                return "单元格里没有内表";
+            }
+
+            inner.Cell(1, 1).Range.Text = InnerMark;
+            outer.Cell(2, 1).Range.Text = OuterMark;
+            if (host.Tables.Count < 1)
+            {
+                outer.Delete();
+                return "写字后内表丢了";
+            }
+
+            return null;
+        }
+
+        private static string TryNestLate(object doc)
+        {
+            object outer = AddLateTable(doc, 2, 1, null);
+            object host = WdSession.ComCall(outer, "Cell", 1, 1);
+            object hostRange = WdSession.ComGet(host, "Range");
+            WdSession.ComSet(hostRange, "Text", "外前。");
+            host = WdSession.ComCall(outer, "Cell", 1, 1);
+            hostRange = WdSession.ComGet(host, "Range");
+            WdSession.ComCall(hostRange, "Collapse", 0);
+            WdSession.ComCall(hostRange, "MoveEnd", 1, -1);
+            WdSession.ComCall(hostRange, "Collapse", 0);
+            object tables = WdSession.ComGet(doc, "Tables");
+            object inner = WdSession.ComCall(tables, "Add", hostRange, 1, 1);
+            object hostTables = WdSession.ComGet(host, "Tables");
+            int nests = Convert.ToInt32(WdSession.ComGet(hostTables, "Count"));
+            if (nests < 1)
+            {
+                WdSession.ComCall(outer, "Delete");
+                return "单元格里没有内表";
+            }
+
+            SetLateCell(inner, 1, 1, InnerMark);
+            SetLateCell(outer, 2, 1, OuterMark);
+            nests = Convert.ToInt32(WdSession.ComGet(WdSession.ComGet(host, "Tables"), "Count"));
+            if (nests < 1)
+            {
+                WdSession.ComCall(outer, "Delete");
+                return "写字后内表丢了";
+            }
+
+            return null;
+        }
+
+        private static string InsertNestedXml(object doc, bool word)
+        {
+            object content = word
+                ? ((Word.Document)doc).Content
+                : WdSession.ComGet(doc, "Content");
+            int end = Convert.ToInt32(word
+                ? ((Word.Range)content).End
+                : WdSession.ComGet(content, "End"));
+            if (word)
+            {
+                Word.Range at = ((Word.Document)doc).Range(end - 1, end - 1);
+                at.InsertParagraphAfter();
+                end = ((Word.Document)doc).Content.End;
+                at = ((Word.Document)doc).Range(end - 1, end - 1);
+                at.InsertXML(NestedPackage());
+            }
+            else
+            {
+                object at = WdSession.ComCall(doc, "Range", end - 1, end - 1);
+                WdSession.ComCall(at, "InsertParagraphAfter");
+                end = Convert.ToInt32(WdSession.ComGet(WdSession.ComGet(doc, "Content"), "End"));
+                at = WdSession.ComCall(doc, "Range", end - 1, end - 1);
+                WdSession.ComCall(at, "InsertXML", NestedPackage());
+            }
+
+            return null;
+        }
+
+        private static string NestedPackage()
+        {
+            const string inner = "内表字TBX";
+            const string outer = "外表字TBX";
+            string body =
+                "<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"dxa\"/></w:tblPr>"
+                + "<w:tblGrid><w:gridCol w:w=\"5000\"/></w:tblGrid><w:tr><w:tc>"
+                + "<w:tcPr><w:tcW w:w=\"5000\" w:type=\"dxa\"/></w:tcPr>"
+                + "<w:tbl><w:tblPr><w:tblW w:w=\"4000\" w:type=\"dxa\"/></w:tblPr>"
+                + "<w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr><w:tc>"
+                + "<w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr>"
+                + "<w:p><w:r><w:t>" + inner + "</w:t></w:r></w:p>"
+                + "</w:tc></w:tr></w:tbl><w:p/>"
+                + "</w:tc></w:tr><w:tr><w:tc>"
+                + "<w:tcPr><w:tcW w:w=\"5000\" w:type=\"dxa\"/></w:tcPr>"
+                + "<w:p><w:r><w:t>" + outer + "</w:t></w:r></w:p>"
+                + "</w:tc></w:tr></w:tbl>";
+            return "<pkg:package xmlns:pkg=\"http://schemas.microsoft.com/office/2006/xmlPackage\">"
+                + "<pkg:part pkg:name=\"/_rels/.rels\" pkg:contentType=\"application/vnd.openxmlformats-package.relationships+xml\">"
+                + "<pkg:xmlData><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                + "</Relationships></pkg:xmlData></pkg:part>"
+                + "<pkg:part pkg:name=\"/word/document.xml\" pkg:contentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\">"
+                + "<pkg:xmlData><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>"
+                + body
+                + "</w:body></w:document></pkg:xmlData></pkg:part></pkg:package>";
+        }
+
         private static Word.Table FindWordTable(Word.Document doc, string needle)
         {
             Word.Table best = null;
             int bestLen = int.MaxValue;
-            for (int i = 1; i <= doc.Tables.Count; i++)
+            WalkWordTables(doc.Tables, needle, ref best, ref bestLen, 0);
+            return best;
+        }
+
+        private static void WalkWordTables(Word.Tables tables, string needle, ref Word.Table best, ref int bestLen, int depth)
+        {
+            if (tables == null || depth > 4)
             {
-                ConsiderWordTable(doc.Tables[i], needle, ref best, ref bestLen);
-                Word.Tables nested = doc.Tables[i].Range.Tables;
-                for (int j = 1; j <= nested.Count; j++)
-                {
-                    ConsiderWordTable(nested[j], needle, ref best, ref bestLen);
-                }
+                return;
             }
 
-            return best;
+            for (int i = 1; i <= tables.Count; i++)
+            {
+                Word.Table table = tables[i];
+                string text = "";
+                try
+                {
+                    text = table.Range.Text ?? "";
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (text.IndexOf(needle, StringComparison.Ordinal) < 0)
+                {
+                    continue;
+                }
+
+                ConsiderWordTable(table, needle, ref best, ref bestLen);
+                int rows;
+                int cols;
+                try
+                {
+                    rows = table.Rows.Count;
+                    cols = table.Columns.Count;
+                }
+                catch
+                {
+                    continue;
+                }
+
+                for (int r = 1; r <= rows; r++)
+                {
+                    for (int c = 1; c <= cols; c++)
+                    {
+                        try
+                        {
+                            Word.Cell cell = table.Cell(r, c);
+                            if (cell.Tables.Count > 0)
+                            {
+                                WalkWordTables(cell.Tables, needle, ref best, ref bestLen, depth + 1);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
         }
 
         private static void ConsiderWordTable(Word.Table table, string needle, ref Word.Table best, ref int bestLen)
@@ -825,24 +996,70 @@ namespace WordDocumentRoundtripTest
 
         private static object FindLateTable(object doc, string needle)
         {
-            object tables = WdSession.ComGet(doc, "Tables");
-            int count = Convert.ToInt32(WdSession.ComGet(tables, "Count"));
             object best = null;
             int bestLen = int.MaxValue;
+            WalkLateTables(WdSession.ComGet(doc, "Tables"), needle, ref best, ref bestLen, 0);
+            return best;
+        }
+
+        private static void WalkLateTables(object tables, string needle, ref object best, ref int bestLen, int depth)
+        {
+            if (tables == null || depth > 4)
+            {
+                return;
+            }
+
+            int count = Convert.ToInt32(WdSession.ComGet(tables, "Count"));
             for (int i = 1; i <= count; i++)
             {
                 object table = WdSession.ComCall(tables, "Item", i);
-                ConsiderLateTable(table, needle, ref best, ref bestLen);
-                object range = WdSession.ComGet(table, "Range");
-                object nested = WdSession.ComGet(range, "Tables");
-                int nestedCount = Convert.ToInt32(WdSession.ComGet(nested, "Count"));
-                for (int j = 1; j <= nestedCount; j++)
+                string text;
+                try
                 {
-                    ConsiderLateTable(WdSession.ComCall(nested, "Item", j), needle, ref best, ref bestLen);
+                    text = Convert.ToString(WdSession.ComGet(WdSession.ComGet(table, "Range"), "Text")) ?? "";
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (text.IndexOf(needle, StringComparison.Ordinal) < 0)
+                {
+                    continue;
+                }
+
+                ConsiderLateTable(table, needle, ref best, ref bestLen);
+                int rows;
+                int cols;
+                try
+                {
+                    rows = Convert.ToInt32(WdSession.ComGet(WdSession.ComGet(table, "Rows"), "Count"));
+                    cols = Convert.ToInt32(WdSession.ComGet(WdSession.ComGet(table, "Columns"), "Count"));
+                }
+                catch
+                {
+                    continue;
+                }
+
+                for (int r = 1; r <= rows; r++)
+                {
+                    for (int c = 1; c <= cols; c++)
+                    {
+                        try
+                        {
+                            object cell = WdSession.ComCall(table, "Cell", r, c);
+                            object nested = WdSession.ComGet(cell, "Tables");
+                            if (Convert.ToInt32(WdSession.ComGet(nested, "Count")) > 0)
+                            {
+                                WalkLateTables(nested, needle, ref best, ref bestLen, depth + 1);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
                 }
             }
-
-            return best;
         }
 
         private static void ConsiderLateTable(object table, string needle, ref object best, ref int bestLen)
