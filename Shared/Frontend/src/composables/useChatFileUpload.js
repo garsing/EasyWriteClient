@@ -99,6 +99,29 @@ export function useChatFileUpload () {
     return items.value.some((x) => x.storageDocUuid && x.storageDocUuid === uuid)
   }
 
+  const pendingPathsByName = new Map()
+
+  function applyLocalPathByName (fileName, localPath) {
+    const path = typeof localPath === 'string' ? localPath.trim() : ''
+    const name = typeof fileName === 'string' ? fileName.trim() : ''
+    if (!path || !name) return
+    const matches = items.value.filter((x) => x.fileLabel?.name === name && !x.localPath)
+    const target = matches.length ? matches[matches.length - 1] : null
+    if (target) {
+      patchItem(target.id, { localPath: path })
+      return
+    }
+    pendingPathsByName.set(name, path)
+  }
+
+  function takePendingPath (fileName) {
+    const name = typeof fileName === 'string' ? fileName.trim() : ''
+    if (!name || !pendingPathsByName.has(name)) return ''
+    const path = pendingPathsByName.get(name)
+    pendingPathsByName.delete(name)
+    return path || ''
+  }
+
   function rememberLocalPath (uuid, localPath) {
     const path = typeof localPath === 'string' ? localPath.trim() : ''
     if (!uuid || !path) return
@@ -152,7 +175,7 @@ export function useChatFileUpload () {
       localPreviewUrl: localPreviewFromFile(file),
       progress: 3,
       fileLabel: fileLabelFrom(file.name, file.size),
-      localPath: '',
+      localPath: takePendingPath(file.name),
       errorMessage: ''
     }
     items.value = [...items.value, item]
@@ -240,6 +263,7 @@ export function useChatFileUpload () {
     startUpload,
     startUploadMany,
     startFromHostUploadedDocument,
+    applyLocalPathByName,
     remove,
     reset
   }

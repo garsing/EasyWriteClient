@@ -168,6 +168,13 @@ export const onMessage = (handler) => {
   }
 }
 
+/** 页面诊断进宿主统一日志（config.json 的 host 类别）。失败不影响拖放。 */
+export function logHostDebug (message) {
+  const text = message == null ? '' : String(message)
+  if (!text || !isWebView2()) return
+  sendMessage('debugLog', { message: text.slice(0, 500) }).catch(() => {})
+}
+
 // 组合式函数
 export const useWebViewBridge = () => {
   return {

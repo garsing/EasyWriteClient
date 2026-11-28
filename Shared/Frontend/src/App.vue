@@ -159,7 +159,7 @@ import ChatInput from './components/ChatInput.vue'
 import TodoProgressBar from './components/TodoProgressBar.vue'
 import TaskSidebar from './components/TaskSidebar.vue'
 import ConversationHistoryPopover from './components/ConversationHistoryPopover.vue'
-import { useWebViewBridge } from './composables/useWebViewBridge'
+import { useWebViewBridge, logHostDebug } from './composables/useWebViewBridge.js'
 import { useChatFileUpload } from './composables/useChatFileUpload'
 import { ToolCallAccumulator } from './utils/toolCallAccumulator'
 import { fetchChatEmptyState } from './services/chatEmptyStateApi.js'
@@ -668,9 +668,10 @@ function onChatDrop (e) {
   e.preventDefault()
   chatDragDepth = 0
   chatDragOver.value = false
-  // WebView2 的 File 没有绝对路径。拖放由宿主从本地路径上传并带回 localPath。
-  if (isWebView2) return
   const files = Array.from(e.dataTransfer?.files || []).filter(Boolean)
+  if (isWebView2) {
+    logHostDebug(`对话框拖放 files=${files.length} names=${files.map((f) => f.name).join(',')}`)
+  }
   if (files.length) {
     onInputAreaFilesDrop(files)
   }
@@ -1866,6 +1867,12 @@ onMounted(() => {
           refreshTaskList()
         }
       }
+    } else if (data.type === 'hostChatLocalPath') {
+      const payload = data.data || data
+      const fileName = payload.fileName || payload.file_name || ''
+      const localPath = payload.localPath || payload.local_path || ''
+      logHostDebug(`宿主本机路径 name=${fileName} localPath=${localPath || '(空)'}`)
+      chatFile.applyLocalPathByName(fileName, localPath)
     } else if (data.type === 'hostChatDocumentUploaded') {
       // WebView2 宿主拦截拖放后已 multipart 上传，前端从 process 继续（重复命中则跳过 process，仅 by-document）
       const payload = data.data || data
@@ -1874,6 +1881,7 @@ onMounted(() => {
       const fileSize = typeof payload.fileSize === 'number' ? payload.fileSize : payload.file_size
       const skipProcess = payload.skipProcess === true || payload.skip_process === true
       const localPath = payload.localPath || payload.local_path || ''
+      logHostDebug(`宿主上传回传 name=${fileName || ''} localPath=${localPath || '(空)'} uuid=${uuid || ''}`)
       if (uuid) {
         chatFile.startFromHostUploadedDocument(uuid, fileName, fileSize, skipProcess, localPath).then((result) => {
           if (result === 'limit') showAttachLimitHint()

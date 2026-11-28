@@ -24,7 +24,7 @@
   "App": {
     "Name": "WordAddIn1",
     "Version": "1.0.12",
-    "DebugCategories": ["timing"],
+    "DebugCategories": ["timing", "host"],
     "PreferPdfActivePrinterOnStartup": true,
     "BackendProcessTextLengthThreshold": 60000
   },

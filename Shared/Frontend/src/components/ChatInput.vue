@@ -126,6 +126,7 @@ import stopIcon from '../assets/images/stop.png'
 import { resolveFileAppIconByName, resolveOpenFileAppIcon } from '../utils/openFileAppIcon.js'
 import { syncLiveDraftInput } from '../utils/draftChatInput.js'
 import { collectClipboardFiles } from '../utils/clipboardChatImages.js'
+import { logHostDebug } from '../composables/useWebViewBridge.js'
 import { isImageFileName, loadKbImageThumbUrl } from '../utils/kbImageThumb.js'
 import ImageLightbox from './ImageLightbox.vue'
 import LoopConfirmBar from './LoopConfirmBar.vue'
@@ -314,9 +315,10 @@ function onFileDropCapture (e) {
   if (!dataTransferHasFiles(e.dataTransfer)) return
   e.preventDefault()
   e.stopPropagation()
-  // WebView2 里 File 没有绝对路径，交给宿主从本地路径上传。
-  if (window.chrome && window.chrome.webview) return
   const files = Array.from(e.dataTransfer?.files || []).filter(Boolean)
+  if (window.chrome && window.chrome.webview) {
+    logHostDebug(`ChatInput 拖放 files=${files.length} names=${files.map((f) => f.name).filter(Boolean).join(',')}`)
+  }
   if (files.length) {
     emit('dropped-files', files)
   }

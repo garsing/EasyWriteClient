@@ -62,8 +62,7 @@ namespace EasyWriteClient.Desktop
             _webView = new WebView2
             {
                 Dock = DockStyle.Fill,
-                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0),
-                AllowExternalDrop = false
+                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0)
             };
             AllowDrop = true;
             DragEnter += OnWebViewFileDragEnter;
@@ -428,22 +427,25 @@ namespace EasyWriteClient.Desktop
                         && downloadUri != null
                         && downloadUri.IsFile;
 
+                    Log("DownloadStarting uri=" + (dlUri ?? "(null)") + " isLocalFile=" + isLocalFile);
+
                     if (isLocalFile)
                     {
                         string dropPath = downloadUri.LocalPath;
                         if (!string.IsNullOrEmpty(dropPath) && File.Exists(dropPath))
                         {
-                            Log("DownloadStarting 宿主上传: " + dropPath);
-                            string p = dropPath;
-                            Task.Run(async () =>
-                            {
-                                await HostUploadDroppedChatFileAsync(p).ConfigureAwait(false);
-                            });
+                            Log("DownloadStarting 记下本机路径: " + dropPath);
+                            PostDroppedLocalPath(dropPath);
+                        }
+                        else
+                        {
+                            Log("DownloadStarting 本地路径无效: " + dropPath);
                         }
                     }
 
                     if (string.IsNullOrEmpty(dlUri) || isLocalFile)
                     {
+                        Log("DownloadStarting 取消默认下载");
                         args.Handled = true;
                         args.Cancel = true;
                     }
@@ -458,6 +460,7 @@ namespace EasyWriteClient.Desktop
             {
                 try
                 {
+                    Log("NewWindowRequested uri=" + (args.Uri ?? "(null)"));
                     if (string.IsNullOrEmpty(args.Uri))
                     {
                         return;
@@ -476,12 +479,8 @@ namespace EasyWriteClient.Desktop
                         return;
                     }
 
-                    Log("NewWindowRequested 宿主上传: " + localPath);
-                    string pathToUpload = localPath;
-                    Task.Run(async () =>
-                    {
-                        await HostUploadDroppedChatFileAsync(pathToUpload).ConfigureAwait(false);
-                    });
+                    Log("NewWindowRequested 记下本机路径: " + localPath);
+                    PostDroppedLocalPath(localPath);
                 }
                 catch (Exception ex)
                 {
@@ -498,7 +497,9 @@ namespace EasyWriteClient.Desktop
 
             // 先加载前端；勿在启动时 new Word
             const string url = "http://appassets.local/index.html?host=desktop";
-            Log("Navigate " + url);
+            Log("Navigate " + url
+                + " AllowExternalDrop=" + _webView.AllowExternalDrop
+                + " surfaceAllowDrop=" + AllowDrop);
             core.Navigate(url);
 
             // 强制一次尺寸刷新（部分机器上 WebView2 初始化后需 resize 才绘制）
@@ -758,6 +759,38 @@ namespace EasyWriteClient.Desktop
             _bridge.RegisterHandler("compactUiBusy", HandleCompactUiBusyAsync);
             _bridge.RegisterHandler("readClipboardImage", _ =>
                 Task.FromResult(HandleReadClipboardForChat()));
+            _bridge.RegisterHandler("debugLog", data =>
+            {
+                string message = ReadDebugLogMessage(data);
+                if (!string.IsNullOrEmpty(message))
+                {
+                    EasyWriteDiagnostics.Log(DebugCategory.Host, "[vue] " + message);
+                }
+
+                return Task.FromResult<object>(new { success = true });
+            });
+        }
+
+        private static string ReadDebugLogMessage(object data)
+        {
+            if (data is JObject jo)
+            {
+                return jo.Value<string>("message") ?? jo.Value<string>("text");
+            }
+
+            if (data == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return JToken.FromObject(data).Value<string>("message");
+            }
+            catch
+            {
+                return data.ToString();
+            }
         }
 
         private object HandleReadClipboardForChat()
@@ -807,9 +840,52 @@ namespace EasyWriteClient.Desktop
             return ClipboardChatImageHelper.TryRead();
         }
 
+        private void PostDroppedLocalPath(string localPath)
+        {
+            if (string.IsNullOrEmpty(localPath) || IsDisposed)
+            {
+                return;
+            }
+
+            string fileName = Path.GetFileName(localPath);
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    try
+                    {
+                        if (IsDisposed || _bridge == null)
+                        {
+                            return;
+                        }
+
+                        EasyWriteDiagnostics.Log(
+                            DebugCategory.Host,
+                            "[DesktopChatSurface] 下发本机路径 name=" + fileName + " path=" + localPath);
+                        _bridge.SendToJavaScript("hostChatLocalPath", new
+                        {
+                            fileName,
+                            localPath
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        EasyWriteDiagnostics.Log(DebugCategory.Host, "[DesktopChatSurface] 下发本机路径失败: " + ex.Message);
+                    }
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                /* 已释放 */
+            }
+        }
+
         private void OnWebViewFileDragEnter(object sender, DragEventArgs e)
         {
             e.Effect = HasFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+            EasyWriteDiagnostics.Log(
+                DebugCategory.Host,
+                "[DesktopChatSurface] DragEnter effect=" + e.Effect + " formats=" + DescribeDragFormats(e));
         }
 
         private void OnWebViewFileDragOver(object sender, DragEventArgs e)
@@ -820,6 +896,10 @@ namespace EasyWriteClient.Desktop
         private void OnWebViewFileDragDrop(object sender, DragEventArgs e)
         {
             string[] paths = ReadDroppedFilePaths(e);
+            EasyWriteDiagnostics.Log(
+                DebugCategory.Host,
+                "[DesktopChatSurface] DragDrop count=" + (paths == null ? 0 : paths.Length)
+                + " formats=" + DescribeDragFormats(e));
             if (paths == null)
             {
                 return;
@@ -834,6 +914,24 @@ namespace EasyWriteClient.Desktop
 
                 string uploadPath = path;
                 _ = HostUploadDroppedChatFileAsync(uploadPath);
+            }
+        }
+
+        private static string DescribeDragFormats(DragEventArgs e)
+        {
+            if (e?.Data == null)
+            {
+                return "(no data)";
+            }
+
+            try
+            {
+                string[] formats = e.Data.GetFormats();
+                return formats == null || formats.Length == 0 ? "(none)" : string.Join(",", formats);
+            }
+            catch (Exception ex)
+            {
+                return "error:" + ex.Message;
             }
         }
 
@@ -859,11 +957,13 @@ namespace EasyWriteClient.Desktop
                 return;
             }
 
+            EasyWriteDiagnostics.Log(DebugCategory.Host, "[DesktopChatSurface] 宿主上传开始: " + localPath);
             lock (_hostDropUploadLock)
             {
                 if (string.Equals(localPath, _lastHostDropUploadPath, StringComparison.OrdinalIgnoreCase) &&
                     (DateTime.UtcNow - _lastHostDropUploadUtc).TotalSeconds < 2.5)
                 {
+                    EasyWriteDiagnostics.Log(DebugCategory.Host, "[DesktopChatSurface] 宿主上传去重跳过: " + localPath);
                     return;
                 }
 
@@ -916,6 +1016,10 @@ namespace EasyWriteClient.Desktop
 
                         if (finalResult.Success && !string.IsNullOrEmpty(finalResult.StorageDocUuid))
                         {
+                            EasyWriteDiagnostics.Log(
+                                DebugCategory.Host,
+                                "[DesktopChatSurface] 宿主上传成功 uuid=" + finalResult.StorageDocUuid
+                                + " name=" + fileName);
                             _bridge.SendToJavaScript("hostChatDocumentUploaded", new
                             {
                                 storageDocUuid = finalResult.StorageDocUuid,
@@ -927,6 +1031,10 @@ namespace EasyWriteClient.Desktop
                         }
                         else
                         {
+                            EasyWriteDiagnostics.Log(
+                                DebugCategory.Host,
+                                "[DesktopChatSurface] 宿主上传失败: "
+                                + (string.IsNullOrEmpty(finalResult.Message) ? "上传失败" : finalResult.Message));
                             _bridge.SendToJavaScript("hostFileDropError", new
                             {
                                 message = string.IsNullOrEmpty(finalResult.Message) ? "上传失败" : finalResult.Message
