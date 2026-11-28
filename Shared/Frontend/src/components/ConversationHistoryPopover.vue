@@ -50,11 +50,11 @@
       @mousedown.stop
     >
       <button type="button" class="history-ctx-item" @click="startRename">
-        <img :src="renameEditIcon" alt="" class="history-rename-icon" aria-hidden="true" />
+        <img :src="renameMenuIcon" alt="" class="history-rename-icon" aria-hidden="true" />
         重命名
       </button>
       <button type="button" class="history-ctx-item" @click="copyConversationId">
-        <span class="history-rename-icon" aria-hidden="true"></span>
+        <img :src="copySessionIdIcon" alt="" class="history-rename-icon" aria-hidden="true" />
         复制会话ID
       </button>
       <div class="history-ctx-sep" aria-hidden="true"></div>
@@ -88,7 +88,8 @@
 <script setup>
 import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { formatRelativeTime, prepareRenameTitle } from '../services/conversationsApi.js'
-import renameEditIcon from '../assets/images/rename-edit.png'
+import renameMenuIcon from '../assets/images/rename-menu.png'
+import copySessionIdIcon from '../assets/images/copy-session-id.png'
 import deleteTaskIcon from '../assets/images/delete-task.png'
 import loadingIcon from '../assets/images/loading-spin.png'
 

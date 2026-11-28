@@ -248,11 +248,11 @@
       @mousedown.stop
     >
       <button type="button" class="open-file-ctx-item task-rename-item" @click="startTaskRename">
-        <img :src="renameEditIcon" alt="" class="task-rename-icon" aria-hidden="true" />
+        <img :src="renameMenuIcon" alt="" class="task-rename-icon" aria-hidden="true" />
         重命名
       </button>
       <button type="button" class="open-file-ctx-item task-rename-item" @click="copyConversationId">
-        <span class="task-rename-icon" aria-hidden="true"></span>
+        <img :src="copySessionIdIcon" alt="" class="task-rename-icon" aria-hidden="true" />
         复制会话ID
       </button>
       <div class="task-rename-sep" aria-hidden="true"></div>
@@ -387,7 +387,8 @@ import knowledgeBaseIcon from '../assets/images/knowledge_base.png'
 import sidebarToggleIcon from '../assets/images/sidebar-toggle.png'
 import userIcon from '../assets/images/avatar.png'
 import refreshIcon from '../assets/images/refresh.png'
-import renameEditIcon from '../assets/images/rename-edit.png'
+import renameMenuIcon from '../assets/images/rename-menu.png'
+import copySessionIdIcon from '../assets/images/copy-session-id.png'
 import deleteTaskIcon from '../assets/images/delete-task.png'
 import loadingIcon from '../assets/images/loading-spin.png'
 import { openFileSelectionKey } from '../utils/selectedOpenFiles.js'
