@@ -739,7 +739,8 @@ namespace EasyWriteClient.Desktop
                                 storageDocUuid = finalResult.StorageDocUuid,
                                 fileName,
                                 fileSize,
-                                skipProcess = finalResult.SkipProcess
+                                skipProcess = finalResult.SkipProcess,
+                                localPath = localPath ?? ""
                             });
                         }
                         else

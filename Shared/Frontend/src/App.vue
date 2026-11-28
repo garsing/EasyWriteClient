@@ -1855,8 +1855,9 @@ onMounted(() => {
       const fileName = payload.fileName || payload.file_name
       const fileSize = typeof payload.fileSize === 'number' ? payload.fileSize : payload.file_size
       const skipProcess = payload.skipProcess === true || payload.skip_process === true
+      const localPath = payload.localPath || payload.local_path || ''
       if (uuid) {
-        chatFile.startFromHostUploadedDocument(uuid, fileName, fileSize, skipProcess).then((result) => {
+        chatFile.startFromHostUploadedDocument(uuid, fileName, fileSize, skipProcess, localPath).then((result) => {
           if (result === 'limit') showAttachLimitHint()
         })
       }

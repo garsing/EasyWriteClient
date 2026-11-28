@@ -99,6 +99,15 @@ export function useChatFileUpload () {
     return items.value.some((x) => x.storageDocUuid && x.storageDocUuid === uuid)
   }
 
+  function rememberLocalPath (uuid, localPath) {
+    const path = typeof localPath === 'string' ? localPath.trim() : ''
+    if (!uuid || !path) return
+    const existing = items.value.find((x) => x.storageDocUuid === uuid)
+    if (existing && !existing.localPath) {
+      patchItem(existing.id, { localPath: path })
+    }
+  }
+
   async function runProcessPipeline (id, uuid) {
     patchItem(id, { phase: 'processing', storageDocUuid: uuid, progress: 8 })
     const ws = await createDocumentProcessWebSocket(
@@ -143,6 +152,7 @@ export function useChatFileUpload () {
       localPreviewUrl: localPreviewFromFile(file),
       progress: 3,
       fileLabel: fileLabelFrom(file.name, file.size),
+      localPath: '',
       errorMessage: ''
     }
     items.value = [...items.value, item]
@@ -190,14 +200,19 @@ export function useChatFileUpload () {
     return hitLimit ? 'limit' : 'ok'
   }
 
-  async function startFromHostUploadedDocument (uuid, displayName, fileSizeBytes, skipProcess = false) {
+  async function startFromHostUploadedDocument (uuid, displayName, fileSizeBytes, skipProcess = false, localPath = '') {
     if (!uuid) return 'ok'
-    if (hasUuid(uuid)) return 'dup'
+    const path = typeof localPath === 'string' ? localPath.trim() : ''
+    if (hasUuid(uuid)) {
+      rememberLocalPath(uuid, path)
+      return 'dup'
+    }
     if (items.value.length >= MAX_CHAT_ATTACHMENTS) return 'limit'
     const item = {
       id: makeId(),
       phase: 'processing',
       storageDocUuid: uuid,
+      localPath: path,
       progress: 5,
       fileLabel: fileLabelFrom(displayName, fileSizeBytes),
       errorMessage: ''

@@ -4,9 +4,12 @@ export const CHAT_ATTACHMENTS_MARKER = '【对话附件】'
 export function buildChatAttachmentsAppendix (items) {
   const ready = (items || []).filter((x) => x.phase === 'ready' && x.storageDocUuid)
   if (!ready.length) return ''
-  const lines = ready.map((x) =>
-    `storage_doc_uuid=${x.storageDocUuid}\nfile_name=${x.fileLabel?.name || '文件'}`
-  )
+  const lines = ready.map((x) => {
+    let block = `storage_doc_uuid=${x.storageDocUuid}\nfile_name=${x.fileLabel?.name || '文件'}`
+    const path = typeof x.localPath === 'string' ? x.localPath.trim() : ''
+    if (path) block += `\nlocal_path=${path}`
+    return block
+  })
   return `\n\n${CHAT_ATTACHMENTS_MARKER}\n` + lines.join('\n')
 }
 
@@ -61,6 +64,8 @@ export function snapshotAttachments (items) {
       if (x.knowledgeBaseUuid) {
         out.knowledge_base_uuid = x.knowledgeBaseUuid
       }
+      const path = typeof x.localPath === 'string' ? x.localPath.trim() : ''
+      if (path) out.local_path = path
       return out
     })
 }
