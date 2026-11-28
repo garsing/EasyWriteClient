@@ -62,8 +62,13 @@ namespace EasyWriteClient.Desktop
             _webView = new WebView2
             {
                 Dock = DockStyle.Fill,
-                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0)
+                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0),
+                AllowExternalDrop = false
             };
+            AllowDrop = true;
+            DragEnter += OnWebViewFileDragEnter;
+            DragOver += OnWebViewFileDragOver;
+            DragDrop += OnWebViewFileDragDrop;
             Controls.Add(_webView);
             UserService.Instance.OnUserLoggedIn += OnUserLoggedIn;
             UserService.Instance.OnUserLoggedOut += OnUserLoggedOut;
@@ -800,6 +805,51 @@ namespace EasyWriteClient.Desktop
             }
 
             return ClipboardChatImageHelper.TryRead();
+        }
+
+        private void OnWebViewFileDragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = HasFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        private void OnWebViewFileDragOver(object sender, DragEventArgs e)
+        {
+            e.Effect = HasFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        private void OnWebViewFileDragDrop(object sender, DragEventArgs e)
+        {
+            string[] paths = ReadDroppedFilePaths(e);
+            if (paths == null)
+            {
+                return;
+            }
+
+            foreach (string path in paths)
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                {
+                    continue;
+                }
+
+                string uploadPath = path;
+                _ = HostUploadDroppedChatFileAsync(uploadPath);
+            }
+        }
+
+        private static bool HasFileDrop(DragEventArgs e)
+        {
+            return e?.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop);
+        }
+
+        private static string[] ReadDroppedFilePaths(DragEventArgs e)
+        {
+            if (!HasFileDrop(e))
+            {
+                return null;
+            }
+
+            return e.Data.GetData(DataFormats.FileDrop) as string[];
         }
 
         private async Task HostUploadDroppedChatFileAsync(string localPath)
