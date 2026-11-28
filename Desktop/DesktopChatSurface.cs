@@ -26,6 +26,7 @@ namespace EasyWriteClient.Desktop
         private const string ApiKey = "sk-2e2929af6bde429990eef75c39e6afd7";
 
         private WebView2 _webView;
+        private DesktopFileDrop _fileDrop;
         private WebView2Bridge _bridge;
         private ToolOutputBridge _toolOutput;
         private McpClient _mcpClient;
@@ -62,7 +63,8 @@ namespace EasyWriteClient.Desktop
             _webView = new WebView2
             {
                 Dock = DockStyle.Fill,
-                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0)
+                DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xF0, 0xF0, 0xF0),
+                AllowExternalDrop = false
             };
             AllowDrop = true;
             DragEnter += OnWebViewFileDragEnter;
@@ -106,6 +108,8 @@ namespace EasyWriteClient.Desktop
                 }
                 _toolOutput?.Dispose();
                 _toolOutput = null;
+                _fileDrop?.Detach();
+                _fileDrop = null;
                 _wsHub?.Dispose();
                 _wsHub = null;
                 if (ReferenceEquals(HostCallbacks.WordApplicationResolved, (Action<object>)OnWordApplicationResolved))
@@ -342,6 +346,7 @@ namespace EasyWriteClient.Desktop
                 Log("NavigationCompleted success=" + e.IsSuccess
                     + " status=" + e.WebErrorStatus
                     + " url=" + core.Source);
+                AttachDesktopFileDrop();
                 navTcs.TrySetResult(e.IsSuccess);
             };
 
@@ -564,6 +569,7 @@ namespace EasyWriteClient.Desktop
             }
 
             _webReady = true;
+            AttachDesktopFileDrop();
 
             try
             {
@@ -838,6 +844,24 @@ namespace EasyWriteClient.Desktop
             }
 
             return ClipboardChatImageHelper.TryRead();
+        }
+
+        private void AttachDesktopFileDrop()
+        {
+            if (_webView == null || !_webView.IsHandleCreated)
+            {
+                return;
+            }
+
+            if (_fileDrop == null)
+            {
+                _fileDrop = new DesktopFileDrop(path =>
+                {
+                    _ = HostUploadDroppedChatFileAsync(path);
+                });
+            }
+
+            _fileDrop.Attach(_webView.Handle);
         }
 
         private void PostDroppedLocalPath(string localPath)
