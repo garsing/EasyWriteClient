@@ -251,6 +251,10 @@
         <img :src="renameEditIcon" alt="" class="task-rename-icon" aria-hidden="true" />
         重命名
       </button>
+      <button type="button" class="open-file-ctx-item task-rename-item" @click="copyConversationId">
+        <span class="task-rename-icon" aria-hidden="true"></span>
+        复制会话ID
+      </button>
       <div class="task-rename-sep" aria-hidden="true"></div>
       <button type="button" class="open-file-ctx-item task-rename-item task-delete-item" @click="openTaskDeleteConfirm">
         <span
@@ -660,8 +664,8 @@ function openTaskContextMenu (event, item) {
   closeFileContextMenu()
   closeCreateMenu()
   closeDeleteConfirm()
-  const menuW = 96
-  const menuH = 88
+  const menuW = 160
+  const menuH = 128
   let left = event.clientX
   let top = event.clientY
   if (left + menuW > window.innerWidth - 8) {
@@ -1167,6 +1171,26 @@ function fallbackCopyText (text) {
     document.execCommand('copy')
   } finally {
     document.body.removeChild(ta)
+  }
+}
+
+async function copyConversationId () {
+  const id = taskMenu.value.id
+  closeTaskMenu()
+  if (id == null || id === '') return
+  const text = String(id)
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+    } else {
+      fallbackCopyText(text)
+    }
+  } catch (e) {
+    try {
+      fallbackCopyText(text)
+    } catch (err) {
+      console.warn('[TaskSidebar] 复制会话ID失败:', err?.message || e)
+    }
   }
 }
 

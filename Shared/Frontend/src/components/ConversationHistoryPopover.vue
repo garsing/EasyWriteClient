@@ -53,6 +53,10 @@
         <img :src="renameEditIcon" alt="" class="history-rename-icon" aria-hidden="true" />
         重命名
       </button>
+      <button type="button" class="history-ctx-item" @click="copyConversationId">
+        <span class="history-rename-icon" aria-hidden="true"></span>
+        复制会话ID
+      </button>
       <div class="history-ctx-sep" aria-hidden="true"></div>
       <button type="button" class="history-ctx-item history-delete-item" @click="openDeleteConfirm">
         <span
@@ -178,8 +182,8 @@ function onItemClick (item) {
 function openMenu (event, item) {
   if (item?.isDraft) return
   closeDeleteConfirm()
-  const menuW = 96
-  const menuH = 88
+  const menuW = 160
+  const menuH = 128
   let left = event.clientX
   let top = event.clientY
   if (left + menuW > window.innerWidth - 8) {
@@ -194,6 +198,41 @@ function openMenu (event, item) {
     left,
     id: item.id,
     title: item.title || ''
+  }
+}
+
+function fallbackCopyText (text) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.setAttribute('readonly', '')
+  ta.style.position = 'fixed'
+  ta.style.left = '-9999px'
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    document.execCommand('copy')
+  } finally {
+    document.body.removeChild(ta)
+  }
+}
+
+async function copyConversationId () {
+  const id = menu.value.id
+  closeMenu()
+  if (id == null || id === '') return
+  const text = String(id)
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+    } else {
+      fallbackCopyText(text)
+    }
+  } catch (e) {
+    try {
+      fallbackCopyText(text)
+    } catch (err) {
+      console.warn('[ConversationHistoryPopover] 复制会话ID失败:', err?.message || e)
+    }
   }
 }
 
