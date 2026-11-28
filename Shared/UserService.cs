@@ -745,7 +745,13 @@ namespace WordAddIn1
         {
             try
             {
-                string root = WorkspaceRootEffective;
+                UserService user = Instance;
+                if (user == null)
+                {
+                    return;
+                }
+
+                string root = user.WorkspaceRootEffective;
                 if (string.IsNullOrWhiteSpace(root))
                 {
                     return;

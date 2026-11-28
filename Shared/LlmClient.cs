@@ -370,9 +370,11 @@ namespace WordAddIn1
 
                         if (response.Headers.TryGetValues("X-Session-Dir", out var sessionDirValues))
                         {
-                            ConversationContext.RememberSessionDir(
-                                responseConversationId,
-                                sessionDirValues.FirstOrDefault());
+                            string encoded = sessionDirValues.FirstOrDefault();
+                            string sessionDir = string.IsNullOrEmpty(encoded)
+                                ? null
+                                : Uri.UnescapeDataString(encoded);
+                            ConversationContext.RememberSessionDir(responseConversationId, sessionDir);
                         }
 
                         // 创建一个变量来保存结果，确保即使抛出异常也能返回对话ID
