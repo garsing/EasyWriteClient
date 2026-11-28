@@ -1867,6 +1867,19 @@ onMounted(() => {
           refreshTaskList()
         }
       }
+    } else if (data.type === 'hostChatDragHint') {
+      const payload = data.data || data
+      if (!payload || payload.active !== true) {
+        chatDragDepth = 0
+        chatDragOver.value = false
+      } else {
+        const scale = window.devicePixelRatio || 1
+        const x = Number(payload.x || 0) / scale
+        const y = Number(payload.y || 0) / scale
+        const el = document.querySelector('.chat-container')
+        const rect = el ? el.getBoundingClientRect() : null
+        chatDragOver.value = !!(rect && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom)
+      }
     } else if (data.type === 'hostChatLocalPath') {
       const payload = data.data || data
       const fileName = payload.fileName || payload.file_name || ''

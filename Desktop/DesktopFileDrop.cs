@@ -18,11 +18,14 @@ namespace EasyWriteClient.Desktop
         private const uint DropEffectCopy = 1;
 
         private readonly Action<string> _onFile;
+        private readonly Action<bool, int, int> _onHover;
         private readonly List<IntPtr> _registered = new List<IntPtr>();
+        private bool _fileDrag;
 
-        public DesktopFileDrop(Action<string> onFile)
+        public DesktopFileDrop(Action<string> onFile, Action<bool, int, int> onHover)
         {
             _onFile = onFile ?? (_ => { });
+            _onHover = onHover ?? ((_, __, ___) => { });
         }
 
         public void Attach(IntPtr root)
@@ -81,24 +84,47 @@ namespace EasyWriteClient.Desktop
 
         public int DragEnter(IntPtr pDataObj, uint grfKeyState, POINTL pt, ref uint pdwEffect)
         {
-            pdwEffect = HasFileDrop(pDataObj) ? DropEffectCopy : 0;
+            _fileDrag = HasFileDrop(pDataObj);
+            pdwEffect = _fileDrag ? DropEffectCopy : 0;
+            if (_fileDrag)
+            {
+                _onHover(true, pt.x, pt.y);
+            }
+
             return 0;
         }
 
         public int DragOver(uint grfKeyState, POINTL pt, ref uint pdwEffect)
         {
-            pdwEffect = DropEffectCopy;
+            pdwEffect = _fileDrag ? DropEffectCopy : 0;
+            if (_fileDrag)
+            {
+                _onHover(true, pt.x, pt.y);
+            }
+
             return 0;
         }
 
         public int DragLeave()
         {
+            if (_fileDrag)
+            {
+                _onHover(false, 0, 0);
+            }
+
+            _fileDrag = false;
             return 0;
         }
 
         public int Drop(IntPtr pDataObj, uint grfKeyState, POINTL pt, ref uint pdwEffect)
         {
             pdwEffect = DropEffectCopy;
+            if (_fileDrag)
+            {
+                _onHover(false, 0, 0);
+            }
+
+            _fileDrag = false;
             string[] paths = ReadFilePaths(pDataObj);
             EasyWriteDiagnostics.Log(
                 DebugCategory.Host,

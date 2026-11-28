@@ -53,6 +53,8 @@ namespace EasyWriteClient.Desktop
         private readonly SynchronizationContext _uiSync;
         private readonly object _hostDropUploadLock = new object();
         private string _lastHostDropUploadPath;
+        private int _dragHintTick;
+        private bool _dragHintActive;
         private DateTime _lastHostDropUploadUtc;
         private CancellationTokenSource _stopWatchdogCts;
 
@@ -855,13 +857,78 @@ namespace EasyWriteClient.Desktop
 
             if (_fileDrop == null)
             {
-                _fileDrop = new DesktopFileDrop(path =>
-                {
-                    _ = HostUploadDroppedChatFileAsync(path);
-                });
+                _fileDrop = new DesktopFileDrop(
+                    path =>
+                    {
+                        _ = HostUploadDroppedChatFileAsync(path);
+                    },
+                    NotifyFileDragHint);
             }
 
             _fileDrop.Attach(_webView.Handle);
+        }
+
+        private void NotifyFileDragHint(bool active, int screenX, int screenY)
+        {
+            if (IsDisposed || _webView == null || _bridge == null)
+            {
+                return;
+            }
+
+            if (!active)
+            {
+                if (!_dragHintActive)
+                {
+                    return;
+                }
+
+                _dragHintActive = false;
+                PostFileDragHint(false, 0, 0);
+                return;
+            }
+
+            int now = Environment.TickCount;
+            if (_dragHintActive && unchecked(now - _dragHintTick) < 40)
+            {
+                return;
+            }
+
+            _dragHintTick = now;
+            _dragHintActive = true;
+            System.Drawing.Point client = _webView.PointToClient(new System.Drawing.Point(screenX, screenY));
+            PostFileDragHint(true, client.X, client.Y);
+        }
+
+        private void PostFileDragHint(bool active, int x, int y)
+        {
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    try
+                    {
+                        if (IsDisposed || _bridge == null)
+                        {
+                            return;
+                        }
+
+                        _bridge.SendToJavaScript("hostChatDragHint", new
+                        {
+                            active,
+                            x,
+                            y
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        EasyWriteDiagnostics.Log(DebugCategory.Host, "[DesktopChatSurface] 拖放蒙版: " + ex.Message);
+                    }
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                /* 已释放 */
+            }
         }
 
         private void PostDroppedLocalPath(string localPath)
