@@ -668,6 +668,8 @@ function onChatDrop (e) {
   e.preventDefault()
   chatDragDepth = 0
   chatDragOver.value = false
+  // WebView2 的 File 没有绝对路径。拖放由宿主从本地路径上传并带回 localPath。
+  if (isWebView2) return
   const files = Array.from(e.dataTransfer?.files || []).filter(Boolean)
   if (files.length) {
     onInputAreaFilesDrop(files)
@@ -713,6 +715,22 @@ function insertTextIntoChatInput (text) {
 /** 对话框粘贴：JS clipboard 优先；WebView2 读不到时问宿主（截图 / 资源管理器复制文件） */
 async function onChatPaste (e) {
   const files = collectClipboardFiles(e.clipboardData)
+  if (files.length && isWebView2) {
+    e.preventDefault()
+    e.stopPropagation()
+    const res = await readClipboardFromHost()
+    if (res && res.kind === 'files') {
+      if (res.limitHit === true || res.limitHit === 1) showAttachLimitHint()
+      return
+    }
+    const hostFile = fileFromHostClipboardPayload(res)
+    if (hostFile) {
+      onInputAreaFilesDrop([hostFile])
+      return
+    }
+    onInputAreaFilesDrop(files)
+    return
+  }
   if (files.length) {
     e.preventDefault()
     e.stopPropagation()

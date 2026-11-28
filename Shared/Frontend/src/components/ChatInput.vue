@@ -314,6 +314,8 @@ function onFileDropCapture (e) {
   if (!dataTransferHasFiles(e.dataTransfer)) return
   e.preventDefault()
   e.stopPropagation()
+  // WebView2 里 File 没有绝对路径，交给宿主从本地路径上传。
+  if (window.chrome && window.chrome.webview) return
   const files = Array.from(e.dataTransfer?.files || []).filter(Boolean)
   if (files.length) {
     emit('dropped-files', files)

@@ -350,7 +350,139 @@ namespace EasyWriteClient.Desktop
   window.addEventListener('unhandledrejection', function(e){
     console.error('[EasyWrite] unhandledrejection', e.reason);
   });
+  function dtHasFilePayload(dt) {
+    if (!dt) return false;
+    try {
+      if (dt.files && dt.files.length > 0) return true;
+      if (dt.items && dt.items.length) {
+        for (var i = 0; i < dt.items.length; i++) {
+          if (dt.items[i].kind === 'file') return true;
+        }
+      }
+      if (!dt.types) return false;
+      for (var j = 0; j < dt.types.length; j++) {
+        var t = String(dt.types[j]).toLowerCase();
+        if (t === 'files' || t.indexOf('file') !== -1) return true;
+      }
+    } catch (e) { }
+    return false;
+  }
+  function onOver(e) {
+    if (!dtHasFilePayload(e.dataTransfer)) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch (x) {}
+  }
+  function onDrop(e) {
+    if (!dtHasFilePayload(e.dataTransfer)) return;
+    e.preventDefault();
+  }
+  window.addEventListener('dragenter', onOver, true);
+  window.addEventListener('dragover', onOver, true);
+  window.addEventListener('drop', onDrop, true);
 })();").ConfigureAwait(true);
+
+            core.NavigationStarting += (_, args) =>
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(args.Uri))
+                    {
+                        return;
+                    }
+
+                    if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var navUri) &&
+                        string.Equals(navUri.Scheme, "file", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Log("取消 file: 导航（拖放）: " + args.Uri);
+                        args.Cancel = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("NavigationStarting: " + ex.Message);
+                }
+            };
+
+            core.DownloadStarting += (_, args) =>
+            {
+                try
+                {
+                    string dlUri = null;
+                    try
+                    {
+                        dlUri = args.DownloadOperation?.Uri;
+                    }
+                    catch
+                    {
+                        /* 部分版本 API 差异 */
+                    }
+
+                    Uri downloadUri = null;
+                    bool isLocalFile = !string.IsNullOrEmpty(dlUri)
+                        && Uri.TryCreate(dlUri, UriKind.Absolute, out downloadUri)
+                        && downloadUri != null
+                        && downloadUri.IsFile;
+
+                    if (isLocalFile)
+                    {
+                        string dropPath = downloadUri.LocalPath;
+                        if (!string.IsNullOrEmpty(dropPath) && File.Exists(dropPath))
+                        {
+                            Log("DownloadStarting 宿主上传: " + dropPath);
+                            string p = dropPath;
+                            Task.Run(async () =>
+                            {
+                                await HostUploadDroppedChatFileAsync(p).ConfigureAwait(false);
+                            });
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(dlUri) || isLocalFile)
+                    {
+                        args.Handled = true;
+                        args.Cancel = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("DownloadStarting: " + ex.Message);
+                }
+            };
+
+            core.NewWindowRequested += (_, args) =>
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(args.Uri))
+                    {
+                        return;
+                    }
+
+                    if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var navUri) || !navUri.IsFile)
+                    {
+                        return;
+                    }
+
+                    args.Handled = true;
+                    string localPath = navUri.LocalPath;
+                    if (string.IsNullOrEmpty(localPath) || !File.Exists(localPath))
+                    {
+                        Log("NewWindowRequested 路径无效: " + localPath);
+                        return;
+                    }
+
+                    Log("NewWindowRequested 宿主上传: " + localPath);
+                    string pathToUpload = localPath;
+                    Task.Run(async () =>
+                    {
+                        await HostUploadDroppedChatFileAsync(pathToUpload).ConfigureAwait(false);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Log("NewWindowRequested: " + ex.Message);
+                }
+            };
 
             _bridge = new WebView2Bridge(_webView);
             _toolOutput?.Dispose();
