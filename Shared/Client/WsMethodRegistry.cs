@@ -162,7 +162,10 @@ namespace WordAddIn1
             });
         }
 
-        public async Task<ToolResult> InvokeRawAsync(string method, Dictionary<string, object> parameters)
+        public async Task<ToolResult> InvokeRawAsync(
+            string method,
+            Dictionary<string, object> parameters,
+            string channelOccupyRole = null)
         {
             if (string.IsNullOrWhiteSpace(method))
             {
@@ -211,6 +214,12 @@ namespace WordAddIn1
             }
 
             var args = parameters ?? new Dictionary<string, object>();
+            ChannelOccupyDecision occupy = ChannelOccupyGate.BeforeExecute(toolName, channelOccupyRole, args);
+            if (occupy != null && occupy.Blocked)
+            {
+                return occupy.Result;
+            }
+
             bool operateDance = ForegroundDanceTriggers.Classify(toolName, args)
                 == ForegroundDanceKind.Operate;
 
@@ -254,6 +263,7 @@ namespace WordAddIn1
                     return new ToolResult { Success = false, Error = "cancelled by user" };
                 }
 
+                ChannelOccupyGate.Attach(result, occupy);
                 return result;
             }
             finally

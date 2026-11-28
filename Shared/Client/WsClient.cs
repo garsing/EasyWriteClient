@@ -605,8 +605,9 @@ namespace WordAddIn1
                     return;
                 }
 
+                string channelOccupyRole = TryGetChannelOccupyRole(msg);
                 ToolResult toolResult = await RunInvokeOnAffinityAsync(method, () =>
-                    _registry.InvokeRawAsync(method, parameters));
+                    _registry.InvokeRawAsync(method, parameters, channelOccupyRole));
 
                 if (ShouldCancelInvoke(requestId))
                 {
@@ -615,12 +616,18 @@ namespace WordAddIn1
                 }
 
                 bool ok = toolResult.Success;
-                string resultText = _json.Serialize(new
+                var resultPayload = new Dictionary<string, object>
                 {
-                    success = toolResult.Success,
-                    message = toolResult.Success ? "工具执行成功" : toolResult.Error,
-                    data = toolResult.Data
-                });
+                    ["success"] = toolResult.Success,
+                    ["message"] = toolResult.Success ? "工具执行成功" : toolResult.Error,
+                    ["data"] = toolResult.Data
+                };
+                if (toolResult.Contract != null)
+                {
+                    resultPayload["contract"] = toolResult.Contract;
+                }
+
+                string resultText = _json.Serialize(resultPayload);
                 string errorText = null;
                 if (!ok)
                 {
@@ -707,6 +714,29 @@ namespace WordAddIn1
                 }
             }));
             return tcs.Task;
+        }
+
+        private static string TryGetChannelOccupyRole(Dictionary<string, object> msg)
+        {
+            if (msg == null || !msg.ContainsKey("contracts") || msg["contracts"] == null)
+            {
+                return null;
+            }
+
+            Dictionary<string, object> contracts = msg["contracts"] as Dictionary<string, object>;
+            if (contracts == null)
+            {
+                return null;
+            }
+
+            object raw;
+            if (!contracts.TryGetValue("channel_occupy", out raw) || raw == null)
+            {
+                return null;
+            }
+
+            string role = Convert.ToString(raw);
+            return string.IsNullOrWhiteSpace(role) ? null : role.Trim();
         }
 
         private static Dictionary<string, object> ExtractParams(Dictionary<string, object> msg)

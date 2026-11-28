@@ -39,8 +39,15 @@ namespace WordAddIn1
                 return;
             }
 
+            string previousConversationId = null;
             lock (Gate)
             {
+                Entry previous;
+                if (ByRunKey.TryGetValue(runKey, out previous) && previous != null)
+                {
+                    previousConversationId = previous.ConversationId;
+                }
+
                 EndRunLocked(runKey);
                 ByRunKey[runKey] = new Entry
                 {
@@ -49,6 +56,8 @@ namespace WordAddIn1
                 };
                 IndexConversationLocked(runKey, conversationId);
             }
+
+            ChannelOccupyGate.ReleaseRun(runKey, previousConversationId);
         }
 
         public static void Retarget(string runKey, string conversationId)
@@ -70,6 +79,48 @@ namespace WordAddIn1
                 entry.ConversationId = conversationId;
                 IndexConversationLocked(runKey, conversationId);
             }
+
+            ChannelOccupyGate.Retarget(runKey, conversationId);
+        }
+
+        public static string TryGetRunKey(string conversationId)
+        {
+            lock (Gate)
+            {
+                if (!string.IsNullOrWhiteSpace(conversationId)
+                    && conversationId != "-1"
+                    && conversationId != "0")
+                {
+                    string indexed;
+                    if (RunKeyByConversation.TryGetValue(conversationId, out indexed))
+                    {
+                        return indexed;
+                    }
+                }
+
+                string found = null;
+                foreach (KeyValuePair<string, Entry> pair in ByRunKey)
+                {
+                    Entry entry = pair.Value;
+                    string entryConversationId = entry == null || string.IsNullOrEmpty(entry.ConversationId)
+                        ? "-1"
+                        : entry.ConversationId;
+                    string wanted = string.IsNullOrEmpty(conversationId) ? "-1" : conversationId;
+                    if (!string.Equals(entryConversationId, wanted, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (found != null)
+                    {
+                        return null;
+                    }
+
+                    found = pair.Key;
+                }
+
+                return found;
+            }
         }
 
         public static void EndRun(string runKey)
@@ -79,10 +130,19 @@ namespace WordAddIn1
                 return;
             }
 
+            string conversationId = null;
             lock (Gate)
             {
+                Entry entry;
+                if (ByRunKey.TryGetValue(runKey, out entry) && entry != null)
+                {
+                    conversationId = entry.ConversationId;
+                }
+
                 EndRunLocked(runKey);
             }
+
+            ChannelOccupyGate.ReleaseRun(runKey, conversationId);
         }
 
         public static void RequestCancel(string conversationId)
