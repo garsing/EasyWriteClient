@@ -20,6 +20,12 @@ namespace WordDocumentRoundtripTest
             {
                 return CkptSectProbe.Run(docPath);
             }
+
+            if (caseFilter.StartsWith("rs-", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "rs", StringComparison.OrdinalIgnoreCase))
+            {
+                return RsCases.Run(caseFilter, docPath);
+            }
             if (caseFilter.StartsWith("mx-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "mx", StringComparison.OrdinalIgnoreCase))
             {
