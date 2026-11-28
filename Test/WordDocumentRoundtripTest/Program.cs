@@ -16,6 +16,10 @@ namespace WordDocumentRoundtripTest
             string host = GetHost(args);
             string caseFilter = GetArg(args, "--case=");
             string docPath = GetArg(args, "--doc=");
+            if (string.Equals(caseFilter, "ckpt-sect", StringComparison.OrdinalIgnoreCase))
+            {
+                return CkptSectProbe.Run(docPath);
+            }
             if (caseFilter.StartsWith("mx-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "mx", StringComparison.OrdinalIgnoreCase))
             {

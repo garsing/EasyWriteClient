@@ -131,9 +131,16 @@ namespace WordAddIn1
             if (!isLastSection)
             {
                 srcRange = srcRange.Duplicate;
+                dstRange = dstRange.Duplicate;
                 if (srcRange.End > srcRange.Start)
                 {
                     srcRange.MoveEnd(Word.WdUnits.wdCharacter, -1);
+                }
+
+                // 目标也去掉分节符。带着它写 FormattedText 会删掉分节符，后面的节跟着消失。
+                if (dstRange.End > dstRange.Start)
+                {
+                    dstRange.MoveEnd(Word.WdUnits.wdCharacter, -1);
                 }
             }
 
