@@ -36,6 +36,7 @@ namespace WordAddIn1
         private volatile bool _localInvokeCancelled;
         private readonly object _invokeCancelLock = new object();
         private readonly SemaphoreSlim _connectLock = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
         private int _reconnectGeneration;
 
         public bool IsConnected =>
@@ -156,45 +157,79 @@ namespace WordAddIn1
                 return false;
             }
 
+            TaskCompletionSource<bool> tcs;
+            bool send;
             lock (_bindLock)
             {
                 if (_boundConversationId == conversationId)
                 {
                     return true;
                 }
+
+                if (_bindTcs != null && _pendingBindConversationId == conversationId)
+                {
+                    tcs = _bindTcs;
+                    send = false;
+                }
+                else
+                {
+                    _pendingBindConversationId = conversationId;
+                    _bindTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    tcs = _bindTcs;
+                    send = true;
+                }
             }
 
-            TaskCompletionSource<bool> tcs;
-            lock (_bindLock)
+            if (send)
             {
-                _pendingBindConversationId = conversationId;
-                _bindTcs = new TaskCompletionSource<bool>();
-                tcs = _bindTcs;
+                var payload = _json.Serialize(new Dictionary<string, object>
+                {
+                    { "type", "bind" },
+                    { "conversation_id", conversationId }
+                });
+                try
+                {
+                    await SendTextAsync(payload).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    EasyWriteDiagnostics.Log(DebugCategory.Ws, $"[WsClient] bind send failed: {ex.Message}");
+                    lock (_bindLock)
+                    {
+                        if (_bindTcs == tcs)
+                        {
+                            _bindTcs = null;
+                            _pendingBindConversationId = null;
+                        }
+                    }
+
+                    tcs.TrySetResult(false);
+                    return false;
+                }
             }
 
-            var payload = _json.Serialize(new Dictionary<string, object>
-            {
-                { "type", "bind" },
-                { "conversation_id", conversationId }
-            });
-            await SendTextAsync(payload);
-
-            var completed = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
             if (completed != tcs.Task)
             {
-                lock (_bindLock)
+                if (send)
                 {
-                    if (_bindTcs == tcs)
+                    lock (_bindLock)
                     {
-                        _bindTcs = null;
-                        _pendingBindConversationId = null;
+                        if (_bindTcs == tcs)
+                        {
+                            _bindTcs = null;
+                            _pendingBindConversationId = null;
+                        }
                     }
+
+                    tcs.TrySetResult(false);
+                    EasyWriteDiagnostics.Log(DebugCategory.Ws, $"[WsClient] bind timeout: {conversationId}");
                 }
-                EasyWriteDiagnostics.Log(DebugCategory.Ws, $"[WsClient] bind timeout: {conversationId}");
+
                 return false;
             }
 
-            return await tcs.Task;
+            return await tcs.Task.ConfigureAwait(false);
         }
 
         public async Task<bool> UnbindAsync(int timeoutMs = 3000)
@@ -822,12 +857,32 @@ namespace WordAddIn1
 
         private async Task SendTextAsync(string text)
         {
-            if (_socket == null || _socket.State != WebSocketState.Open)
+            if (string.IsNullOrEmpty(text))
             {
                 return;
             }
-            var bytes = Encoding.UTF8.GetBytes(text);
-            await _socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, _cts.Token);
+
+            await _sendLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                ClientWebSocket socket = _socket;
+                CancellationTokenSource cts = _cts;
+                if (socket == null || socket.State != WebSocketState.Open || cts == null)
+                {
+                    return;
+                }
+
+                byte[] bytes = Encoding.UTF8.GetBytes(text);
+                await socket.SendAsync(
+                    new ArraySegment<byte>(bytes),
+                    WebSocketMessageType.Text,
+                    true,
+                    cts.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _sendLock.Release();
+            }
         }
 
         private void ScheduleReconnect(string accessToken, string username, int generation)
