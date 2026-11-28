@@ -16,6 +16,11 @@ namespace WordDocumentRoundtripTest
             string host = GetHost(args);
             string caseFilter = GetArg(args, "--case=");
             string docPath = GetArg(args, "--doc=");
+            if (caseFilter.StartsWith("mx-", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "mx", StringComparison.OrdinalIgnoreCase))
+            {
+                return MxOccupyProbe.Run();
+            }
             if (caseFilter.StartsWith("xid-", StringComparison.OrdinalIgnoreCase))
             {
                 return RunXiDesktop(args);
