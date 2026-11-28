@@ -16,7 +16,7 @@ namespace WordAddIn1
 
     /// <summary>
     /// 前端工作区路径解析（D33 remap、sessions 目录、读写搜索）。
-    /// 本地路径：{用户根}/sessions/{id}/（用户根默认 D:/YiWrite/WorkSpace）。
+    /// 本地路径：{用户根}/sessions/{session_dir}/（用户根默认 D:/YiWrite/WorkSpace）。
     /// </summary>
     public static class WorkspacePathResolver
     {
@@ -90,7 +90,7 @@ namespace WordAddIn1
                 throw new InvalidOperationException("工作区根路径未初始化，请先登录并配置工作目录");
             }
 
-            var conv = NormalizeConversationId(conversationId ?? ConversationContext.CurrentId);
+            var conv = SessionFolderName(conversationId);
             var dir = Path.Combine(root, "sessions", conv);
             Directory.CreateDirectory(dir);
             return dir;
@@ -182,7 +182,7 @@ namespace WordAddIn1
                 throw new ArgumentException($"非法文件名: {filename}", nameof(filename));
             }
 
-            return $"sessions/{NormalizeConversationId(conversationId ?? ConversationContext.CurrentId)}/{relative}";
+            return $"sessions/{SessionFolderName(conversationId)}/{relative}";
         }
 
         /// <summary>
@@ -342,6 +342,24 @@ namespace WordAddIn1
             }
 
             return true;
+        }
+
+        public static string SessionFolderName(string conversationId = null)
+        {
+            string id = string.IsNullOrEmpty(conversationId) ? ConversationContext.CurrentId : conversationId;
+            string remembered = ConversationContext.SessionDirFor(id);
+            if (!string.IsNullOrEmpty(remembered))
+            {
+                return remembered;
+            }
+
+            string conv = NormalizeConversationId(id);
+            if (conv != "_pending" && conv.IndexOf('-') >= 0)
+            {
+                throw new InvalidOperationException("会话目录名尚未就绪");
+            }
+
+            return conv;
         }
 
         private static string NormalizeConversationId(string id)

@@ -1318,8 +1318,9 @@ namespace EasyWriteClient.Desktop
             try
             {
                 var jo = data as JObject ?? (data != null ? JObject.FromObject(data) : null);
-                string raw = (jo?["conversationId"] ?? jo?["conversation_id"] ?? jo?["id"])?.ToString()?.Trim();
-                if (!IsDigitsOnlyConversationId(raw))
+                string conversationId = (jo?["conversationId"] ?? jo?["conversation_id"] ?? jo?["id"])?.ToString()?.Trim();
+                string raw = (jo?["sessionDir"] ?? jo?["session_dir"])?.ToString()?.Trim();
+                if (!IsSafeSessionFolder(raw))
                 {
                     return Task.FromResult<object>(new { success = false, message = "无效的会话" });
                 }
@@ -1339,7 +1340,7 @@ namespace EasyWriteClient.Desktop
                     return Task.FromResult<object>(new { success = false, message = "无效的会话目录" });
                 }
 
-                ChatRun running = FindRun(null, raw);
+                ChatRun running = FindRun(null, conversationId);
                 if (running != null)
                 {
                     AgentRunCancellation.RequestCancelRun(running.RunKey);
@@ -1368,23 +1369,19 @@ namespace EasyWriteClient.Desktop
             }
         }
 
-        private static bool IsDigitsOnlyConversationId(string raw)
+        private static bool IsSafeSessionFolder(string raw)
         {
-            if (string.IsNullOrEmpty(raw) || raw == "0")
+            if (string.IsNullOrEmpty(raw) || raw == "-1" || raw == "0" || raw == "_pending" || raw == "." || raw == "..")
             {
                 return false;
             }
 
-            for (int i = 0; i < raw.Length; i++)
+            if (raw.IndexOf("..", StringComparison.Ordinal) >= 0)
             {
-                char c = raw[i];
-                if (c < '0' || c > '9')
-                {
-                    return false;
-                }
+                return false;
             }
 
-            return true;
+            return raw.IndexOfAny(new[] { '/', '\\', ':' }) < 0;
         }
 
         /// <summary>在资源管理器中打开文件所在文件夹（并尽量选中该文件）。</summary>
@@ -2366,18 +2363,19 @@ namespace EasyWriteClient.Desktop
         {
             try
             {
-                int id = 0;
+                string id = null;
                 if (data is JObject jo)
                 {
-                    id = jo["id"]?.Value<int>() ?? jo["conversationId"]?.Value<int>() ?? 0;
+                    id = jo["id"]?.ToString() ?? jo["conversationId"]?.ToString();
                 }
                 else if (data != null)
                 {
                     var j = JObject.FromObject(data);
-                    id = j["id"]?.Value<int>() ?? j["conversationId"]?.Value<int>() ?? 0;
+                    id = j["id"]?.ToString() ?? j["conversationId"]?.ToString();
                 }
 
-                if (id <= 0)
+                id = (id ?? "").Trim();
+                if (string.IsNullOrEmpty(id) || id == "-1" || id == "0")
                 {
                     return new { success = false, message = "无效 conversation id" };
                 }
@@ -2394,6 +2392,7 @@ namespace EasyWriteClient.Desktop
                 }
 
                 var detail = JsonConvert.DeserializeObject<JObject>(result.Body);
+                ConversationContext.RememberSessionDir(id, detail?["session_dir"]?.ToString());
                 string content = detail?["content"]?.ToString();
                 var rawMessages = string.IsNullOrEmpty(content)
                     ? new List<JObject>()
@@ -2405,7 +2404,7 @@ namespace EasyWriteClient.Desktop
                     DisposeTerminalFor(_currentConversationId);
                 }
 
-                _currentConversationId = id.ToString();
+                _currentConversationId = id;
                 ChatRun visibleRun = FindRun(null, _currentConversationId);
                 _visibleRunKey = visibleRun != null ? visibleRun.RunKey : null;
                 SyncConversationContext();
@@ -2612,6 +2611,7 @@ namespace EasyWriteClient.Desktop
                 _bridge.SendToJavaScript("conversationIdChanged", new
                 {
                     conversationId,
+                    sessionDir = ConversationContext.SessionDirFor(conversationId),
                     runKey = run.RunKey,
                     previousId = previous
                 });

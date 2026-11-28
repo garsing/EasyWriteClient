@@ -304,7 +304,10 @@ async function handleDeleteTask ({ id }) {
   }
   taskList.value = taskList.value.filter((t) => String(t.id) !== String(id))
   try {
-    const res = await sendMessage('deleteSessionDirectory', { conversationId: id })
+    const res = await sendMessage('deleteSessionDirectory', {
+      conversationId: id,
+      sessionDir: item.session_dir
+    })
     if (res && res.success === false) {
       console.warn('[App] 工作区目录未删除:', res.message || res)
     }

@@ -368,6 +368,13 @@ namespace WordAddIn1
                             EasyWriteDiagnostics.Log(DebugCategory.Llm, $"[LLM_CLIENT] 从响应头读取对话ID: {responseConversationId}");
                         }
 
+                        if (response.Headers.TryGetValues("X-Session-Dir", out var sessionDirValues))
+                        {
+                            ConversationContext.RememberSessionDir(
+                                responseConversationId,
+                                sessionDirValues.FirstOrDefault());
+                        }
+
                         // 创建一个变量来保存结果，确保即使抛出异常也能返回对话ID
                         ChatStreamResult result = new ChatStreamResult { ConversationId = responseConversationId };
 

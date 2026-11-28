@@ -486,6 +486,8 @@ namespace WordAddIn1
             if (type == "bind_ok")
             {
                 var conv = msg.ContainsKey("conversation_id") ? msg["conversation_id"]?.ToString() : "?";
+                var sessionDir = msg.ContainsKey("session_dir") ? msg["session_dir"]?.ToString() : null;
+                ConversationContext.RememberSessionDir(conv, sessionDir);
                 EasyWriteDiagnostics.Log(DebugCategory.Ws, $"[WsClient] bind_ok: {conv}");
                 lock (_bindLock)
                 {

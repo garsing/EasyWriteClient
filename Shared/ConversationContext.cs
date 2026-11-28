@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace WordAddIn1
@@ -9,7 +10,42 @@ namespace WordAddIn1
     public static class ConversationContext
     {
         private static string _currentId = "-1";
+        private static readonly Dictionary<string, string> SessionDirs =
+            new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly AsyncLocal<string> CurrentToolCallIdLocal = new AsyncLocal<string>();
+
+        public static void RememberSessionDir(string conversationId, string sessionDir)
+        {
+            if (string.IsNullOrWhiteSpace(conversationId) || string.IsNullOrWhiteSpace(sessionDir))
+            {
+                return;
+            }
+
+            string name = sessionDir.Trim();
+            if (name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || name.Contains(".."))
+            {
+                return;
+            }
+
+            lock (SessionDirs)
+            {
+                SessionDirs[conversationId.Trim()] = name;
+            }
+        }
+
+        public static string SessionDirFor(string conversationId)
+        {
+            if (string.IsNullOrWhiteSpace(conversationId))
+            {
+                return null;
+            }
+
+            lock (SessionDirs)
+            {
+                string name;
+                return SessionDirs.TryGetValue(conversationId.Trim(), out name) ? name : null;
+            }
+        }
 
         /// <summary>当前 WS invoke 的 tool_call_id，供终端等人看通道挂接。</summary>
         public static string CurrentToolCallId

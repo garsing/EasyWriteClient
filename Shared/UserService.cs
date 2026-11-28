@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Windows.Forms;
@@ -740,6 +741,84 @@ namespace WordAddIn1
             }
         }
 
+        private static async Task MigrateLocalSessionDirsAsync()
+        {
+            try
+            {
+                string root = WorkspaceRootEffective;
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    return;
+                }
+
+                string url = ConfigManager.Config.Api.BaseUrl.TrimEnd('/') + "/conversations/session-migrate-map";
+                var got = await BackendApiClient.GetAuthenticatedAsync(url).ConfigureAwait(false);
+                if (!got.Success || string.IsNullOrWhiteSpace(got.Body))
+                {
+                    return;
+                }
+
+                var map = JsonConvert.DeserializeObject<SessionMigrateMap>(got.Body);
+                if (map?.items == null || map.items.Count == 0)
+                {
+                    return;
+                }
+
+                string sessionsRoot = Path.Combine(root, "sessions");
+                string sessionsPrefix = sessionsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                foreach (var item in map.items)
+                {
+                    string oldId = (item.old_id ?? "").Trim();
+                    string folder = (item.session_dir ?? "").Trim();
+                    string newId = (item.id ?? "").Trim();
+                    if (string.IsNullOrEmpty(oldId) || string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(newId))
+                    {
+                        continue;
+                    }
+
+                    if (folder.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || folder.Contains(".."))
+                    {
+                        continue;
+                    }
+
+                    ConversationContext.RememberSessionDir(newId, folder);
+                    string source = Path.Combine(sessionsRoot, oldId);
+                    string dest = Path.Combine(sessionsRoot, folder);
+                    if (!source.StartsWith(sessionsPrefix, StringComparison.OrdinalIgnoreCase)
+                        || !dest.StartsWith(sessionsPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (!Directory.Exists(source) || Directory.Exists(dest))
+                    {
+                        continue;
+                    }
+
+                    Directory.Move(source, dest);
+                }
+
+                await BackendApiClient.PostJsonAuthenticatedAsync(url + "/ack", "{}").ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("[USER] 本地会话目录改名失败: " + ex.Message);
+            }
+        }
+
+        private sealed class SessionMigrateMap
+        {
+            public System.Collections.Generic.List<SessionMigrateItem> items { get; set; }
+        }
+
+        private sealed class SessionMigrateItem
+        {
+            public string old_id { get; set; }
+            public string id { get; set; }
+            public string session_dir { get; set; }
+        }
+
         /// <summary>解析本机有效路径；无可用盘符时弹窗选目录（可传 owner 窗口）。</summary>
         public bool EnsureEffectiveRootInteractive(IWin32Window owner)
         {
@@ -750,6 +829,7 @@ namespace WordAddIn1
                     : WorkspaceRootConfigured;
                 WorkspaceRootEffective = WorkspacePathResolver.EnsureEffectiveRoot(configured);
                 WorkspaceDirectorySelectionRequired = false;
+                Task.Run(() => MigrateLocalSessionDirsAsync());
                 return true;
             }
             catch (NoWritableWorkspaceDriveException)

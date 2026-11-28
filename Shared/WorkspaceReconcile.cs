@@ -578,7 +578,7 @@ namespace WordAddIn1
                 return map;
             }
 
-            string prefix = "sessions/" + NormalizeConversationId(conversationId) + "/";
+            string prefix = "sessions/" + WorkspacePathResolver.SessionFolderName(conversationId) + "/";
             foreach (string file in Directory.EnumerateFiles(sessionDir, "*", SearchOption.AllDirectories))
             {
                 string name = Path.GetFileName(file);
@@ -613,7 +613,7 @@ namespace WordAddIn1
             }
 
             string normalized = apiRelative.Replace('\\', '/');
-            string prefix = "sessions/" + NormalizeConversationId(conversationId) + "/";
+            string prefix = "sessions/" + WorkspacePathResolver.SessionFolderName(conversationId) + "/";
             if (!normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 return null;
