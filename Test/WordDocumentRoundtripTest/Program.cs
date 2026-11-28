@@ -24,7 +24,7 @@ namespace WordDocumentRoundtripTest
             if (caseFilter.StartsWith("rs-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "rs", StringComparison.OrdinalIgnoreCase))
             {
-                return RsCases.Run(caseFilter, docPath);
+                return RsCases.Run(caseFilter, docPath, host);
             }
             if (caseFilter.StartsWith("mx-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "mx", StringComparison.OrdinalIgnoreCase))

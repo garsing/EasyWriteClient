@@ -18,7 +18,7 @@ namespace WordDocumentRoundtripTest
 
         private const string BodyMarker = "该客户系我行新客户";
 
-        public static int Run(string caseFilter, string docPath)
+        public static int Run(string caseFilter, string docPath, string host)
         {
             string sourcePath = string.IsNullOrWhiteSpace(docPath) ? DefaultDoc : docPath;
             if (!File.Exists(sourcePath))
@@ -43,13 +43,15 @@ namespace WordDocumentRoundtripTest
                 return 1;
             }
 
-            Console.WriteLine("分节符回滚 " + sourcePath);
-            int wordBefore = OfficeAlive.Count("WINWORD");
+            bool wps = string.Equals(host, "wps", StringComparison.OrdinalIgnoreCase);
+            string proc = wps ? "wps" : "WINWORD";
+            Console.WriteLine("分节符回滚 " + (wps ? "WPS " : "Word ") + sourcePath);
+            int hostBefore = OfficeAlive.Count(proc);
             bool created = false;
-            Word.Application app = Acquire(out created);
+            Word.Application app = Acquire(wps, out created);
             if (app == null)
             {
-                Console.WriteLine("FAIL 没有 Word");
+                Console.WriteLine(wps ? "FAIL 没有 WPS" : "FAIL 没有 Word");
                 return 1;
             }
 
@@ -96,7 +98,7 @@ namespace WordDocumentRoundtripTest
                 {
                 }
 
-                if (created && OfficeAlive.Count("WINWORD") > wordBefore)
+                if (created && OfficeAlive.Count(proc) > hostBefore)
                 {
                     try
                     {
@@ -295,20 +297,48 @@ namespace WordDocumentRoundtripTest
             return shot;
         }
 
-        private static Word.Application Acquire(out bool created)
+        private static Word.Application Acquire(bool wps, out bool created)
         {
             created = false;
-            try
+            string[] ids = wps
+                ? new[] { "Kwps.Application", "kwps.Application", "wps.Application" }
+                : new[] { "Word.Application" };
+            foreach (string id in ids)
             {
-                return (Word.Application)Marshal.GetActiveObject("Word.Application");
+                try
+                {
+                    object obj = Marshal.GetActiveObject(id);
+                    if (obj != null)
+                    {
+                        return (Word.Application)obj;
+                    }
+                }
+                catch
+                {
+                }
             }
-            catch
+
+            foreach (string id in ids)
             {
-                Word.Application app = new Word.Application();
-                app.Visible = false;
-                created = true;
-                return app;
+                try
+                {
+                    Type t = Type.GetTypeFromProgID(id);
+                    if (t == null)
+                    {
+                        continue;
+                    }
+
+                    Word.Application app = (Word.Application)Activator.CreateInstance(t);
+                    app.Visible = false;
+                    created = true;
+                    return app;
+                }
+                catch
+                {
+                }
             }
+
+            return null;
         }
 
         private static void Close(Word.Document doc, bool save)
