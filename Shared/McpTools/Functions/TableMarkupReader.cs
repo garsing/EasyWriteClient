@@ -48,7 +48,8 @@ namespace WordAddIn1
 
             ReadTableProperties(tbl.Element(W + "tblPr"), table.Attrs, wholeTable, documentDefault);
             ReadGrid(tbl.Element(W + "tblGrid"), table);
-            ReadRows(tbl, table);
+            bool rightToLeft = tbl.Element(W + "tblPr")?.Element(W + "bidiVisual") != null;
+            ReadRows(tbl, table, rightToLeft);
             return table;
         }
 
@@ -101,7 +102,8 @@ namespace WordAddIn1
             ReadMargins(attrs, tblPr.Element(W + "tblCellMar"));
             ReadWidth(attrs, "cell-spacing", tblPr.Element(W + "tblCellSpacing"));
             ReadShading(attrs, tblPr.Element(W + "shd"));
-            ReadBorders(attrs, tblPr.Element(W + "tblBorders"), TableBorders, omitDefaultGrid: true);
+            bool rightToLeft = tblPr.Element(W + "bidiVisual") != null;
+            ReadBorders(attrs, tblPr.Element(W + "tblBorders"), TableBorders, omitDefaultGrid: true, rightToLeft);
             ReadLook(attrs, tblPr.Element(W + "tblLook"));
             if (tblPr.Element(W + "bidiVisual") != null)
             {
@@ -136,7 +138,7 @@ namespace WordAddIn1
             table.HasGrid = table.ColWidths.Count > 0;
         }
 
-        private static void ReadRows(XElement tbl, TableMarkupTable table)
+        private static void ReadRows(XElement tbl, TableMarkupTable table, bool rightToLeft)
         {
             List<XElement> rows = tbl.Elements(W + "tr").ToList();
             Dictionary<(int row, int col), int> rowspans =
@@ -167,7 +169,7 @@ namespace WordAddIn1
                         cell.RowSpan = rs;
                     }
 
-                    ReadCellProperties(tcPr, cell.Attrs);
+                    ReadCellProperties(tcPr, cell.Attrs, rightToLeft);
                     cell.Text = ReadCellText(tc);
                     foreach (XElement nested in tc.Elements(W + "tbl"))
                     {
@@ -223,7 +225,7 @@ namespace WordAddIn1
             ReadWidth(attrs, "width-after", trPr.Element(W + "wAfter"));
         }
 
-        private static void ReadCellProperties(XElement tcPr, Dictionary<string, string> attrs)
+        private static void ReadCellProperties(XElement tcPr, Dictionary<string, string> attrs, bool rightToLeft)
         {
             if (tcPr == null)
             {
@@ -252,7 +254,7 @@ namespace WordAddIn1
                 attrs["hide-mark"] = "1";
             }
 
-            ReadBorders(attrs, tcPr.Element(W + "tcBorders"), CellBorders, omitDefaultGrid: false);
+            ReadBorders(attrs, tcPr.Element(W + "tcBorders"), CellBorders, omitDefaultGrid: false, rightToLeft);
         }
 
         private static string ReadCellText(XElement tc)
@@ -323,7 +325,8 @@ namespace WordAddIn1
             Dictionary<string, string> attrs,
             XElement borders,
             string[] names,
-            bool omitDefaultGrid)
+            bool omitDefaultGrid,
+            bool rightToLeft)
         {
             if (borders == null)
             {
@@ -345,6 +348,9 @@ namespace WordAddIn1
                     TableMarkupCatalog.Attr(edge, W, "color"),
                     TableMarkupCatalog.Attr(edge, W, "space"));
             }
+
+            FoldSide(formatted, "left", rightToLeft ? "end" : "start");
+            FoldSide(formatted, "right", rightToLeft ? "start" : "end");
 
             if (omitDefaultGrid && IsDefaultGrid(formatted))
             {
@@ -379,6 +385,22 @@ namespace WordAddIn1
             }
 
             return true;
+        }
+
+        private static void FoldSide(Dictionary<string, string> formatted, string physical, string logical)
+        {
+            if (formatted.ContainsKey(physical))
+            {
+                formatted.Remove(logical);
+                return;
+            }
+
+            if (formatted.TryGetValue(logical, out string text))
+            {
+                formatted[physical] = text;
+            }
+
+            formatted.Remove(logical);
         }
 
         private static string BorderKey(string ooxmlName)

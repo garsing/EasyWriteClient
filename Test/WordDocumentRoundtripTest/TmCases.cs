@@ -182,7 +182,7 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-border-start":
                     Read(run, s, id, GridTbl("<w:tblBorders>" + Edge("start", "dashed", "6", "0000FF") + Edge("end", "nil", "0") + "</w:tblBorders>"),
-                        xml => xml.Contains("border-start=\"dashed 0.75 #0000FF\"") && xml.Contains("border-end=\"nil\""));
+                        xml => xml.Contains("border-left=\"dashed 0.75 #0000FF\"") && xml.Contains("border-right=\"nil\"") && !xml.Contains("border-start") && !xml.Contains("border-end"));
                     return;
                 case "tm-look":
                     Read(run, s, id, GridTbl("<w:tblLook w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/>"),
@@ -293,7 +293,7 @@ namespace WordDocumentRoundtripTest
                 case "tm-cell-borders":
                     Read(run, s, id, GridTblCellPr("<w:tcBorders>" + Edge("top", "double", "4", "000000") + Edge("tl2br", "single", "4", "FF0000") + Edge("tr2bl", "single", "4", "FF0000") + Edge("start", "nil", "0") + Edge("end", "single", "8", "000000") + Edge("insideH", "nil", "0") + "</w:tcBorders>"),
                         xml => xml.Contains("border-top=\"double") && xml.Contains("border-tl2br=\"single 0.5 #FF0000\"") && xml.Contains("border-tr2bl=\"single 0.5 #FF0000\"")
-                            && xml.Contains("border-start=\"nil\"") && xml.Contains("border-end=\"single 1") && xml.Contains("border-inside-h=\"nil\""));
+                            && xml.Contains("border-right=\"single 1") && !xml.Contains("border-start") && !xml.Contains("border-end"));
                     return;
                 case "tm-cell-cnf":
                     Read(run, s, id, GridTblCellPr("<w:cnfStyle w:val=\"010000000000\"/>"), xml => xml.Contains("cnf=") && xml.Contains("odd-row"));
