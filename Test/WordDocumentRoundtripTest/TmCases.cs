@@ -175,7 +175,8 @@ namespace WordDocumentRoundtripTest
                     ReadStyleFont(run, s, id, null, 0, (int)Word.WdColor.wdColorRed, xml => HasAttr(xml, "font-color", "#FF0000"));
                     return;
                 case "tm-style":
-                    ReadStyled(run, s, id, "宋体", "21", "000000", xml => HasAttr(xml, "style", "EwFont"));
+                    ReadStyled(run, s, id, "宋体", "21", "000000",
+                        xml => s.IsWps ? Absent(xml, "style=") : HasAttr(xml, "style", "EwFont"));
                     return;
                 case "tm-width-pt":
                     Read(run, s, id, GridTbl("<w:tblW w:w=\"8000\" w:type=\"dxa\"/>"), xml => HasAttr(xml, "width", "400") && !xml.Contains("8000"));
@@ -219,7 +220,9 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-look":
                     Read(run, s, id, GridTbl("<w:tblLook w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/>"),
-                        xml => xml.Contains("look=\"") && xml.Contains("header") && xml.Contains("band-row") && !xml.Contains("header=\"1\""));
+                        xml => s.IsWps
+                            ? Absent(xml, "look=")
+                            : (xml.Contains("look=\"") && xml.Contains("header") && xml.Contains("band-row") && !xml.Contains("header=\"1\"")));
                     return;
                 case "tm-bidi":
                     Read(run, s, id, GridTbl("<w:bidiVisual/>"), xml => HasAttr(xml, "bidi", "1"));
