@@ -103,8 +103,6 @@ namespace WordAddIn1
             ReadShading(attrs, tblPr.Element(W + "shd"));
             ReadBorders(attrs, tblPr.Element(W + "tblBorders"), TableBorders, omitDefaultGrid: true);
             ReadLook(attrs, tblPr.Element(W + "tblLook"));
-            ReadIntAttr(attrs, "band-size-row", tblPr.Element(W + "tblStyleRowBandSize"));
-            ReadIntAttr(attrs, "band-size-col", tblPr.Element(W + "tblStyleColBandSize"));
             if (tblPr.Element(W + "bidiVisual") != null)
             {
                 attrs["bidi"] = "1";
@@ -219,11 +217,6 @@ namespace WordAddIn1
             string align = TableMarkupCatalog.Val(trPr.Element(W + "jc"), W);
             TableMarkupCatalog.SetIf(attrs, "align", MapAlign(align), "left");
             ReadWidth(attrs, "cell-spacing", trPr.Element(W + "tblCellSpacing"));
-            if (trPr.Element(W + "hidden") != null)
-            {
-                attrs["hidden"] = "1";
-            }
-
             ReadCount(attrs, "grid-before", trPr.Element(W + "gridBefore"));
             ReadCount(attrs, "grid-after", trPr.Element(W + "gridAfter"));
             ReadWidth(attrs, "width-before", trPr.Element(W + "wBefore"));
@@ -260,8 +253,6 @@ namespace WordAddIn1
             }
 
             ReadBorders(attrs, tcPr.Element(W + "tcBorders"), CellBorders, omitDefaultGrid: false);
-            string headers = TableMarkupCatalog.Val(tcPr.Element(W + "headers"), W);
-            TableMarkupCatalog.SetIf(attrs, "headers", headers, null);
         }
 
         private static string ReadCellText(XElement tc)
@@ -527,15 +518,6 @@ namespace WordAddIn1
             if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
             {
                 attrs[key] = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
-            }
-        }
-
-        private static void ReadIntAttr(Dictionary<string, string> attrs, string key, XElement element)
-        {
-            string val = TableMarkupCatalog.Val(element, W);
-            if (!string.IsNullOrEmpty(val) && val != "0")
-            {
-                attrs[key] = val;
             }
         }
 
