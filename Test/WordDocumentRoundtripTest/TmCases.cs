@@ -28,7 +28,7 @@ namespace WordDocumentRoundtripTest
             "tm-font-name", "tm-font-size", "tm-font-color", "tm-style",
             "tm-width-pt", "tm-width-pct", "tm-width-auto", "tm-layout-fixed", "tm-align-center", "tm-align-right", "tm-indent",
             "tm-margins", "tm-spacing", "tm-fill", "tm-fill-style", "tm-border-start", "tm-look", "tm-bidi", "tm-caption", "tm-overlap", "tm-wrap",
-            "tm-grid",             "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing",
+            "tm-grid", "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing",
             "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
             "tm-dir-tbrl", "tm-dir-btlr", "tm-dir-tbrlv", "tm-cell-margins", "tm-cell-flags", "tm-cell-borders", "tm-span", "tm-nested",
             "tm-nested-around",
@@ -626,7 +626,9 @@ namespace WordDocumentRoundtripTest
 
             try
             {
-                if (!s.AddTable(path, 1, 1, new[] { "甲" }) || !s.AddTable(path, 1, 1, new[] { "乙" }))
+                if (!s.AddTable(path, 1, 1, new[] { "甲" })
+                    || !s.AppendText(path, "\r")
+                    || !s.AddTable(path, 1, 1, new[] { "乙" }))
                 {
                     run.CaseFail(id, "建两张表失败");
                     return;
