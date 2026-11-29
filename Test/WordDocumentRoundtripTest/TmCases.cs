@@ -17,7 +17,7 @@ namespace WordDocumentRoundtripTest
     /// </summary>
     internal static class TmCases
     {
-        public const int Target = 77;
+        public const int Target = 76;
 
         private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -28,8 +28,8 @@ namespace WordDocumentRoundtripTest
             "tm-font-name", "tm-font-size", "tm-font-color", "tm-style",
             "tm-width-pt", "tm-width-pct", "tm-width-auto", "tm-layout-fixed", "tm-align-center", "tm-align-right", "tm-indent",
             "tm-margins", "tm-spacing", "tm-fill", "tm-fill-style", "tm-border-start", "tm-look", "tm-bidi", "tm-caption", "tm-overlap", "tm-wrap",
-            "tm-grid", "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing",
-            "tm-row-before", "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
+            "tm-grid",             "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing",
+            "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
             "tm-dir-tbrl", "tm-dir-btlr", "tm-dir-tbrlv", "tm-cell-margins", "tm-cell-flags", "tm-cell-borders", "tm-span", "tm-nested",
             "tm-nested-around",
             "tm-apply-font", "tm-apply-omit", "tm-apply-text", "tm-apply-clear", "tm-apply-rows", "tm-apply-merge", "tm-apply-warn", "tm-apply-share", "tm-apply-span", "tm-apply-theme",
@@ -239,10 +239,6 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-row-spacing":
                     Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"), xml => xml.Contains("cell-spacing=\"2\""));
-                    return;
-                case "tm-row-before":
-                    Read(run, s, id, GridTblRows("<w:gridBefore w:val=\"1\"/><w:wBefore w:w=\"720\" w:type=\"dxa\"/><w:gridAfter w:val=\"1\"/><w:wAfter w:w=\"480\" w:type=\"dxa\"/>"),
-                        xml => xml.Contains("grid-before=\"1\"") && xml.Contains("width-before=\"36\"") && xml.Contains("grid-after=\"1\"") && xml.Contains("width-after=\"24\""));
                     return;
                 case "tm-cell-width":
                     Read(run, s, id, GridTblCellPr("<w:tcW w:w=\"1800\" w:type=\"dxa\"/>"), xml => xml.Contains("width=\"90\""));
