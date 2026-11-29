@@ -553,7 +553,7 @@ namespace WordAddIn1
 
             if ((key == "indent" || key.StartsWith("margin", StringComparison.Ordinal) || key == "cell-spacing"
                     || key == "width-before" || key == "width-after")
-                && formatted == "0")
+                && (formatted == "0" || formatted == "0.5"))
             {
                 return;
             }
