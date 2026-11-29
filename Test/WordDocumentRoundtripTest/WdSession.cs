@@ -898,6 +898,172 @@ namespace WordDocumentRoundtripTest
             }
         }
 
+        public bool PaintFirstTableStyleFont(string fullPath, string name, float size, int color)
+        {
+            try
+            {
+                if (IsWps)
+                {
+                    return WithWpsDoc(fullPath, doc =>
+                    {
+                        object tables = GetProp(doc, "Tables");
+                        if (Convert.ToInt32(GetProp(tables, "Count")) < 1)
+                        {
+                            return false;
+                        }
+
+                        object table = Invoke(tables, "Item", 1);
+                        object font = TableStyleFontLate(doc, table);
+                        if (font == null)
+                        {
+                            return false;
+                        }
+
+                        PaintFontLate(font, name, size, color);
+                        return true;
+                    });
+                }
+
+                return WithWordDoc(fullPath, doc =>
+                {
+                    if (doc.Tables.Count < 1)
+                    {
+                        return false;
+                    }
+
+                    Word.Style style = doc.Tables[1].get_Style() as Word.Style;
+                    if (style == null)
+                    {
+                        return false;
+                    }
+
+                    PaintFontLate(style.Font, name, size, color);
+                    return true;
+                });
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool AddNestedInFirstCell(string fullPath, int rows, int cols, string[] cells, string after)
+        {
+            if (rows < 1 || cols < 1)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (IsWps)
+                {
+                    return WithWpsDoc(fullPath, doc => AddNestedLate(doc, rows, cols, cells, after));
+                }
+
+                return WithWordDoc(fullPath, doc =>
+                {
+                    if (doc.Tables.Count < 1)
+                    {
+                        return false;
+                    }
+
+                    Word.Cell host = doc.Tables[1].Cell(1, 1);
+                    Word.Range at = host.Range;
+                    at.MoveEnd(Word.WdUnits.wdCharacter, -1);
+                    at.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
+                    Word.Table inner = host.Tables.Add(at, rows, cols);
+                    FillWordTable(inner, cells);
+                    if (!string.IsNullOrEmpty(after))
+                    {
+                        Word.Range tail = inner.Range.Document.Range(inner.Range.End, inner.Range.End);
+                        tail.Text = after;
+                    }
+
+                    return true;
+                });
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool SetFirstCellBold(string fullPath, int bold)
+        {
+            try
+            {
+                if (IsWps)
+                {
+                    return WithWpsDoc(fullPath, doc =>
+                    {
+                        object font = FirstCellFontLate(doc);
+                        if (font == null)
+                        {
+                            return false;
+                        }
+
+                        SetProp(font, "Bold", bold);
+                        return true;
+                    });
+                }
+
+                return WithWordDoc(fullPath, doc =>
+                {
+                    if (doc.Tables.Count < 1)
+                    {
+                        return false;
+                    }
+
+                    doc.Tables[1].Cell(1, 1).Range.Font.Bold = bold;
+                    return true;
+                });
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool TryFirstCellBold(string fullPath, out bool bold)
+        {
+            bold = false;
+            bool value = false;
+            bool ok;
+            try
+            {
+                ok = IsWps
+                    ? WithWpsDoc(fullPath, doc =>
+                    {
+                        object font = FirstCellFontLate(doc);
+                        if (font == null)
+                        {
+                            return false;
+                        }
+
+                        value = Convert.ToInt32(GetProp(font, "Bold")) != 0;
+                        return true;
+                    })
+                    : WithWordDoc(fullPath, doc =>
+                    {
+                        if (doc.Tables.Count < 1)
+                        {
+                            return false;
+                        }
+
+                        value = doc.Tables[1].Cell(1, 1).Range.Font.Bold != 0;
+                        return true;
+                    });
+            }
+            catch
+            {
+                ok = false;
+            }
+
+            bold = value;
+            return ok;
+        }
+
         public bool EditFirstTable(string fullPath, Action<Word.Table> word, Action<object> wps)
         {
             try
@@ -4109,6 +4275,161 @@ namespace WordDocumentRoundtripTest
                     object cr = GetProp(cell, "Range");
                     SetProp(cr, "Text", t);
                 }
+            }
+
+            return true;
+        }
+
+        private static object TableStyleFontLate(object doc, object table)
+        {
+            object style = TryGet(table, "Style");
+            object font = TryGet(style, "Font");
+            if (font != null)
+            {
+                return font;
+            }
+
+            if (style != null)
+            {
+                object named = TryCall(GetProp(doc, "Styles"), "Item", style);
+                font = TryGet(named, "Font");
+                if (font != null)
+                {
+                    return font;
+                }
+            }
+
+            return TryGet(TryGet(table, "Range"), "Font");
+        }
+
+        private static object TryGet(object target, string name)
+        {
+            if (target == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return GetProp(target, name);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static object TryCall(object target, string name, params object[] args)
+        {
+            if (target == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return Invoke(target, name, args);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void PaintFontLate(object font, string name, float size, int color)
+        {
+            if (!string.IsNullOrEmpty(name))
+            {
+                try
+                {
+                    SetProp(font, "NameFarEast", name);
+                }
+                catch
+                {
+                }
+
+                SetProp(font, "Name", name);
+            }
+
+            if (size > 0)
+            {
+                SetProp(font, "Size", size);
+            }
+
+            if (color != 0)
+            {
+                SetProp(font, "Color", color);
+            }
+        }
+
+        private static object FirstCellFontLate(object doc)
+        {
+            object tables = GetProp(doc, "Tables");
+            if (Convert.ToInt32(GetProp(tables, "Count")) < 1)
+            {
+                return null;
+            }
+
+            object cell = Invoke(Invoke(tables, "Item", 1), "Cell", 1, 1);
+            return GetProp(GetProp(cell, "Range"), "Font");
+        }
+
+        private static bool AddNestedLate(object doc, int rows, int cols, string[] cells, string after)
+        {
+            object tables = GetProp(doc, "Tables");
+            if (Convert.ToInt32(GetProp(tables, "Count")) < 1)
+            {
+                return false;
+            }
+
+            object outer = Invoke(tables, "Item", 1);
+            object host = Invoke(outer, "Cell", 1, 1);
+            object at = GetProp(host, "Range");
+            try
+            {
+                Invoke(at, "MoveEnd", 1, -1);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                Invoke(at, "Collapse", 0);
+            }
+            catch
+            {
+            }
+
+            object inner;
+            try
+            {
+                inner = Invoke(GetProp(host, "Tables"), "Add", at, rows, cols);
+            }
+            catch
+            {
+                inner = Invoke(GetProp(doc, "Tables"), "Add", at, rows, cols);
+            }
+
+            int n = cells == null ? 0 : cells.Length;
+            int k = 0;
+            for (int r = 1; r <= rows; r++)
+            {
+                for (int c = 1; c <= cols; c++)
+                {
+                    string t = k < n ? (cells[k] ?? "") : "";
+                    k++;
+                    object cell = Invoke(inner, "Cell", r, c);
+                    SetProp(GetProp(cell, "Range"), "Text", t);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(after))
+            {
+                object ir = GetProp(inner, "Range");
+                int end = Convert.ToInt32(GetProp(ir, "End"));
+                object tail = Invoke(GetProp(ir, "Document"), "Range", end, end);
+                SetProp(tail, "Text", after);
             }
 
             return true;

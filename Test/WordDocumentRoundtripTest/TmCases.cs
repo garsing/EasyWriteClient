@@ -166,17 +166,13 @@ namespace WordDocumentRoundtripTest
                         xml => s.IsWps ? Absent(xml, "indent=") : HasAttr(xml, "indent", "0.25"));
                     return;
                 case "tm-font-name":
-                    ReadStyleFont(run, s, id, font =>
-                    {
-                        font.NameFarEast = "黑体";
-                        font.Name = "黑体";
-                    }, xml => HasAttr(xml, "font-name", "黑体"));
+                    ReadStyleFont(run, s, id, "黑体", 0, 0, xml => HasAttr(xml, "font-name", "黑体"));
                     return;
                 case "tm-font-size":
-                    ReadStyleFont(run, s, id, font => font.Size = 14f, xml => HasAttr(xml, "font-size", "14"));
+                    ReadStyleFont(run, s, id, null, 14f, 0, xml => HasAttr(xml, "font-size", "14"));
                     return;
                 case "tm-font-color":
-                    ReadStyleFont(run, s, id, font => font.Color = Microsoft.Office.Interop.Word.WdColor.wdColorRed, xml => HasAttr(xml, "font-color", "#FF0000"));
+                    ReadStyleFont(run, s, id, null, 0, (int)Word.WdColor.wdColorRed, xml => HasAttr(xml, "font-color", "#FF0000"));
                     return;
                 case "tm-style":
                     ReadStyled(run, s, id, "宋体", "21", "000000", xml => HasAttr(xml, "style", "EwFont"));
@@ -235,11 +231,13 @@ namespace WordDocumentRoundtripTest
                 case "tm-overlap":
                     ApplyPaint(run, s, id, "<table wrap=\"around\" overlap=\"overlap\"/>",
                         t => t.Rows.WrapAroundText = -1,
+                        t => WdSession.ComSet(WdSession.ComGet(t, "Rows"), "WrapAroundText", -1),
                         xml => s.IsWps ? Absent(xml, "overlap") : HasAttr(xml, "overlap", "overlap"));
                     return;
                 case "tm-wrap":
                     ApplyPaint(run, s, id, "<table/>",
                         t => t.Rows.WrapAroundText = -1,
+                        t => WdSession.ComSet(WdSession.ComGet(t, "Rows"), "WrapAroundText", -1),
                         xml => xml.Contains("wrap=\"around\""));
                     return;
                 case "tm-grid":
@@ -335,6 +333,7 @@ namespace WordDocumentRoundtripTest
                 case "tm-apply-omit":
                     ApplyPaint(run, s, id, "<table font-size=\"12\"/>",
                         t => t.Rows.Alignment = Microsoft.Office.Interop.Word.WdRowAlignment.wdAlignRowCenter,
+                        t => WdSession.ComSet(WdSession.ComGet(t, "Rows"), "Alignment", (int)Word.WdRowAlignment.wdAlignRowCenter),
                         xml => xml.Contains("align=\"center\""));
                     return;
                 case "tm-apply-text":
@@ -556,7 +555,7 @@ namespace WordDocumentRoundtripTest
             }
         }
 
-        private static void ReadStyleFont(TestRun run, WdSession s, string id, Action<Microsoft.Office.Interop.Word.Font> paint, Func<string, bool> ok)
+        private static void ReadStyleFont(TestRun run, WdSession s, string id, string name, float size, int color, Func<string, bool> ok)
         {
             string path, channel, tableId, err;
             if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
@@ -567,16 +566,7 @@ namespace WordDocumentRoundtripTest
 
             try
             {
-                bool painted = s.EditFirstTable(path, table =>
-                {
-                    Microsoft.Office.Interop.Word.Style style = table.get_Style() as Microsoft.Office.Interop.Word.Style;
-                    if (style == null)
-                    {
-                        throw new InvalidOperationException("表格没有样式");
-                    }
-
-                    paint(style.Font);
-                }, null);
+                bool painted = s.PaintFirstTableStyleFont(path, name, size, color);
                 string xml = Extract(s, channel, tableId);
                 run.CaseOkFail(id, painted && ok(xml ?? ""), painted ? Trim(xml) : "COM 设样式字体失败");
             }
@@ -622,7 +612,14 @@ namespace WordDocumentRoundtripTest
             }
         }
 
-        private static void ApplyPaint(TestRun run, WdSession s, string id, string markup, Action<Microsoft.Office.Interop.Word.Table> paint, Func<string, bool> ok)
+        private static void ApplyPaint(
+            TestRun run,
+            WdSession s,
+            string id,
+            string markup,
+            Action<Microsoft.Office.Interop.Word.Table> paint,
+            Action<object> wps,
+            Func<string, bool> ok)
         {
             string path, channel, tableId, err;
             if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
@@ -633,7 +630,7 @@ namespace WordDocumentRoundtripTest
 
             try
             {
-                bool painted = s.IsWps || s.EditFirstTable(path, paint, null);
+                bool painted = s.EditFirstTable(path, paint, wps);
                 ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, markup));
                 string xml = Extract(s, channel, tableId);
                 run.CaseOkFail(id, painted && applied.Success && ok(xml ?? ""), (applied.Error ?? "") + " " + Trim(xml));
@@ -717,19 +714,11 @@ namespace WordDocumentRoundtripTest
 
             try
             {
-                bool bold = false;
-                bool painted = s.EditFirstTable(
-                    path,
-                    t => t.Cell(1, 1).Range.Font.Bold = 1,
-                    cell => { });
-                if (!s.IsWps)
-                {
-                    painted = s.EditFirstTable(path, t => t.Cell(1, 1).Range.Font.Bold = 1, null);
-                }
-
+                bool painted = s.SetFirstCellBold(path, 1);
                 ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, "<table font-name=\"黑体\"/>"));
-                s.EditFirstTable(path, t => bold = t.Cell(1, 1).Range.Font.Bold != 0, null);
-                run.CaseOkFail(id, painted && applied.Success && bold, (applied.Error ?? "") + " bold=" + bold);
+                bool bold;
+                bool got = s.TryFirstCellBold(path, out bold);
+                run.CaseOkFail(id, painted && applied.Success && got && bold, (applied.Error ?? "") + " bold=" + bold);
             }
             finally
             {
@@ -760,16 +749,7 @@ namespace WordDocumentRoundtripTest
                     return;
                 }
 
-                if (!s.EditFirstTable(path, table =>
-                {
-                    Word.Cell host = table.Cell(1, 1);
-                    Word.Range at = host.Range;
-                    at.MoveEnd(Word.WdUnits.wdCharacter, -1);
-                    at.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
-                    Word.Table inner = host.Tables.Add(at, 1, 2);
-                    inner.Cell(1, 1).Range.Text = innerText;
-                    inner.Cell(1, 2).Range.Text = "子乙";
-                }, null))
+                if (!s.AddNestedInFirstCell(path, 1, 2, new[] { innerText, "子乙" }, null))
                 {
                     run.CaseFail(id, "COM 建内表失败");
                     return;
@@ -961,20 +941,7 @@ namespace WordDocumentRoundtripTest
                 return false;
             }
 
-            if (!s.EditFirstTable(path, table =>
-            {
-                Word.Cell host = table.Cell(1, 1);
-                Word.Range at = host.Range;
-                at.MoveEnd(Word.WdUnits.wdCharacter, -1);
-                at.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
-                Word.Table inner = host.Tables.Add(at, 1, 1);
-                inner.Cell(1, 1).Range.Text = innerText;
-                if (!string.IsNullOrEmpty(after))
-                {
-                    Word.Range tail = inner.Range.Document.Range(inner.Range.End, inner.Range.End);
-                    tail.Text = after;
-                }
-            }, null))
+            if (!s.AddNestedInFirstCell(path, 1, 1, new[] { innerText }, after))
             {
                 err = "COM 建内表失败";
                 s.CloseDocByPath(path);
@@ -1231,20 +1198,7 @@ namespace WordDocumentRoundtripTest
                     return;
                 }
 
-                bool nested = s.EditFirstTable(path, table =>
-                {
-                    Word.Cell host = table.Cell(1, 1);
-                    Word.Range at = host.Range;
-                    int end = at.End;
-                    at.SetRange(at.Start, end > at.Start ? end - 1 : at.Start);
-                    host.Tables.Add(at, 1, 2);
-                }, table =>
-                {
-                    object cell = InvokeItem(table, "Cell", 1, 1);
-                    object range = WdSession.ComGet(cell, "Range");
-                    object tables = WdSession.ComGet(cell, "Tables");
-                    InvokeItem(tables, "Add", range, 1, 2);
-                });
+                bool nested = s.AddNestedInFirstCell(path, 1, 2, new[] { "子甲", "子乙" }, null);
 
                 if (!nested)
                 {

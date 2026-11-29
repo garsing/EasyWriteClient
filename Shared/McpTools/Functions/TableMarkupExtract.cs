@@ -142,13 +142,12 @@ namespace WordAddIn1
         {
             try
             {
-                Word.Style style = table.get_Style() as Word.Style;
-                if (style == null)
+                Word.Font font = StyleFont(table) ?? table.Range.Font;
+                if (font == null)
                 {
                     return null;
                 }
 
-                Word.Font font = style.Font;
                 return new TableMarkupFont
                 {
                     Name = FirstName(font),
@@ -160,6 +159,41 @@ namespace WordAddIn1
             {
                 return null;
             }
+        }
+
+        private static Word.Font StyleFont(Word.Table table)
+        {
+            try
+            {
+                Word.Style style = table.get_Style() as Word.Style;
+                if (style != null)
+                {
+                    return style.Font;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                object raw = ((dynamic)table).Style;
+                var style = raw as Word.Style;
+                if (style != null)
+                {
+                    return style.Font;
+                }
+
+                if (raw != null)
+                {
+                    return ((dynamic)raw).Font as Word.Font;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return null;
         }
 
         private static string FirstName(Word.Font font)
