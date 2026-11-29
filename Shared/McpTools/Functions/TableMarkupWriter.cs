@@ -565,6 +565,7 @@ namespace WordAddIn1
             WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false, warnings);
             if (cell.NestedIds.Count > 0)
             {
+                WriteHostTextKeepingNested(wordCell, cell.Text ?? "");
                 return;
             }
 
@@ -584,6 +585,62 @@ namespace WordAddIn1
                 TableMarkupTable nested = cell.Nested[i];
                 Try(warnings, "nested" + row + "," + col + "." + (i + 1), () => WriteNestedTable(wordCell, nested, warnings));
             }
+        }
+
+        private static void WriteHostTextKeepingNested(Word.Cell wordCell, string content)
+        {
+            int nestStart = FirstNestedStart(wordCell);
+            if (nestStart < 0)
+            {
+                return;
+            }
+
+            Word.Range cellRange = wordCell.Range;
+            if (nestStart <= cellRange.Start)
+            {
+                Word.Range insert = cellRange.Duplicate;
+                object collapseStart = Word.WdCollapseDirection.wdCollapseStart;
+                insert.Collapse(ref collapseStart);
+                insert.Text = TableCellContentWriter.NormalizePlainText(content) + "\r";
+                return;
+            }
+
+            Word.Range before = cellRange.Document.Range(cellRange.Start, nestStart);
+            string body = content ?? "";
+            if (body.IndexOf('<') >= 0)
+            {
+                before.Text = "\r";
+                Word.Range htmlAt = cellRange.Document.Range(cellRange.Start, cellRange.Start);
+                CellWriteResult html = TableCellContentWriter.InjectHtml(htmlAt, body);
+                if (html != null && !html.Success)
+                {
+                    throw new InvalidOperationException(html.Error ?? "写入格子失败");
+                }
+
+                return;
+            }
+
+            before.Text = TableCellContentWriter.NormalizePlainText(body) + "\r";
+        }
+
+        private static int FirstNestedStart(Word.Cell wordCell)
+        {
+            if (wordCell == null || wordCell.Tables == null || wordCell.Tables.Count < 1)
+            {
+                return -1;
+            }
+
+            int start = int.MaxValue;
+            foreach (Word.Table nested in wordCell.Tables)
+            {
+                int at = nested.Range.Start;
+                if (at < start)
+                {
+                    start = at;
+                }
+            }
+
+            return start == int.MaxValue ? -1 : start;
         }
 
         private static void WriteNestedTable(Word.Cell wordCell, TableMarkupTable nested, List<string> warnings)
