@@ -69,7 +69,7 @@ namespace WordAddIn1
                             rows = applyResult.RowCount,
                             columns = applyResult.ColumnCount,
                             warnings = applyResult.Warnings,
-                            message = "表格格式 apply 成功（仅迁移 General 部分，未改 Table/单元格文字）",
+                            message = "表格已按 <table> 稿套回",
                         },
                     };
                 }

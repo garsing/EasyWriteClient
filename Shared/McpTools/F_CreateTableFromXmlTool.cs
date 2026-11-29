@@ -100,8 +100,14 @@ namespace WordAddIn1
                     FilePathResolver.TryResolveFromArgs(args, out ResolvedFilePath xmlResolved, out _, "path", "filename");
                     string filename = xmlResolved.Display;
                     string xmlFilePath = xmlResolved.LocalPath;
-                    var parseResult = ParseXmlFile(xmlFilePath);
-                    LogPhase($"XML 解析完成 rows={parseResult.Config?.Table?.Rows} cols={parseResult.Config?.Table?.Cols}");
+                    string xmlText = File.ReadAllText(xmlFilePath);
+                    TableMarkupParseResult parsed = TableMarkupParser.Parse(xmlText);
+                    if (!parsed.Success)
+                    {
+                        return new ToolResult { Success = false, Error = parsed.Error ?? TableMarkupCatalog.RejectOldXml };
+                    }
+
+                    LogPhase($"XML 解析完成 rows={parsed.Table.Rows.Count} cols={parsed.Table.ColumnCount}");
 
                     if (!InsertTargetLocatorHelper.TryTakeInsertRange(document, args, docHandle.DisallowBackendApi, out Word.Range insertAt, out string locateError, out _, out InsertTargetLocatorHelper.LocatorSpec locateSpec))
                     {
@@ -111,64 +117,22 @@ namespace WordAddIn1
                     }
 
                     Word.Range addRange = EnsureSeparatedFromExistingTables(document, insertAt);
-                    var createResult = CreateTableAtLocation(document, parseResult.Config, addRange);
-                    LogPhase($"CreateTableAtLocation success={createResult.Success}");
-                    if (!createResult.Success)
+                    TableMarkupWriteResult created = TableMarkupWriter.Create(document, addRange, parsed.Table);
+                    LogPhase($"Create success={created.Success}");
+                    if (!created.Success)
                     {
-                        return new ToolResult { Success = false, Error = $"表格创建失败: {createResult.Error}" };
+                        return new ToolResult { Success = false, Error = created.Error ?? "表格创建失败" };
                     }
+
+                    Word.Table newTable = created.Table;
+                    var warnings = created.Warnings;
 
                     var occupied = new HashSet<string>(DocumentState.GetTableIdOrder() ?? new List<string>());
                     string stampedId = TableTitleStampHelper.NewRandomTableId(occupied);
-                    bool stampWritten = StampNewTable(document, createResult.Table, stampedId);
+                    bool stampWritten = StampNewTable(document, newTable, stampedId);
                     if (!stampWritten)
                     {
                         System.Diagnostics.Debug.WriteLine("[CreateTable] 立刻写戳失败，将由 ReadWord 再认");
-                    }
-
-                    var warnings = new List<string>();
-
-                    // 应用格式
-                    var formatResult = ApplyTableFormatting(createResult.Table, parseResult.Config.Table);
-                    LogPhase($"ApplyTableFormatting success={formatResult.Success}");
-                    if (!formatResult.Success)
-                    {
-                        warnings.Add($"格式应用失败: {formatResult.Error}");
-                    }
-                    else if (!string.IsNullOrEmpty(formatResult.Error))
-                    {
-                        warnings.Add($"格式应用警告: {formatResult.Error}");
-                    }
-
-                    // 应用表格样式（三线表等）
-                    var styleResult = ApplyTableStyle(createResult.Table, parseResult.Config.Table.StyleConfig);
-                    if (!styleResult.Success)
-                    {
-                        warnings.Add($"表格样式应用失败: {styleResult.Error}");
-                    }
-
-                    // 填充数据
-                    var fillDataResult = FillTableData(createResult.Table, parseResult.Config.Data, parseResult.Config.Table.TableFontColor);
-                    LogPhase($"FillTableData success={fillDataResult.Success}");
-                    if (!fillDataResult.Success)
-                    {
-                        warnings.Add($"数据填充失败: {fillDataResult.Error}");
-                    }
-                    else if (!string.IsNullOrEmpty(fillDataResult.Error))
-                    {
-                        warnings.Add($"数据填充警告: {fillDataResult.Error}");
-                    }
-
-                    // 合并单元格
-                    var mergeResult = ApplyCellMerging(createResult.Table, parseResult.Config.Merge);
-                    LogPhase($"ApplyCellMerging success={mergeResult.Success}");
-                    if (!mergeResult.Success)
-                    {
-                        warnings.Add($"单元格合并失败: {mergeResult.Error}");
-                    }
-                    else if (!string.IsNullOrEmpty(mergeResult.Error))
-                    {
-                        warnings.Add($"单元格合并警告: {mergeResult.Error}");
                     }
 
                     LogPhase("工具即将返回 ToolResult");
@@ -181,13 +145,13 @@ namespace WordAddIn1
                         {
                             // 嵌套表 Range.Start 常与父表撞点，禁止再用表序下标对号。
                             // ReadWord 若按序改写 Title，把刚打的戳写回这张 COM 表。
-                            StampNewTable(document, createResult.Table, stampedId);
+                            StampNewTable(document, newTable, stampedId);
 
                             resolvedTableId = stampedId;
                         }
                         else
                         {
-                            int tableStart = createResult.Table.Range.Start;
+                            int tableStart = newTable.Range.Start;
                             List<Word.Table> allTables = TableResolveHelper.GetAllTablesInOrder(document);
                             int tableIndex = allTables.FindIndex(t => t.Range.Start == tableStart);
                             var idOrder = DocumentState.GetTableIdOrder();
@@ -218,10 +182,10 @@ namespace WordAddIn1
 
                     Word.Application app = document.Application
                         ?? (wordApplication as Word.Application);
-                    if (app != null && createResult.Table != null)
+                    if (app != null && newTable != null)
                     {
                         PostModifyNavigateHelper.NavigateAfterInsertObject(
-                            app, createResult.Table.Range, "create_table");
+                            app, newTable.Range, "create_table");
                     }
 
                     return new ToolResult
@@ -231,8 +195,8 @@ namespace WordAddIn1
                         {
                             table_created = true,
                             table_id = resolvedTableId,
-                            rows = parseResult.Config.Table.Rows,
-                            columns = parseResult.Config.Table.Cols,
+                            rows = parsed.Table.Rows.Count,
+                            columns = parsed.Table.ColumnCount,
                             xml_file = filename,
                             message = message
                         }

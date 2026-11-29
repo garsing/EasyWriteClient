@@ -107,10 +107,13 @@ namespace WordAddIn1
                     string tableId = selection.TableId;
                     string selectionType = selection.SelectionType;
 
-                    TableExtractDto dto;
+                    string xmlContent;
+                    int rowCount;
+                    int colCount;
+                    List<string> readWarnings = new List<string>();
                     try
                     {
-                        dto = TableFormatExtractCore.Extract(targetTable, document);
+                        xmlContent = TableMarkupExtract.FromTable(targetTable, document, out rowCount, out colCount);
                     }
                     catch (Exception ex)
                     {
@@ -123,7 +126,8 @@ namespace WordAddIn1
                         document,
                         tableIndex,
                         "format");
-                    var (saved, xmlContent) = await SaveTableFormat(dto, filename);
+                    var (saved, savedXml) = await TableFormatFileHelper.SaveXmlAsync(filename, xmlContent);
+                    xmlContent = saved ? savedXml : xmlContent;
 
                     return new ToolResult
                     {
@@ -134,8 +138,8 @@ namespace WordAddIn1
                             table_extracted = saved,
                             table_info = new
                             {
-                                rows = dto.Rows,
-                                columns = dto.Cols,
+                                rows = rowCount,
+                                columns = colCount,
                                 table_index = tableIndex,
                                 table_id = tableId,
                                 selection_type = selectionType
@@ -143,9 +147,9 @@ namespace WordAddIn1
                             format_file = filename,
                             format_saved = saved,
                             format_content = xmlContent,
-                            warnings = dto.FontStats?.Warnings ?? new List<string>(),
+                            warnings = readWarnings,
                             message = saved
-                                ? $"表格格式（General）提取并保存成功，文件名为：{filename}。单元格填空请用 getContent 空格码 + process_actions。"
+                                ? $"表格已抽出为 <table> 稿，文件名为：{filename}。"
                                 : "表格格式保存失败"
                         }
                     };

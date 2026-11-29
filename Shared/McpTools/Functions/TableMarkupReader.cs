@@ -1,0 +1,650 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Xml.Linq;
+
+namespace WordAddIn1
+{
+    public sealed class TableMarkupFont
+    {
+        public string Name { get; set; }
+
+        public float Size { get; set; }
+
+        public string Color { get; set; }
+    }
+
+    /// <summary>从 w:tbl 抽出 &lt;table&gt; 稿。等于默认的格式属性不写。</summary>
+    public static class TableMarkupReader
+    {
+        private static readonly XNamespace W = TableMarkupCatalog.W;
+
+        private static readonly string[] TableBorders =
+        {
+            "top", "left", "bottom", "right", "insideH", "insideV", "start", "end"
+        };
+
+        private static readonly string[] CellBorders =
+        {
+            "top", "left", "bottom", "right", "insideH", "insideV", "tl2br", "tr2bl", "start", "end"
+        };
+
+        public static string ReadXml(XElement tbl, TableMarkupFont wholeTable, TableMarkupFont documentDefault)
+        {
+            TableMarkupTable model = Read(tbl, wholeTable, documentDefault);
+            return Serialize(model);
+        }
+
+        public static TableMarkupTable Read(XElement tbl, TableMarkupFont wholeTable, TableMarkupFont documentDefault)
+        {
+            var table = new TableMarkupTable();
+            if (tbl == null)
+            {
+                return table;
+            }
+
+            ReadTableProperties(tbl.Element(W + "tblPr"), table.Attrs, wholeTable, documentDefault);
+            ReadGrid(tbl.Element(W + "tblGrid"), table);
+            ReadRows(tbl, table);
+            return table;
+        }
+
+        public static string Serialize(TableMarkupTable table)
+        {
+            var sb = new StringBuilder();
+            WriteTable(sb, table, 0);
+            return sb.ToString();
+        }
+
+        private static void ReadTableProperties(
+            XElement tblPr,
+            Dictionary<string, string> attrs,
+            TableMarkupFont wholeTable,
+            TableMarkupFont documentDefault)
+        {
+            if (wholeTable != null)
+            {
+                TableMarkupFont fallback = documentDefault ?? new TableMarkupFont();
+                TableMarkupCatalog.SetIf(attrs, "font-name", wholeTable.Name, fallback.Name);
+                if (wholeTable.Size > 0 && Math.Abs(wholeTable.Size - fallback.Size) > 0.05f)
+                {
+                    attrs["font-size"] = TableMarkupCatalog.FormatPoints(wholeTable.Size);
+                }
+
+                string color = TableMarkupCatalog.FormatColor(wholeTable.Color);
+                string defColor = TableMarkupCatalog.FormatColor(fallback.Color);
+                TableMarkupCatalog.SetIf(attrs, "font-color", color, defColor);
+            }
+
+            if (tblPr == null)
+            {
+                return;
+            }
+
+            string style = TableMarkupCatalog.Val(tblPr.Element(W + "tblStyle"), W);
+            if (!string.IsNullOrWhiteSpace(style)
+                && !string.Equals(style, "TableGrid", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(style, "Table Grid", StringComparison.OrdinalIgnoreCase))
+            {
+                attrs["style"] = style;
+            }
+
+            ReadWidth(attrs, "width", tblPr.Element(W + "tblW"));
+            string layout = TableMarkupCatalog.Val(tblPr.Element(W + "tblLayout"), W);
+            TableMarkupCatalog.SetIf(attrs, "layout", string.IsNullOrEmpty(layout) ? null : layout, "autofit");
+            string align = TableMarkupCatalog.Val(tblPr.Element(W + "jc"), W);
+            TableMarkupCatalog.SetIf(attrs, "align", MapAlign(align), "left");
+            ReadWidth(attrs, "indent", tblPr.Element(W + "tblInd"));
+            ReadMargins(attrs, tblPr.Element(W + "tblCellMar"));
+            ReadWidth(attrs, "cell-spacing", tblPr.Element(W + "tblCellSpacing"));
+            ReadShading(attrs, tblPr.Element(W + "shd"));
+            ReadBorders(attrs, tblPr.Element(W + "tblBorders"), TableBorders, omitDefaultGrid: true);
+            ReadLook(attrs, tblPr.Element(W + "tblLook"));
+            ReadIntAttr(attrs, "band-size-row", tblPr.Element(W + "tblStyleRowBandSize"));
+            ReadIntAttr(attrs, "band-size-col", tblPr.Element(W + "tblStyleColBandSize"));
+            if (tblPr.Element(W + "bidiVisual") != null)
+            {
+                attrs["bidi"] = "1";
+            }
+
+            string caption = TableMarkupCatalog.Val(tblPr.Element(W + "tblCaption"), W);
+            TableMarkupCatalog.SetIf(attrs, "caption", caption, null);
+            string description = TableMarkupCatalog.Val(tblPr.Element(W + "tblDescription"), W);
+            TableMarkupCatalog.SetIf(attrs, "description", description, null);
+            string overlap = TableMarkupCatalog.Val(tblPr.Element(W + "tblOverlap"), W);
+            TableMarkupCatalog.SetIf(attrs, "overlap", overlap, "never");
+            ReadFloat(attrs, tblPr.Element(W + "tblpPr"));
+        }
+
+        private static void ReadGrid(XElement grid, TableMarkupTable table)
+        {
+            if (grid == null)
+            {
+                return;
+            }
+
+            foreach (XElement col in grid.Elements(W + "gridCol"))
+            {
+                string raw = TableMarkupCatalog.Attr(col, W, "w");
+                if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+                {
+                    table.ColWidths.Add(TableMarkupCatalog.TwipsToPoints(twips));
+                }
+            }
+
+            table.HasGrid = table.ColWidths.Count > 0;
+        }
+
+        private static void ReadRows(XElement tbl, TableMarkupTable table)
+        {
+            List<XElement> rows = tbl.Elements(W + "tr").ToList();
+            Dictionary<(int row, int col), int> rowspans =
+                TableFormatExtractor.CalculateAllRowspansFromXml(rows, W);
+            for (int r = 0; r < rows.Count; r++)
+            {
+                XElement tr = rows[r];
+                var row = new TableMarkupRow();
+                ReadRowProperties(tr.Element(W + "trPr"), row.Attrs);
+                int col = GridBefore(tr.Element(W + "trPr"));
+                foreach (XElement tc in tr.Elements(W + "tc"))
+                {
+                    XElement tcPr = tc.Element(W + "tcPr");
+                    int span = GridSpan(tcPr);
+                    string vMerge = TableMarkupCatalog.Val(tcPr?.Element(W + "vMerge"), W);
+                    bool cont = tcPr?.Element(W + "vMerge") != null
+                        && !string.Equals(vMerge, "restart", StringComparison.OrdinalIgnoreCase);
+                    if (cont)
+                    {
+                        col += span;
+                        continue;
+                    }
+
+                    var cell = new TableMarkupCell();
+                    cell.ColSpan = span;
+                    if (rowspans.TryGetValue((r, col), out int rs) && rs > 1)
+                    {
+                        cell.RowSpan = rs;
+                    }
+
+                    ReadCellProperties(tcPr, cell.Attrs);
+                    cell.Text = ReadCellText(tc);
+                    foreach (XElement nested in tc.Elements(W + "tbl"))
+                    {
+                        cell.Nested.Add(Read(nested, null, null));
+                    }
+
+                    row.Cells.Add(cell);
+                    col += span;
+                }
+
+                table.Rows.Add(row);
+            }
+        }
+
+        private static void ReadRowProperties(XElement trPr, Dictionary<string, string> attrs)
+        {
+            if (trPr == null)
+            {
+                return;
+            }
+
+            XElement height = trPr.Element(W + "trHeight");
+            if (height != null)
+            {
+                string rule = TableMarkupCatalog.Attr(height, W, "hRule");
+                if (!string.IsNullOrEmpty(rule) && !string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    attrs["height-rule"] = rule;
+                    string raw = TableMarkupCatalog.Attr(height, W, "val");
+                    if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+                    {
+                        attrs["height"] = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
+                    }
+                }
+            }
+
+            if (trPr.Element(W + "tblHeader") != null)
+            {
+                attrs["header"] = "1";
+            }
+
+            if (trPr.Element(W + "cantSplit") != null)
+            {
+                attrs["cant-split"] = "1";
+            }
+
+            string align = TableMarkupCatalog.Val(trPr.Element(W + "jc"), W);
+            TableMarkupCatalog.SetIf(attrs, "align", MapAlign(align), "left");
+            ReadWidth(attrs, "cell-spacing", trPr.Element(W + "tblCellSpacing"));
+            if (trPr.Element(W + "hidden") != null)
+            {
+                attrs["hidden"] = "1";
+            }
+
+            ReadCount(attrs, "grid-before", trPr.Element(W + "gridBefore"));
+            ReadCount(attrs, "grid-after", trPr.Element(W + "gridAfter"));
+            ReadWidth(attrs, "width-before", trPr.Element(W + "wBefore"));
+            ReadWidth(attrs, "width-after", trPr.Element(W + "wAfter"));
+        }
+
+        private static void ReadCellProperties(XElement tcPr, Dictionary<string, string> attrs)
+        {
+            if (tcPr == null)
+            {
+                return;
+            }
+
+            ReadWidth(attrs, "width", tcPr.Element(W + "tcW"));
+            ReadShading(attrs, tcPr.Element(W + "shd"));
+            string valign = TableMarkupCatalog.Val(tcPr.Element(W + "vAlign"), W);
+            TableMarkupCatalog.SetIf(attrs, "valign", valign, "top");
+            string direction = TableMarkupCatalog.Val(tcPr.Element(W + "textDirection"), W);
+            TableMarkupCatalog.SetIf(attrs, "text-direction", direction, "lrTb");
+            ReadMargins(attrs, tcPr.Element(W + "tcMar"));
+            if (tcPr.Element(W + "noWrap") != null)
+            {
+                attrs["no-wrap"] = "1";
+            }
+
+            if (tcPr.Element(W + "tcFitText") != null)
+            {
+                attrs["fit-text"] = "1";
+            }
+
+            if (tcPr.Element(W + "hideMark") != null)
+            {
+                attrs["hide-mark"] = "1";
+            }
+
+            ReadBorders(attrs, tcPr.Element(W + "tcBorders"), CellBorders, omitDefaultGrid: false);
+            string headers = TableMarkupCatalog.Val(tcPr.Element(W + "headers"), W);
+            TableMarkupCatalog.SetIf(attrs, "headers", headers, null);
+        }
+
+        private static string ReadCellText(XElement tc)
+        {
+            var sb = new StringBuilder();
+            bool anyPara = false;
+            foreach (XElement p in tc.Elements(W + "p"))
+            {
+                var para = new StringBuilder();
+                foreach (XElement run in p.Elements(W + "r"))
+                {
+                    string text = string.Concat(run.Descendants(W + "t").Select(t => (string)t));
+                    if (text.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    XElement rPr = run.Element(W + "rPr");
+                    bool bold = rPr?.Element(W + "b") != null
+                        && !string.Equals(TableMarkupCatalog.Val(rPr.Element(W + "b"), W), "0", StringComparison.Ordinal);
+                    bool italic = rPr?.Element(W + "i") != null
+                        && !string.Equals(TableMarkupCatalog.Val(rPr.Element(W + "i"), W), "0", StringComparison.Ordinal);
+                    string color = TableMarkupCatalog.FormatColor(TableMarkupCatalog.Val(rPr?.Element(W + "color"), W));
+                    if (bold || italic || color != null)
+                    {
+                        para.Append("<span style=\"");
+                        if (color != null)
+                        {
+                            para.Append("color:").Append(color).Append(';');
+                        }
+
+                        if (bold)
+                        {
+                            para.Append("font-weight:bold;");
+                        }
+
+                        if (italic)
+                        {
+                            para.Append("font-style:italic;");
+                        }
+
+                        para.Append("\">").Append(WebUtility.HtmlEncode(text)).Append("</span>");
+                    }
+                    else
+                    {
+                        para.Append(WebUtility.HtmlEncode(text));
+                    }
+                }
+
+                if (para.Length == 0)
+                {
+                    continue;
+                }
+
+                if (anyPara)
+                {
+                    sb.Append('\n');
+                }
+
+                sb.Append(para);
+                anyPara = true;
+            }
+
+            return sb.ToString();
+        }
+
+        private static void ReadBorders(
+            Dictionary<string, string> attrs,
+            XElement borders,
+            string[] names,
+            bool omitDefaultGrid)
+        {
+            if (borders == null)
+            {
+                return;
+            }
+
+            var formatted = new Dictionary<string, string>();
+            foreach (string name in names)
+            {
+                XElement edge = borders.Element(W + name);
+                if (edge == null)
+                {
+                    continue;
+                }
+
+                formatted[name] = TableMarkupCatalog.BorderText(
+                    TableMarkupCatalog.Val(edge, W),
+                    TableMarkupCatalog.Attr(edge, W, "sz"),
+                    TableMarkupCatalog.Attr(edge, W, "color"),
+                    TableMarkupCatalog.Attr(edge, W, "space"));
+            }
+
+            if (omitDefaultGrid && IsDefaultGrid(formatted))
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<string, string> pair in formatted)
+            {
+                if (pair.Value == "nil" && !omitDefaultGrid)
+                {
+                    continue;
+                }
+
+                attrs["border-" + BorderKey(pair.Key)] = pair.Value;
+            }
+        }
+
+        private static bool IsDefaultGrid(Dictionary<string, string> formatted)
+        {
+            string[] required = { "top", "left", "bottom", "right", "insideH", "insideV" };
+            if (formatted.Count < required.Length)
+            {
+                return false;
+            }
+
+            foreach (string name in required)
+            {
+                if (!formatted.TryGetValue(name, out string text) || !TableMarkupCatalog.IsDefaultGridBorder(text))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static string BorderKey(string ooxmlName)
+        {
+            switch (ooxmlName)
+            {
+                case "insideH": return "inside-h";
+                case "insideV": return "inside-v";
+                case "tl2br": return "tl2br";
+                case "tr2bl": return "tr2bl";
+                default: return ooxmlName;
+            }
+        }
+
+        private static void ReadShading(Dictionary<string, string> attrs, XElement shd)
+        {
+            if (shd == null)
+            {
+                return;
+            }
+
+            string fill = TableMarkupCatalog.FormatColor(TableMarkupCatalog.Attr(shd, W, "fill"));
+            TableMarkupCatalog.SetIf(attrs, "fill", fill, null);
+            string style = TableMarkupCatalog.Val(shd, W);
+            TableMarkupCatalog.SetIf(attrs, "fill-style", style, "clear");
+            string color = TableMarkupCatalog.FormatColor(TableMarkupCatalog.Attr(shd, W, "color"));
+            TableMarkupCatalog.SetIf(attrs, "fill-color", color, null);
+        }
+
+        private static void ReadMargins(Dictionary<string, string> attrs, XElement mar)
+        {
+            if (mar == null)
+            {
+                return;
+            }
+
+            ReadWidth(attrs, "margin-top", mar.Element(W + "top"));
+            ReadWidth(attrs, "margin-left", mar.Element(W + "left"));
+            ReadWidth(attrs, "margin-bottom", mar.Element(W + "bottom"));
+            ReadWidth(attrs, "margin-right", mar.Element(W + "right"));
+        }
+
+        private static void ReadWidth(Dictionary<string, string> attrs, string key, XElement element)
+        {
+            if (element == null)
+            {
+                return;
+            }
+
+            string formatted = TableMarkupCatalog.FormatWidth(
+                TableMarkupCatalog.Attr(element, W, "type"),
+                TableMarkupCatalog.Attr(element, W, "w"));
+            string omit = key == "width" || key.StartsWith("margin", StringComparison.Ordinal) || key == "indent" || key == "cell-spacing"
+                ? (formatted == "0" || formatted == "auto" && key == "width" ? formatted : (formatted == "0" ? "0" : null))
+                : null;
+            if (key == "width" && formatted == "auto")
+            {
+                return;
+            }
+
+            if ((key == "indent" || key.StartsWith("margin", StringComparison.Ordinal) || key == "cell-spacing"
+                    || key == "width-before" || key == "width-after")
+                && formatted == "0")
+            {
+                return;
+            }
+
+            TableMarkupCatalog.SetIf(attrs, key, formatted, omit);
+        }
+
+        private static void ReadLook(Dictionary<string, string> attrs, XElement look)
+        {
+            if (look == null)
+            {
+                return;
+            }
+
+            var on = new List<string>();
+            AddLook(on, look, "firstRow", "header");
+            AddLook(on, look, "lastRow", "total");
+            AddLook(on, look, "firstColumn", "first-col");
+            AddLook(on, look, "lastColumn", "last-col");
+            if (TableMarkupCatalog.Attr(look, W, "noHBand") == "0")
+            {
+                on.Add("band-row");
+            }
+
+            if (TableMarkupCatalog.Attr(look, W, "noVBand") == "0")
+            {
+                on.Add("band-col");
+            }
+
+            if (on.Count > 0)
+            {
+                attrs["look"] = string.Join(" ", on);
+            }
+        }
+
+        private static void AddLook(List<string> on, XElement look, string attr, string token)
+        {
+            if (TableMarkupCatalog.Attr(look, W, attr) == "1")
+            {
+                on.Add(token);
+            }
+        }
+
+        private static void ReadFloat(Dictionary<string, string> attrs, XElement pPr)
+        {
+            if (pPr == null)
+            {
+                return;
+            }
+
+            attrs["wrap"] = "around";
+            Copy(attrs, "x-anchor", TableMarkupCatalog.Attr(pPr, W, "horzAnchor"));
+            Copy(attrs, "y-anchor", TableMarkupCatalog.Attr(pPr, W, "vertAnchor"));
+            Copy(attrs, "x-spec", TableMarkupCatalog.Attr(pPr, W, "tblpXSpec"));
+            Copy(attrs, "y-spec", TableMarkupCatalog.Attr(pPr, W, "tblpYSpec"));
+            CopyTwips(attrs, "x", TableMarkupCatalog.Attr(pPr, W, "tblpX"));
+            CopyTwips(attrs, "y", TableMarkupCatalog.Attr(pPr, W, "tblpY"));
+            CopyTwips(attrs, "from-left", TableMarkupCatalog.Attr(pPr, W, "leftFromText"));
+            CopyTwips(attrs, "from-right", TableMarkupCatalog.Attr(pPr, W, "rightFromText"));
+            CopyTwips(attrs, "from-top", TableMarkupCatalog.Attr(pPr, W, "topFromText"));
+            CopyTwips(attrs, "from-bottom", TableMarkupCatalog.Attr(pPr, W, "bottomFromText"));
+        }
+
+        private static void Copy(Dictionary<string, string> attrs, string key, string value)
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                attrs[key] = value;
+            }
+        }
+
+        private static void CopyTwips(Dictionary<string, string> attrs, string key, string raw)
+        {
+            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+            {
+                attrs[key] = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
+            }
+        }
+
+        private static void ReadIntAttr(Dictionary<string, string> attrs, string key, XElement element)
+        {
+            string val = TableMarkupCatalog.Val(element, W);
+            if (!string.IsNullOrEmpty(val) && val != "0")
+            {
+                attrs[key] = val;
+            }
+        }
+
+        private static void ReadCount(Dictionary<string, string> attrs, string key, XElement element)
+        {
+            string val = TableMarkupCatalog.Val(element, W);
+            if (!string.IsNullOrEmpty(val) && val != "0")
+            {
+                attrs[key] = val;
+            }
+        }
+
+        private static int GridBefore(XElement trPr)
+        {
+            string val = TableMarkupCatalog.Val(trPr?.Element(W + "gridBefore"), W);
+            return int.TryParse(val, out int n) ? n : 0;
+        }
+
+        private static int GridSpan(XElement tcPr)
+        {
+            string val = TableMarkupCatalog.Val(tcPr?.Element(W + "gridSpan"), W);
+            return int.TryParse(val, out int n) && n > 0 ? n : 1;
+        }
+
+        private static string MapAlign(string jc)
+        {
+            if (string.Equals(jc, "center", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(jc, "right", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(jc, "left", StringComparison.OrdinalIgnoreCase))
+            {
+                return jc.ToLowerInvariant();
+            }
+
+            return null;
+        }
+
+        private static void WriteTable(StringBuilder sb, TableMarkupTable table, int indent)
+        {
+            string pad = new string(' ', indent);
+            sb.Append(pad).Append("<table");
+            WriteAttrs(sb, table.Attrs);
+            sb.Append(">\n");
+            if (table.HasGrid)
+            {
+                sb.Append(pad).Append("  <tblGrid>\n");
+                foreach (float width in table.ColWidths)
+                {
+                    sb.Append(pad).Append("    <gridCol width=\"")
+                        .Append(TableMarkupCatalog.FormatPoints(width)).Append("\"/>\n");
+                }
+
+                sb.Append(pad).Append("  </tblGrid>\n");
+            }
+
+            foreach (TableMarkupRow row in table.Rows)
+            {
+                sb.Append(pad).Append("  <tr");
+                WriteAttrs(sb, row.Attrs);
+                sb.Append(">\n");
+                foreach (TableMarkupCell cell in row.Cells)
+                {
+                    sb.Append(pad).Append("    <td");
+                    if (cell.ColSpan > 1)
+                    {
+                        sb.Append(" colspan=\"").Append(cell.ColSpan.ToString(CultureInfo.InvariantCulture)).Append('"');
+                    }
+
+                    if (cell.RowSpan > 1)
+                    {
+                        sb.Append(" rowspan=\"").Append(cell.RowSpan.ToString(CultureInfo.InvariantCulture)).Append('"');
+                    }
+
+                    WriteAttrs(sb, cell.Attrs);
+                    bool empty = string.IsNullOrEmpty(cell.Text) && cell.Nested.Count == 0;
+                    if (empty)
+                    {
+                        sb.Append("/>\n");
+                        continue;
+                    }
+
+                    sb.Append(">");
+                    sb.Append(cell.Text);
+                    foreach (TableMarkupTable nested in cell.Nested)
+                    {
+                        sb.Append("\n");
+                        WriteTable(sb, nested, indent + 6);
+                        sb.Append(pad).Append("    ");
+                    }
+
+                    sb.Append("</td>\n");
+                }
+
+                sb.Append(pad).Append("  </tr>\n");
+            }
+
+            sb.Append(pad).Append("</table>\n");
+        }
+
+        private static void WriteAttrs(StringBuilder sb, Dictionary<string, string> attrs)
+        {
+            foreach (KeyValuePair<string, string> pair in attrs)
+            {
+                sb.Append(' ').Append(pair.Key).Append("=\"").Append(EscapeAttr(pair.Value)).Append('"');
+            }
+        }
+
+        private static string EscapeAttr(string value)
+        {
+            return WebUtility.HtmlEncode(value ?? "");
+        }
+    }
+}

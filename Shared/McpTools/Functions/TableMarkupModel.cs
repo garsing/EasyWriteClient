@@ -1,0 +1,67 @@
+using System.Collections.Generic;
+
+namespace WordAddIn1
+{
+    public sealed class TableMarkupCell
+    {
+        public Dictionary<string, string> Attrs { get; } = new Dictionary<string, string>();
+
+        public string Text { get; set; } = "";
+
+        public int ColSpan { get; set; } = 1;
+
+        public int RowSpan { get; set; } = 1;
+
+        public List<TableMarkupTable> Nested { get; } = new List<TableMarkupTable>();
+    }
+
+    public sealed class TableMarkupRow
+    {
+        public Dictionary<string, string> Attrs { get; } = new Dictionary<string, string>();
+
+        public List<TableMarkupCell> Cells { get; } = new List<TableMarkupCell>();
+    }
+
+    public sealed class TableMarkupTable
+    {
+        public Dictionary<string, string> Attrs { get; } = new Dictionary<string, string>();
+
+        public List<float> ColWidths { get; } = new List<float>();
+
+        public bool HasGrid { get; set; }
+
+        public List<TableMarkupRow> Rows { get; } = new List<TableMarkupRow>();
+
+        public int ColumnCount
+        {
+            get
+            {
+                int cols = ColWidths.Count;
+                foreach (TableMarkupRow row in Rows)
+                {
+                    int used = 0;
+                    foreach (TableMarkupCell cell in row.Cells)
+                    {
+                        used += cell.ColSpan < 1 ? 1 : cell.ColSpan;
+                    }
+
+                    if (used > cols)
+                    {
+                        cols = used;
+                    }
+                }
+
+                return cols;
+            }
+        }
+    }
+
+    public sealed class TableMarkupParseResult
+    {
+        public bool Success { get; set; }
+
+        public string Error { get; set; }
+
+        public TableMarkupTable Table { get; set; }
+    }
+}

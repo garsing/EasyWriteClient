@@ -138,7 +138,7 @@ namespace WordAddIn1
             }
 
             var data = BuildResultData(tid, kbTid, storageUuid, docName, kbUuid, applyResult, doc);
-            data["message"] = "KB 表格格式精迁成功（仅迁移 General 部分，未改 Table/单元格文字）";
+            data["message"] = "KB 表格已按 <table> 稿套回";
             if (applyResult.RowCount.HasValue)
             {
                 data["rows"] = applyResult.RowCount.Value;

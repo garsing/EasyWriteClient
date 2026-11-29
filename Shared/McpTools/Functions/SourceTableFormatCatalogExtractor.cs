@@ -49,37 +49,34 @@ namespace WordAddIn1
                     continue;
                 }
 
-                TableExtractDto dto = TableFormatExtractCore.Extract(tables[i]);
-                string xml = TableFormatXmlBuilder.BuildGeneralOnly(dto);
+                TableMarkupTable model = TableMarkupReader.Read(tables[i], null, null);
+                string xml = TableMarkupReader.Serialize(model);
 
                 var entry = new Dictionary<string, object>
                 {
                     ["kb_table_id"] = tableId,
-                    ["rows"] = dto.Rows,
-                    ["cols"] = dto.Cols,
+                    ["rows"] = model.Rows.Count,
+                    ["cols"] = model.ColumnCount,
                     ["xml_content"] = xml
                 };
-                if (!string.IsNullOrEmpty(dto.Style))
+                if (model.Attrs.TryGetValue("style", out string styleName))
                 {
-                    entry["Style"] = dto.Style;
+                    entry["Style"] = styleName;
                 }
 
-                if (dto.FontStats != null)
+                if (model.Attrs.TryGetValue("font-name", out string fontName))
                 {
-                    if (!string.IsNullOrEmpty(dto.FontStats.TableFontName))
-                    {
-                        entry["TableFontName"] = dto.FontStats.TableFontName;
-                    }
+                    entry["TableFontName"] = fontName;
+                }
 
-                    if (dto.FontStats.TableFontSize > 0)
-                    {
-                        entry["TableFontSize"] = dto.FontStats.TableFontSize;
-                    }
+                if (model.Attrs.TryGetValue("font-size", out string fontSize))
+                {
+                    entry["TableFontSize"] = fontSize;
+                }
 
-                    if (!string.IsNullOrEmpty(dto.FontStats.TableFontColor))
-                    {
-                        entry["TableFontColor"] = dto.FontStats.TableFontColor;
-                    }
+                if (model.Attrs.TryGetValue("font-color", out string fontColor))
+                {
+                    entry["TableFontColor"] = fontColor;
                 }
 
                 catalog.Add(entry);

@@ -57,35 +57,24 @@ namespace WordAddIn1
                 return result;
             }
 
-            var parseResult = TableConfigXmlParser.Parse(xmlContent);
-            if (parseResult.Config == null)
+            TableMarkupParseResult parsed = TableMarkupParser.Parse(xmlContent);
+            if (!parsed.Success)
             {
                 result.Success = false;
-                result.Error = parseResult.Error ?? "XML 解析失败";
+                result.Error = parsed.Error ?? TableMarkupCatalog.RejectOldXml;
                 return result;
             }
 
-            TableApplyConfig config = parseResult.Config;
-            TableGeneralFormat general = config.General;
-
-            if (general == null
-                || (!TableGeneralFormatApplyHelper.HasAnyFontField(general)
-                    && !TableGeneralFormatApplyHelper.ShouldApplyThreeLine(general.StyleConfig)))
+            TableMarkupWriteResult written = TableMarkupWriter.ApplyExisting(table, parsed.Table);
+            if (written.Warnings.Count > 0)
             {
-                result.Success = true;
-                return result;
+                result.Warnings.AddRange(written.Warnings);
             }
 
-            var applyResult = TableGeneralFormatApplyHelper.ApplyGeneralToTable(table, general);
-            if (applyResult.Warnings != null && applyResult.Warnings.Count > 0)
-            {
-                result.Warnings.AddRange(applyResult.Warnings);
-            }
-
-            result.Success = applyResult.Success;
-            result.Error = applyResult.Error;
-            result.RowCount = applyResult.RowCount;
-            result.ColumnCount = applyResult.ColumnCount;
+            result.Success = written.Success;
+            result.Error = written.Error;
+            result.RowCount = parsed.Table.Rows.Count;
+            result.ColumnCount = parsed.Table.ColumnCount;
             return result;
         }
 
