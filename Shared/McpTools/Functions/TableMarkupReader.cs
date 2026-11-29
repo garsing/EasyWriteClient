@@ -306,13 +306,19 @@ namespace WordAddIn1
                     rule = "atLeast";
                 }
 
-                if (!string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase))
+                string formatted = null;
+                string raw = TableMarkupCatalog.Attr(height, W, "val");
+                if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+                {
+                    formatted = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
+                }
+
+                if (!TableMarkupCatalog.IsOmittedRowHeight(rule, formatted))
                 {
                     attrs["height-rule"] = rule;
-                    string raw = TableMarkupCatalog.Attr(height, W, "val");
-                    if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+                    if (formatted != null)
                     {
-                        attrs["height"] = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
+                        attrs["height"] = formatted;
                     }
                 }
             }

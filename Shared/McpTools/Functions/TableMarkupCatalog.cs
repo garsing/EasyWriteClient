@@ -301,6 +301,25 @@ namespace WordAddIn1
             return formatted == "0" || formatted == "9";
         }
 
+        /// <summary>
+        /// auto 是默认。WPS 打开 auto 后常改成 atLeast 且高度 0，同样省。
+        /// </summary>
+        public static bool IsOmittedRowHeight(string rule, string formattedHeight)
+        {
+            if (string.IsNullOrEmpty(rule)
+                || string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.Equals(rule, "atLeast", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return string.IsNullOrEmpty(formattedHeight) || formattedHeight == "0";
+        }
+
         /// <summary>Word 打开空表常写成 04A0：标题行、首列、行条纹。</summary>
         public static bool IsOmittedLook(IList<string> tokens)
         {

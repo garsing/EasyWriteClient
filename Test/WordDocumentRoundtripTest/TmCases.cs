@@ -254,7 +254,8 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTblRows("<w:trHeight w:val=\"360\" w:hRule=\"exact\"/>"), xml => xml.Contains("height=\"18\"") && xml.Contains("height-rule=\"exact\""));
                     return;
                 case "tm-row-auto":
-                    Read(run, s, id, GridTblRows("<w:trHeight w:val=\"0\" w:hRule=\"auto\"/>"), xml => !xml.Contains("height-rule"));
+                    Read(run, s, id, GridTblRows("<w:trHeight w:val=\"0\" w:hRule=\"auto\"/>"),
+                        xml => Absent(xml, "height-rule", "height=\"0\""));
                     return;
                 case "tm-row-header":
                     Read(run, s, id, GridTblRows("<w:tblHeader/>"), xml => xml.Contains("header=\"1\""));
