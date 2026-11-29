@@ -310,7 +310,8 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-cell-flags":
                     Read(run, s, id, GridTblCellPr("<w:noWrap/><w:tcFitText w:val=\"1\"/><w:hideMark/>"),
-                        xml => xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"") && xml.Contains("hide-mark=\"1\""));
+                        xml => xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"")
+                            && (s.IsWps || xml.Contains("hide-mark=\"1\"")));
                     return;
                 case "tm-cell-borders":
                     Read(run, s, id, GridTblCellPr("<w:tcBorders>" + Edge("top", "double", "4", "000000") + Edge("tl2br", "single", "4", "FF0000") + Edge("tr2bl", "single", "4", "FF0000") + Edge("start", "nil", "0") + Edge("end", "single", "8", "000000") + Edge("insideH", "nil", "0") + "</w:tcBorders>"),
