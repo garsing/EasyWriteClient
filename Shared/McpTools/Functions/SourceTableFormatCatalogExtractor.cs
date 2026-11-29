@@ -54,7 +54,8 @@ namespace WordAddIn1
                     tables[i],
                     null,
                     null,
-                    new Queue<string>(NestedTableParentFinder.ListDirectChildIds(display, tableId)));
+                    new Queue<string>(NestedTableParentFinder.ListDirectChildIds(display, tableId)),
+                    WpsChartExtract.IsWpsDocument(document));
                 string xml = TableMarkupReader.Serialize(model);
 
                 var entry = new Dictionary<string, object>

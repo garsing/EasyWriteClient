@@ -40,19 +40,21 @@ namespace WordAddIn1
             }
 
             Queue<string> nestedIds = DirectNestedIds(document, tableId);
+            bool wps = WpsChartExtract.IsWpsDocument(document);
             TableMarkupTable model = TableMarkupReader.Read(
                 tbl,
                 WholeFont(table),
                 DocumentFont(document),
-                nestedIds);
-            FillLiveLayout(model, table);
-            FillLiveOverlap(model, table);
+                nestedIds,
+                wps);
+            FillLiveLayout(model, table, wps);
+            FillLiveOverlap(model, table, wps);
             rows = model.Rows.Count;
             cols = model.ColumnCount;
             return TableMarkupReader.Serialize(model);
         }
 
-        private static void FillLiveOverlap(TableMarkupTable model, Word.Table table)
+        private static void FillLiveOverlap(TableMarkupTable model, Word.Table table, bool wps)
         {
             if (model == null || model.Attrs.ContainsKey("overlap") || table == null)
             {
@@ -71,7 +73,15 @@ namespace WordAddIn1
                     live = ((dynamic)table.Rows).AllowOverlap;
                 }
 
-                if (live != null && Convert.ToInt32(live, CultureInfo.InvariantCulture) != 0)
+                bool allow = live != null && Convert.ToInt32(live, CultureInfo.InvariantCulture) != 0;
+                if (wps)
+                {
+                    if (!allow)
+                    {
+                        model.Attrs["overlap"] = "never";
+                    }
+                }
+                else if (allow)
                 {
                     model.Attrs["overlap"] = "overlap";
                 }
@@ -81,7 +91,7 @@ namespace WordAddIn1
             }
         }
 
-        private static void FillLiveLayout(TableMarkupTable model, Word.Table table)
+        private static void FillLiveLayout(TableMarkupTable model, Word.Table table, bool wps)
         {
             if (model == null || model.Attrs.ContainsKey("layout") || table == null)
             {
@@ -90,7 +100,15 @@ namespace WordAddIn1
 
             try
             {
-                if (!table.AllowAutoFit)
+                bool autoFit = table.AllowAutoFit;
+                if (wps)
+                {
+                    if (autoFit)
+                    {
+                        model.Attrs["layout"] = "autofit";
+                    }
+                }
+                else if (!autoFit)
                 {
                     model.Attrs["layout"] = "fixed";
                 }

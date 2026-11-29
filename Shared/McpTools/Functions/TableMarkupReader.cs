@@ -34,13 +34,22 @@ namespace WordAddIn1
 
         public static string ReadXml(XElement tbl, TableMarkupFont wholeTable, TableMarkupFont documentDefault)
         {
-            TableMarkupTable model = Read(tbl, wholeTable, documentDefault);
+            return ReadXml(tbl, wholeTable, documentDefault, wpsDefaults: false);
+        }
+
+        public static string ReadXml(
+            XElement tbl,
+            TableMarkupFont wholeTable,
+            TableMarkupFont documentDefault,
+            bool wpsDefaults)
+        {
+            TableMarkupTable model = Read(tbl, wholeTable, documentDefault, nestedChildIds: null, wpsDefaults);
             return Serialize(model);
         }
 
         public static TableMarkupTable Read(XElement tbl, TableMarkupFont wholeTable, TableMarkupFont documentDefault)
         {
-            return Read(tbl, wholeTable, documentDefault, nestedChildIds: null);
+            return Read(tbl, wholeTable, documentDefault, nestedChildIds: null, wpsDefaults: false);
         }
 
         public static TableMarkupTable Read(
@@ -49,16 +58,26 @@ namespace WordAddIn1
             TableMarkupFont documentDefault,
             Queue<string> nestedChildIds)
         {
+            return Read(tbl, wholeTable, documentDefault, nestedChildIds, wpsDefaults: false);
+        }
+
+        public static TableMarkupTable Read(
+            XElement tbl,
+            TableMarkupFont wholeTable,
+            TableMarkupFont documentDefault,
+            Queue<string> nestedChildIds,
+            bool wpsDefaults)
+        {
             var table = new TableMarkupTable();
             if (tbl == null)
             {
                 return table;
             }
 
-            ReadTableProperties(tbl.Element(W + "tblPr"), table.Attrs, wholeTable, documentDefault);
+            ReadTableProperties(tbl.Element(W + "tblPr"), table.Attrs, wholeTable, documentDefault, wpsDefaults);
             ReadGrid(tbl.Element(W + "tblGrid"), table);
             bool rightToLeft = tbl.Element(W + "tblPr")?.Element(W + "bidiVisual") != null;
-            ReadRows(tbl, table, rightToLeft, nestedChildIds ?? new Queue<string>());
+            ReadRows(tbl, table, rightToLeft, nestedChildIds ?? new Queue<string>(), wpsDefaults);
             return table;
         }
 
@@ -73,7 +92,8 @@ namespace WordAddIn1
             XElement tblPr,
             Dictionary<string, string> attrs,
             TableMarkupFont wholeTable,
-            TableMarkupFont documentDefault)
+            TableMarkupFont documentDefault,
+            bool wpsDefaults)
         {
             if (wholeTable != null)
             {
@@ -95,21 +115,23 @@ namespace WordAddIn1
             }
 
             string style = TableMarkupCatalog.Val(tblPr.Element(W + "tblStyle"), W);
-            if (!string.IsNullOrWhiteSpace(style)
-                && !string.Equals(style, "TableGrid", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(style, "Table Grid", StringComparison.OrdinalIgnoreCase))
+            if (!TableMarkupCatalog.IsDefaultTableStyle(style, wpsDefaults))
             {
                 attrs["style"] = style;
             }
 
-            ReadWidth(attrs, "width", tblPr.Element(W + "tblW"));
+            ReadWidth(attrs, "width", tblPr.Element(W + "tblW"), wpsDefaults);
             string layout = TableMarkupCatalog.Val(tblPr.Element(W + "tblLayout"), W);
-            TableMarkupCatalog.SetIf(attrs, "layout", string.IsNullOrEmpty(layout) ? null : layout, "autofit");
+            if (!TableMarkupCatalog.IsOmittedLayout(layout, wpsDefaults))
+            {
+                attrs["layout"] = layout;
+            }
+
             string align = TableMarkupCatalog.Val(tblPr.Element(W + "jc"), W);
             TableMarkupCatalog.SetIf(attrs, "align", MapAlign(align), "left");
-            ReadWidth(attrs, "indent", tblPr.Element(W + "tblInd"));
-            ReadMargins(attrs, tblPr.Element(W + "tblCellMar"));
-            ReadWidth(attrs, "cell-spacing", tblPr.Element(W + "tblCellSpacing"));
+            ReadWidth(attrs, "indent", tblPr.Element(W + "tblInd"), wpsDefaults);
+            ReadMargins(attrs, tblPr.Element(W + "tblCellMar"), wpsDefaults);
+            ReadWidth(attrs, "cell-spacing", tblPr.Element(W + "tblCellSpacing"), wpsDefaults);
             ReadShading(attrs, tblPr.Element(W + "shd"));
             bool rightToLeft = tblPr.Element(W + "bidiVisual") != null;
             ReadBorders(attrs, tblPr.Element(W + "tblBorders"), TableBorders, omitDefaultGrid: true, rightToLeft);
@@ -124,7 +146,11 @@ namespace WordAddIn1
             string description = TableMarkupCatalog.Val(tblPr.Element(W + "tblDescription"), W);
             TableMarkupCatalog.SetIf(attrs, "description", description, null);
             string overlap = TableMarkupCatalog.Val(tblPr.Element(W + "tblOverlap"), W);
-            TableMarkupCatalog.SetIf(attrs, "overlap", overlap, "never");
+            if (!TableMarkupCatalog.IsOmittedOverlap(overlap, wpsDefaults))
+            {
+                attrs["overlap"] = overlap;
+            }
+
             ReadFloat(attrs, tblPr.Element(W + "tblpPr"));
         }
 
@@ -151,7 +177,8 @@ namespace WordAddIn1
             XElement tbl,
             TableMarkupTable table,
             bool rightToLeft,
-            Queue<string> nestedChildIds)
+            Queue<string> nestedChildIds,
+            bool wpsDefaults)
         {
             List<XElement> rows = tbl.Elements(W + "tr").ToList();
             Dictionary<(int row, int col), int> rowspans =
@@ -160,7 +187,7 @@ namespace WordAddIn1
             {
                 XElement tr = rows[r];
                 var row = new TableMarkupRow();
-                ReadRowProperties(tr.Element(W + "trPr"), row.Attrs);
+                ReadRowProperties(tr.Element(W + "trPr"), row.Attrs, wpsDefaults);
                 int col = GridBefore(tr.Element(W + "trPr"));
                 foreach (XElement tc in tr.Elements(W + "tc"))
                 {
@@ -182,7 +209,7 @@ namespace WordAddIn1
                         cell.RowSpan = rs;
                     }
 
-                    ReadCellProperties(tcPr, cell.Attrs, rightToLeft);
+                    ReadCellProperties(tcPr, cell.Attrs, rightToLeft, wpsDefaults);
                     ReadCellHostAndNested(tc, tbl, cell, nestedChildIds);
 
                     row.Cells.Add(cell);
@@ -263,7 +290,7 @@ namespace WordAddIn1
             }
         }
 
-        private static void ReadRowProperties(XElement trPr, Dictionary<string, string> attrs)
+        private static void ReadRowProperties(XElement trPr, Dictionary<string, string> attrs, bool wpsDefaults)
         {
             if (trPr == null)
             {
@@ -302,27 +329,31 @@ namespace WordAddIn1
 
             string align = TableMarkupCatalog.Val(trPr.Element(W + "jc"), W);
             TableMarkupCatalog.SetIf(attrs, "align", MapAlign(align), "left");
-            ReadWidth(attrs, "cell-spacing", trPr.Element(W + "tblCellSpacing"));
+            ReadWidth(attrs, "cell-spacing", trPr.Element(W + "tblCellSpacing"), wpsDefaults);
             ReadCount(attrs, "grid-before", trPr.Element(W + "gridBefore"));
             ReadCount(attrs, "grid-after", trPr.Element(W + "gridAfter"));
-            ReadWidth(attrs, "width-before", trPr.Element(W + "wBefore"));
-            ReadWidth(attrs, "width-after", trPr.Element(W + "wAfter"));
+            ReadWidth(attrs, "width-before", trPr.Element(W + "wBefore"), wpsDefaults);
+            ReadWidth(attrs, "width-after", trPr.Element(W + "wAfter"), wpsDefaults);
         }
 
-        private static void ReadCellProperties(XElement tcPr, Dictionary<string, string> attrs, bool rightToLeft)
+        private static void ReadCellProperties(
+            XElement tcPr,
+            Dictionary<string, string> attrs,
+            bool rightToLeft,
+            bool wpsDefaults)
         {
             if (tcPr == null)
             {
                 return;
             }
 
-            ReadWidth(attrs, "width", tcPr.Element(W + "tcW"));
+            ReadWidth(attrs, "width", tcPr.Element(W + "tcW"), wpsDefaults);
             ReadShading(attrs, tcPr.Element(W + "shd"));
             string valign = TableMarkupCatalog.Val(tcPr.Element(W + "vAlign"), W);
             TableMarkupCatalog.SetIf(attrs, "valign", valign, "top");
             string direction = TableMarkupCatalog.Val(tcPr.Element(W + "textDirection"), W);
             TableMarkupCatalog.SetIf(attrs, "text-direction", direction, "lrTb");
-            ReadMargins(attrs, tcPr.Element(W + "tcMar"));
+            ReadMargins(attrs, tcPr.Element(W + "tcMar"), wpsDefaults);
             if (tcPr.Element(W + "noWrap") != null)
             {
                 attrs["no-wrap"] = "1";
@@ -531,20 +562,20 @@ namespace WordAddIn1
             TableMarkupCatalog.SetIf(attrs, "fill-color", color, null);
         }
 
-        private static void ReadMargins(Dictionary<string, string> attrs, XElement mar)
+        private static void ReadMargins(Dictionary<string, string> attrs, XElement mar, bool wpsDefaults)
         {
             if (mar == null)
             {
                 return;
             }
 
-            ReadWidth(attrs, "margin-top", mar.Element(W + "top"));
-            ReadWidth(attrs, "margin-left", mar.Element(W + "left"));
-            ReadWidth(attrs, "margin-bottom", mar.Element(W + "bottom"));
-            ReadWidth(attrs, "margin-right", mar.Element(W + "right"));
+            ReadWidth(attrs, "margin-top", mar.Element(W + "top"), wpsDefaults);
+            ReadWidth(attrs, "margin-left", mar.Element(W + "left"), wpsDefaults);
+            ReadWidth(attrs, "margin-bottom", mar.Element(W + "bottom"), wpsDefaults);
+            ReadWidth(attrs, "margin-right", mar.Element(W + "right"), wpsDefaults);
         }
 
-        private static void ReadWidth(Dictionary<string, string> attrs, string key, XElement element)
+        private static void ReadWidth(Dictionary<string, string> attrs, string key, XElement element, bool wpsDefaults)
         {
             if (element == null)
             {
@@ -554,9 +585,6 @@ namespace WordAddIn1
             string formatted = TableMarkupCatalog.FormatWidth(
                 TableMarkupCatalog.Attr(element, W, "type"),
                 TableMarkupCatalog.Attr(element, W, "w"));
-            string omit = key == "width" || key.StartsWith("margin", StringComparison.Ordinal) || key == "indent" || key == "cell-spacing"
-                ? (formatted == "0" || formatted == "auto" && key == "width" ? formatted : (formatted == "0" ? "0" : null))
-                : null;
             if (key == "width" && formatted == "auto")
             {
                 return;
@@ -564,11 +592,12 @@ namespace WordAddIn1
 
             if ((key == "indent" || key.StartsWith("margin", StringComparison.Ordinal) || key == "cell-spacing"
                     || key == "width-before" || key == "width-after")
-                && (formatted == "0" || formatted == "0.5"))
+                && TableMarkupCatalog.IsOmittedLength(formatted, wpsDefaults))
             {
                 return;
             }
 
+            string omit = key == "width" && formatted == "0" ? formatted : null;
             TableMarkupCatalog.SetIf(attrs, key, formatted, omit);
         }
 

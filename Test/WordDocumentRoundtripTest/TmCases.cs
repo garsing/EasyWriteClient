@@ -163,7 +163,7 @@ namespace WordDocumentRoundtripTest
                 case "tm-layout-fixed":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
                         "<table layout=\"fixed\"><tblGrid><gridCol width=\"160\"/><gridCol width=\"120\"/></tblGrid></table>",
-                        true, (xml, raw) => HasAttr(xml, "layout", "fixed"));
+                        true, (xml, raw) => s.IsWps ? Absent(xml, "layout") : HasAttr(xml, "layout", "fixed"));
                     return;
                 case "tm-align-center":
                     Read(run, s, id, GridTbl("<w:jc w:val=\"center\"/>"), xml => HasAttr(xml, "align", "center"));
@@ -205,7 +205,7 @@ namespace WordDocumentRoundtripTest
                 case "tm-overlap":
                     ApplyPaint(run, s, id, "<table wrap=\"around\" overlap=\"overlap\"/>",
                         t => t.Rows.WrapAroundText = -1,
-                        xml => HasAttr(xml, "overlap", "overlap"));
+                        xml => s.IsWps ? Absent(xml, "overlap") : HasAttr(xml, "overlap", "overlap"));
                     return;
                 case "tm-wrap":
                     ApplyPaint(run, s, id, "<table/>",

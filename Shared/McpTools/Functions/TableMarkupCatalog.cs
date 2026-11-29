@@ -241,5 +241,55 @@ namespace WordAddIn1
 
             attrs[key] = value;
         }
+
+        public static bool IsDefaultTableStyle(string style, bool wps)
+        {
+            if (string.IsNullOrWhiteSpace(style))
+            {
+                return true;
+            }
+
+            if (string.Equals(style, "TableGrid", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(style, "Table Grid", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return wps && string.Equals(style, "2", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsOmittedLayout(string layout, bool wps)
+        {
+            if (string.IsNullOrEmpty(layout))
+            {
+                return true;
+            }
+
+            return wps
+                ? string.Equals(layout, "fixed", StringComparison.OrdinalIgnoreCase)
+                : string.Equals(layout, "autofit", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsOmittedOverlap(string overlap, bool wps)
+        {
+            if (string.IsNullOrEmpty(overlap))
+            {
+                return true;
+            }
+
+            return wps
+                ? string.Equals(overlap, "overlap", StringComparison.OrdinalIgnoreCase)
+                : string.Equals(overlap, "never", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsOmittedLength(string formatted, bool wps)
+        {
+            if (formatted == "0" || formatted == "0.5")
+            {
+                return true;
+            }
+
+            return wps && formatted == "5.4";
+        }
     }
 }
