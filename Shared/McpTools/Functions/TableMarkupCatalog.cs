@@ -186,24 +186,33 @@ namespace WordAddIn1
                 return true;
             }
 
-            if (parts.Length < 2)
+            int valueAt;
+            float points;
+            if (TryParsePoints(parts[0], out points))
             {
-                return false;
+                val = "single";
+                valueAt = 0;
             }
-
-            val = parts[0];
-            if (!TryParsePoints(parts[1], out float points))
+            else
             {
-                return false;
+                if (parts.Length < 2 || !TryParsePoints(parts[1], out points))
+                {
+                    return false;
+                }
+
+                val = parts[0];
+                valueAt = 1;
             }
 
             eighths = PointsToEighths(points);
-            if (parts.Length >= 3 && !string.Equals(parts[2], "auto", StringComparison.OrdinalIgnoreCase))
+            int colorAt = valueAt + 1;
+            if (parts.Length > colorAt && !string.Equals(parts[colorAt], "auto", StringComparison.OrdinalIgnoreCase))
             {
-                color = parts[2].TrimStart('#');
+                color = parts[colorAt].TrimStart('#');
             }
 
-            if (parts.Length >= 4 && TryParsePoints(parts[3], out float gap))
+            int spaceAt = valueAt + 2;
+            if (parts.Length > spaceAt && TryParsePoints(parts[spaceAt], out float gap))
             {
                 space = (int)Math.Round(gap, MidpointRounding.AwayFromZero);
             }
