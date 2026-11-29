@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Newtonsoft.Json;
 using WordAddIn1;
+using Word = Microsoft.Office.Interop.Word;
 
 namespace WordDocumentRoundtripTest
 {
@@ -290,9 +291,7 @@ namespace WordDocumentRoundtripTest
                         xml => xml.Contains("费用") && xml.Contains("font-weight:bold") && xml.Contains("font-style:italic") && xml.Contains("color:#FF0000") && xml.Contains(">30</span>"));
                     return;
                 case "tm-nested":
-                    NestedRead(run, s, id,
-                        Tbl("", OneCol(), "<w:tr><w:tc><w:p><w:r><w:t>外</w:t></w:r></w:p>" + Tbl("", TwoCol(), Row(Cell("子甲"), Cell("子乙"))) + "</w:tc></w:tr>"),
-                        "外", "子甲");
+                    NestedRead(run, s, id, "外", "子甲");
                     return;
                 case "tm-apply-font":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table font-name=\"黑体\"/>", true,
@@ -664,20 +663,52 @@ namespace WordDocumentRoundtripTest
                 xml => Regex.IsMatch(xml ?? "", "fill=\"#[0-9A-Fa-f]{6}\""));
         }
 
-        private static void NestedRead(TestRun run, WdSession s, string id, string tbl, string outerText, string innerText)
+        private static void NestedRead(TestRun run, WdSession s, string id, string outerText, string innerText)
         {
-            string path;
-            try
+            string path, channel;
+            if (!OpenBlank(s, out path, out channel))
             {
-                path = WriteHostDocx(s.App, tbl);
-            }
-            catch (Exception ex)
-            {
-                run.CaseFail(id, ex.Message);
+                run.CaseFail(id, "打不开空稿");
                 return;
             }
 
-            NestedOpenExtract(run, s, id, path, outerText, innerText);
+            try
+            {
+                if (!s.AddTable(path, 1, 1, new[] { outerText }))
+                {
+                    run.CaseFail(id, "COM 建外表失败");
+                    return;
+                }
+
+                if (!s.EditFirstTable(path, table =>
+                {
+                    Word.Cell host = table.Cell(1, 1);
+                    Word.Range at = host.Range;
+                    at.MoveEnd(Word.WdUnits.wdCharacter, -1);
+                    at.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
+                    Word.Table inner = host.Tables.Add(at, 1, 2);
+                    inner.Cell(1, 1).Range.Text = innerText;
+                    inner.Cell(1, 2).Range.Text = "子乙";
+                }, null))
+                {
+                    run.CaseFail(id, "COM 建内表失败");
+                    return;
+                }
+
+                string tableId = FirstTable(Content(s, channel));
+                string fail;
+                if (!CheckNestedExtract(s, channel, tableId, outerText, innerText, out fail))
+                {
+                    run.CaseFail(id, fail);
+                    return;
+                }
+
+                run.CaseOk(id);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
         }
 
         private static void NestedCreate(TestRun run, WdSession s, string id, string markup, string outerText, string innerText)
@@ -720,46 +751,6 @@ namespace WordDocumentRoundtripTest
             finally
             {
                 s.CloseDocByPath(path);
-            }
-        }
-
-        private static void NestedOpenExtract(TestRun run, WdSession s, string id, string path, string outerText, string innerText)
-        {
-            string channel = null;
-            try
-            {
-                ToolResult opened = s.Open(path, false, s.App);
-                if (!opened.Success)
-                {
-                    run.CaseFail(id, opened.Error ?? "打开失败");
-                    return;
-                }
-
-                channel = WdSession.Str(opened, "channel_id");
-                string tableId = FirstTable(Content(s, channel));
-                if (string.IsNullOrEmpty(tableId))
-                {
-                    run.CaseFail(id, "没有 T_ " + Trim(Content(s, channel)));
-                    return;
-                }
-
-                string fail;
-                if (!CheckNestedExtract(s, channel, tableId, outerText, innerText, out fail))
-                {
-                    run.CaseFail(id, fail);
-                    return;
-                }
-
-                run.CaseOk(id);
-            }
-            finally
-            {
-                if (channel != null)
-                {
-                    s.CloseDocByPath(path);
-                }
-
-                TryDelete(path);
             }
         }
 

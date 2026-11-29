@@ -184,7 +184,7 @@ namespace WordAddIn1
 
                     ReadCellProperties(tcPr, cell.Attrs, rightToLeft);
                     cell.Text = ReadCellText(tc);
-                    foreach (XElement nested in tc.Elements(W + "tbl"))
+                    foreach (XElement nested in DirectNestedTables(tc, tbl))
                     {
                         string nestedId = nestedChildIds != null && nestedChildIds.Count > 0
                             ? nestedChildIds.Dequeue()
@@ -197,6 +197,18 @@ namespace WordAddIn1
                 }
 
                 table.Rows.Add(row);
+            }
+        }
+
+        private static IEnumerable<XElement> DirectNestedTables(XElement tc, XElement ownerTbl)
+        {
+            foreach (XElement nested in tc.Descendants(W + "tbl"))
+            {
+                XElement parentTbl = nested.Ancestors(W + "tbl").FirstOrDefault();
+                if (parentTbl == ownerTbl)
+                {
+                    yield return nested;
+                }
             }
         }
 
