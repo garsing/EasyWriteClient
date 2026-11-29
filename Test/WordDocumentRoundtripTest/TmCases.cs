@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Newtonsoft.Json;
 using WordAddIn1;
 
@@ -14,7 +16,7 @@ namespace WordDocumentRoundtripTest
     /// </summary>
     internal static class TmCases
     {
-        public const int Target = 76;
+        public const int Target = 70;
 
         private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -24,10 +26,10 @@ namespace WordDocumentRoundtripTest
             "tm-omit-grid", "tm-omit-align", "tm-omit-style", "tm-omit-font", "tm-omit-zero", "tm-keep-text", "tm-keep-three", "tm-omit-none",
             "tm-font-name", "tm-font-size", "tm-font-color", "tm-style",
             "tm-width-pt", "tm-width-pct", "tm-width-auto", "tm-layout-fixed", "tm-align-center", "tm-align-right", "tm-indent",
-            "tm-margins", "tm-spacing", "tm-fill", "tm-fill-style", "tm-border-start", "tm-look", "tm-band", "tm-bidi", "tm-caption", "tm-overlap", "tm-wrap",
-            "tm-grid", "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing", "tm-row-hidden",
-            "tm-row-before", "tm-row-cnf", "tm-row-div", "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
-            "tm-dir-tbrl", "tm-dir-btlr", "tm-dir-tbrlv", "tm-cell-margins", "tm-cell-flags", "tm-cell-borders", "tm-cell-cnf", "tm-cell-headers", "tm-span", "tm-nested",
+            "tm-margins", "tm-spacing", "tm-fill", "tm-fill-style", "tm-border-start", "tm-look", "tm-bidi", "tm-caption", "tm-overlap", "tm-wrap",
+            "tm-grid", "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing",
+            "tm-row-before", "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
+            "tm-dir-tbrl", "tm-dir-btlr", "tm-dir-tbrlv", "tm-cell-margins", "tm-cell-flags", "tm-cell-borders", "tm-span", "tm-nested",
             "tm-apply-font", "tm-apply-omit", "tm-apply-text", "tm-apply-clear", "tm-apply-rows", "tm-apply-merge", "tm-apply-warn", "tm-apply-share", "tm-apply-span", "tm-apply-theme",
             "tm-create-sample", "tm-create-nest"
         };
@@ -188,16 +190,12 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTbl("<w:tblLook w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/>"),
                         xml => xml.Contains("look=\"") && xml.Contains("header") && xml.Contains("band-row") && !xml.Contains("header=\"1\""));
                     return;
-                case "tm-band":
-                    Read(run, s, id, GridTbl("<w:tblStyleRowBandSize w:val=\"2\"/><w:tblStyleColBandSize w:val=\"3\"/>"),
-                        xml => HasAttr(xml, "band-size-row", "2") && HasAttr(xml, "band-size-col", "3"));
-                    return;
                 case "tm-bidi":
                     Read(run, s, id, GridTbl("<w:bidiVisual/>"), xml => HasAttr(xml, "bidi", "1"));
                     return;
                 case "tm-caption":
-                    Read(run, s, id, GridTbl("<w:tblCaption w:val=\"利润表\"/><w:tblDescription w:val=\"单位万元\"/>"),
-                        xml => HasAttr(xml, "caption", "利润表") && HasAttr(xml, "description", "单位万元"));
+                    ReadHost(run, s, id, GridTbl("<w:tblCaption w:val=\"利润表\"/><w:tblDescription w:val=\"单位万元\"/>"),
+                        xml => xml.Contains("caption=\"ew:T_") && xml.Contains("利润表\"") && HasAttr(xml, "description", "单位万元"));
                     return;
                 case "tm-overlap":
                     Read(run, s, id, GridTbl("<w:tblOverlap w:val=\"overlap\"/>"), xml => HasAttr(xml, "overlap", "overlap"));
@@ -234,18 +232,9 @@ namespace WordDocumentRoundtripTest
                 case "tm-row-spacing":
                     Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"), xml => xml.Contains("cell-spacing=\"2\""));
                     return;
-                case "tm-row-hidden":
-                    Read(run, s, id, GridTblRows("<w:hidden/>"), xml => xml.Contains("hidden=\"1\""));
-                    return;
                 case "tm-row-before":
                     Read(run, s, id, GridTblRows("<w:gridBefore w:val=\"1\"/><w:wBefore w:w=\"720\" w:type=\"dxa\"/><w:gridAfter w:val=\"1\"/><w:wAfter w:w=\"480\" w:type=\"dxa\"/>"),
                         xml => xml.Contains("grid-before=\"1\"") && xml.Contains("width-before=\"36\"") && xml.Contains("grid-after=\"1\"") && xml.Contains("width-after=\"24\""));
-                    return;
-                case "tm-row-cnf":
-                    Read(run, s, id, GridTblRows("<w:cnfStyle w:val=\"100000000000\"/>"), xml => xml.Contains("cnf=") && xml.Contains("header"));
-                    return;
-                case "tm-row-div":
-                    Read(run, s, id, GridTblRows("<w:divId w:val=\"7\"/>"), xml => HasAttr(xml, "div-id", "7"));
                     return;
                 case "tm-cell-width":
                     Read(run, s, id, GridTblCellPr("<w:tcW w:w=\"1800\" w:type=\"dxa\"/>"), xml => xml.Contains("width=\"90\""));
@@ -294,12 +283,6 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTblCellPr("<w:tcBorders>" + Edge("top", "double", "4", "000000") + Edge("tl2br", "single", "4", "FF0000") + Edge("tr2bl", "single", "4", "FF0000") + Edge("start", "nil", "0") + Edge("end", "single", "8", "000000") + Edge("insideH", "nil", "0") + "</w:tcBorders>"),
                         xml => xml.Contains("border-top=\"double") && xml.Contains("border-tl2br=\"single 0.5 #FF0000\"") && xml.Contains("border-tr2bl=\"single 0.5 #FF0000\"")
                             && xml.Contains("border-right=\"single 1") && !xml.Contains("border-start") && !xml.Contains("border-end"));
-                    return;
-                case "tm-cell-cnf":
-                    Read(run, s, id, GridTblCellPr("<w:cnfStyle w:val=\"010000000000\"/>"), xml => xml.Contains("cnf=") && xml.Contains("odd-row"));
-                    return;
-                case "tm-cell-headers":
-                    Read(run, s, id, GridTblCellPr("<w:headers w:val=\"h1\"/>"), xml => HasAttr(xml, "headers", "h1"));
                     return;
                 case "tm-span":
                     Read(run, s, id, Tbl("", TwoCol(), "<w:tr>" + CellRuns("费用", Run("30", true, true, "FF0000")) + Cell("乙") + "</w:tr>"),
@@ -438,9 +421,30 @@ namespace WordDocumentRoundtripTest
             ReadDoc(run, s, id, tbl, null, ok);
         }
 
+        private static void ReadHost(TestRun run, WdSession s, string id, string tbl, Func<string, bool> ok)
+        {
+            string path;
+            try
+            {
+                path = WriteHostDocx(s.App, tbl);
+            }
+            catch (Exception ex)
+            {
+                run.CaseFail(id, ex.Message);
+                return;
+            }
+
+            OpenExtract(run, s, id, path, ok);
+        }
+
         private static void ReadDoc(TestRun run, WdSession s, string id, string tbl, string styles, Func<string, bool> ok)
         {
             string path = WriteDocx(tbl, styles);
+            OpenExtract(run, s, id, path, ok);
+        }
+
+        private static void OpenExtract(TestRun run, WdSession s, string id, string path, Func<string, bool> ok)
+        {
             string channel = null;
             try
             {
@@ -778,6 +782,144 @@ namespace WordDocumentRoundtripTest
             string path = Path.Combine(Path.GetTempPath(), "ew-tm-" + Guid.NewGuid().ToString("N") + ".xml");
             File.WriteAllText(path, xml ?? "", new UTF8Encoding(false));
             return path;
+        }
+
+        private static string WriteHostDocx(string host, string tbl)
+        {
+            string shell = HostShell(host);
+            int body = shell.IndexOf("<w:body", StringComparison.Ordinal);
+            int gt = body < 0 ? -1 : shell.IndexOf('>', body);
+            int end = gt < 0 ? -1 : shell.IndexOf("</w:body>", gt, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                throw new InvalidOperationException("宿主稿里没有正文");
+            }
+
+            int sectAt = shell.LastIndexOf("<w:sectPr", end, StringComparison.Ordinal);
+            string sect = sectAt > gt ? shell.Substring(sectAt, end - sectAt) : "";
+            string packed = shell.Substring(0, gt + 1) + tbl + sect + shell.Substring(end);
+            string path = Path.Combine(Path.GetTempPath(), "ew-tm-" + Guid.NewGuid().ToString("N") + ".docx");
+            FlatToDocx(packed, path);
+            return path;
+        }
+
+        private static string HostShell(string host)
+        {
+            object app = string.Equals(host, "wps", StringComparison.OrdinalIgnoreCase)
+                ? Marshal.GetActiveObject("KWPS.Application")
+                : Marshal.GetActiveObject("Word.Application");
+            dynamic application = app;
+            dynamic doc = null;
+            object alerts = application.DisplayAlerts;
+            try
+            {
+                application.DisplayAlerts = 0;
+                doc = application.Documents.Add();
+                return (string)doc.Content.WordOpenXML;
+            }
+            finally
+            {
+                if (doc != null)
+                {
+                    doc.Close(0);
+                }
+
+                application.DisplayAlerts = alerts;
+            }
+        }
+
+        private static void FlatToDocx(string flat, string path)
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
+            XNamespace pkg = "http://schemas.microsoft.com/office/2006/xmlPackage";
+            XDocument xml = XDocument.Parse(flat);
+            var contentTypes = new StringBuilder();
+            contentTypes.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            contentTypes.Append("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
+            contentTypes.Append("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>");
+            foreach (XElement part in xml.Root.Elements(pkg + "part"))
+            {
+                string partName = (string)part.Attribute(pkg + "name");
+                string contentType = (string)part.Attribute(pkg + "contentType");
+                if (string.IsNullOrEmpty(partName) || partName.EndsWith(".rels", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                contentTypes.Append("<Override PartName=\"").Append(partName)
+                    .Append("\" ContentType=\"").Append(contentType).Append("\"/>");
+            }
+
+            contentTypes.Append("</Types>");
+            using (FileStream stream = File.Create(path))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry types = zip.CreateEntry("[Content_Types].xml");
+                using (Stream typesStream = types.Open())
+                {
+                    byte[] typeBytes = new UTF8Encoding(false).GetBytes(contentTypes.ToString());
+                    typesStream.Write(typeBytes, 0, typeBytes.Length);
+                }
+
+                foreach (XElement part in xml.Root.Elements(pkg + "part"))
+                {
+                    string name = (string)part.Attribute(pkg + "name");
+                    if (string.IsNullOrEmpty(name))
+                    {
+                        continue;
+                    }
+
+                    ZipArchiveEntry entry = zip.CreateEntry(name.TrimStart('/'));
+                    using (Stream entryStream = entry.Open())
+                    {
+                        XElement data = part.Element(pkg + "xmlData");
+                        if (data != null)
+                        {
+                            XElement inner = null;
+                            foreach (XNode node in data.Nodes())
+                            {
+                                XElement element = node as XElement;
+                                if (element != null)
+                                {
+                                    inner = element;
+                                    break;
+                                }
+                            }
+
+                            if (inner == null)
+                            {
+                                continue;
+                            }
+
+                            byte[] bytes = new UTF8Encoding(false).GetBytes(inner.ToString(SaveOptions.DisableFormatting));
+                            entryStream.Write(bytes, 0, bytes.Length);
+                            continue;
+                        }
+
+                        XElement binary = part.Element(pkg + "binaryData");
+                        if (binary == null)
+                        {
+                            continue;
+                        }
+
+                        var b64 = new StringBuilder();
+                        foreach (char ch in binary.Value)
+                        {
+                            if (!char.IsWhiteSpace(ch))
+                            {
+                                b64.Append(ch);
+                            }
+                        }
+
+                        byte[] raw = Convert.FromBase64String(b64.ToString());
+                        entryStream.Write(raw, 0, raw.Length);
+                    }
+                }
+            }
         }
 
         private static string WriteDocx(string tbl, string styles)

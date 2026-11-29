@@ -98,7 +98,14 @@ namespace WordAddIn1
         {
             foreach (XAttribute attr in element.Attributes())
             {
-                attrs[attr.Name.LocalName] = attr.Value;
+                string name = attr.Name.LocalName;
+                if (name == "band-size-row" || name == "band-size-col" || name == "hidden"
+                    || name == "cnf" || name == "div-id" || name == "headers")
+                {
+                    continue;
+                }
+
+                attrs[name] = attr.Value;
             }
         }
 
