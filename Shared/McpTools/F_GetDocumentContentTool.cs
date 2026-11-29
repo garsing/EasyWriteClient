@@ -165,6 +165,22 @@ namespace WordAddIn1
             return text;
         }
 
+        internal const string DocumentStartMark = "[start]";
+
+        /// <summary>
+        /// 只加在交给智能体的段落 display 上。快照里的字符串不加。
+        /// </summary>
+        internal static string PrefixDocumentStart(string display)
+        {
+            display = display ?? "";
+            if (display.StartsWith(DocumentStartMark, StringComparison.Ordinal))
+            {
+                return display;
+            }
+
+            return DocumentStartMark + display;
+        }
+
         internal static string BuildDocumentContent(WordDocumentExtractor.ProcessingResult processingResult, bool isParagraph)
         {
             if (processingResult.ProcessingMethod == "Local")
@@ -177,7 +193,7 @@ namespace WordAddIn1
                         : DocumentState.ChunkParagraphDisplayContents;
                     if (paraDisplays != null && paraDisplays.Count > 0)
                     {
-                        return paraDisplays[0] ?? "";
+                        return PrefixDocumentStart(paraDisplays[0]);
                     }
 
                     return "";
