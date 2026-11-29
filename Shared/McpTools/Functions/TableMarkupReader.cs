@@ -442,7 +442,7 @@ namespace WordAddIn1
             FoldSide(formatted, "left", rightToLeft ? "end" : "start");
             FoldSide(formatted, "right", rightToLeft ? "start" : "end");
 
-            if (omitDefaultGrid && IsDefaultGrid(formatted))
+            if (omitDefaultGrid && (IsDefaultGrid(formatted) || IsAllNil(formatted)))
             {
                 return;
             }
@@ -458,17 +458,28 @@ namespace WordAddIn1
             }
         }
 
+        private static readonly string[] TableEdgeNames = { "top", "left", "bottom", "right", "insideH", "insideV" };
+
         private static bool IsDefaultGrid(Dictionary<string, string> formatted)
         {
-            string[] required = { "top", "left", "bottom", "right", "insideH", "insideV" };
-            if (formatted.Count < required.Length)
+            return AllTableEdgesMatch(formatted, TableMarkupCatalog.IsDefaultGridBorder);
+        }
+
+        private static bool IsAllNil(Dictionary<string, string> formatted)
+        {
+            return AllTableEdgesMatch(formatted, text => text == "nil");
+        }
+
+        private static bool AllTableEdgesMatch(Dictionary<string, string> formatted, Func<string, bool> ok)
+        {
+            if (formatted == null || formatted.Count < TableEdgeNames.Length)
             {
                 return false;
             }
 
-            foreach (string name in required)
+            foreach (string name in TableEdgeNames)
             {
-                if (!formatted.TryGetValue(name, out string text) || !TableMarkupCatalog.IsDefaultGridBorder(text))
+                if (!formatted.TryGetValue(name, out string text) || !ok(text))
                 {
                     return false;
                 }
