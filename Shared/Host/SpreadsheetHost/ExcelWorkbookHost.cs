@@ -1758,7 +1758,12 @@ namespace WordAddIn1.SpreadsheetHost
             try
             {
                 Excel.Range target = sheet.Range[actualRange];
-                SpreadsheetFormatApply.ApplyToExcelRange(target, request.Format);
+                SpreadsheetFormatApplyProgress progress = SpreadsheetFormatApply.ApplyToExcelRange(target, request.Format);
+                if (!progress.Success)
+                {
+                    error = progress.FormatError();
+                    return false;
+                }
             }
             catch (Exception ex)
             {
@@ -1836,6 +1841,13 @@ namespace WordAddIn1.SpreadsheetHost
             string actualRange = A1Address.Range(firstRow, firstCol, lastRow, lastCol);
             string mode = SpreadsheetGetFormatLimits.ResolveMode(rowCount, colCount);
             var items = new List<SpreadsheetFormatItem>();
+            var readContext = new SpreadsheetFormatReadContext
+            {
+                DefaultFontName = SpreadsheetFormatCatalog.ExcelDefaultFontName,
+                DefaultFontSize = SpreadsheetFormatCatalog.ExcelDefaultFontSize,
+                StandardWidth = sheet.StandardWidth,
+                StandardHeight = sheet.StandardHeight
+            };
 
             try
             {
@@ -1850,7 +1862,7 @@ namespace WordAddIn1.SpreadsheetHost
                             items.Add(new SpreadsheetFormatItem
                             {
                                 Addr = A1Address.Cell(firstRow + r, firstCol + c),
-                                Format = SpreadsheetFormatRead.ReadFromExcelCell(cell, includeRowHeight: true)
+                                Format = SpreadsheetFormatRead.ReadFromExcelCell(cell, readContext)
                             });
                         }
                     }
@@ -1861,16 +1873,21 @@ namespace WordAddIn1.SpreadsheetHost
                     {
                         int sheetCol = firstCol + c;
                         Excel.Range firstCell = target.Cells[1, c + 1] as Excel.Range;
-                        SpreadsheetFormatPatch sample = SpreadsheetFormatRead.StripRowHeight(
-                            SpreadsheetFormatRead.ReadFromExcelCell(firstCell, includeRowHeight: false));
+                        SpreadsheetFormatPatch sample = SpreadsheetFormatRead.ReadFromExcelCell(firstCell, readContext);
                         var mixedFields = new List<string>();
+                        var diffAddrs = new List<string>();
                         for (int r = 1; r < rowCount; r++)
                         {
                             Excel.Range cell = target.Cells[r + 1, c + 1] as Excel.Range;
-                            SpreadsheetFormatPatch other = SpreadsheetFormatRead.StripRowHeight(
-                                SpreadsheetFormatRead.ReadFromExcelCell(cell, includeRowHeight: false));
-                            foreach (string field in SpreadsheetFormatRead.DiffFields(
-                                         sample, other, compareRowHeight: false))
+                            SpreadsheetFormatPatch other = SpreadsheetFormatRead.ReadFromExcelCell(cell, readContext);
+                            List<string> fields = SpreadsheetFormatRead.DiffCellFields(sample, other);
+                            if (fields.Count == 0)
+                            {
+                                continue;
+                            }
+
+                            diffAddrs.Add(A1Address.Cell(firstRow + r, sheetCol));
+                            foreach (string field in fields)
                             {
                                 if (!mixedFields.Contains(field))
                                 {
@@ -1879,12 +1896,14 @@ namespace WordAddIn1.SpreadsheetHost
                             }
                         }
 
+                        sample.ClearRow();
                         items.Add(new SpreadsheetFormatItem
                         {
                             Col = A1Address.ColumnLetter(sheetCol),
                             RangeA1 = A1Address.Range(firstRow, sheetCol, lastRow, sheetCol),
                             Mixed = mixedFields.Count > 0,
                             MixedFields = mixedFields,
+                            DiffAddrs = diffAddrs,
                             Format = sample
                         });
                     }

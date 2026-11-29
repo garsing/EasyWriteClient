@@ -39,6 +39,8 @@ namespace WordAddIn1.SpreadsheetHost
 
         public List<string> MixedFields { get; set; }
 
+        public List<string> DiffAddrs { get; set; }
+
         public SpreadsheetFormatPatch Format { get; set; }
     }
 

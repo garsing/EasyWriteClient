@@ -1,244 +1,585 @@
 using System;
+using System.Collections.Generic;
 using Excel = Microsoft.Office.Interop.Excel;
 using WordAddIn1.OpenFiles;
 
 namespace WordAddIn1.SpreadsheetHost
 {
-    /// <summary>将 SpreadsheetFormatPatch 套到 Range（不改 Value/Formula）。</summary>
+    /// <summary>把已经解析的 format 套到 Range。不改 Value / Formula。一项失败就停。</summary>
     internal static class SpreadsheetFormatApply
     {
-        public static void ApplyToExcelRange(Excel.Range target, SpreadsheetFormatPatch patch)
+        public static SpreadsheetFormatApplyProgress ApplyToExcelRange(Excel.Range target, SpreadsheetFormatPatch patch)
         {
+            List<string> plan = patch == null ? new List<string>() : patch.ListAppliedFieldNames();
+            var progress = new SpreadsheetFormatApplyProgress(plan);
             if (target == null || patch == null)
             {
-                return;
+                progress.Fail("format", "没有区域或格式");
+                return progress;
             }
 
-            if (patch.FontName != null
-                || patch.FontSize.HasValue
-                || patch.Bold.HasValue
-                || patch.FontColorHex != null)
+            foreach (string key in plan)
             {
-                Excel.Font font = target.Font;
-                if (patch.FontName != null)
+                try
                 {
-                    font.Name = patch.FontName;
+                    ApplyExcelKey(target, patch, key);
+                    progress.MarkWritten(key);
                 }
-
-                if (patch.FontSize.HasValue)
+                catch (Exception ex)
                 {
-                    font.Size = patch.FontSize.Value;
-                }
-
-                if (patch.Bold.HasValue)
-                {
-                    font.Bold = patch.Bold.Value;
-                }
-
-                if (patch.FontColorHex != null)
-                {
-                    font.Color = SpreadsheetFormatParse.HexToExcelBgr(patch.FontColorHex);
+                    progress.Fail(key, ex.Message);
+                    return progress;
                 }
             }
 
-            if (patch.NumberFormat != null)
+            return progress;
+        }
+
+        public static SpreadsheetFormatApplyProgress ApplyToEtRange(object target, SpreadsheetFormatPatch patch)
+        {
+            List<string> plan = patch == null ? new List<string>() : patch.ListAppliedFieldNames();
+            var progress = new SpreadsheetFormatApplyProgress(plan);
+            if (target == null || patch == null)
             {
-                target.NumberFormat = patch.NumberFormat;
+                progress.Fail("format", "没有区域或格式");
+                return progress;
             }
 
-            if (patch.FillColorHex != null)
+            foreach (string key in plan)
             {
-                target.Interior.Color = SpreadsheetFormatParse.HexToExcelBgr(patch.FillColorHex);
+                try
+                {
+                    ApplyEtKey(target, patch, key);
+                    progress.MarkWritten(key);
+                }
+                catch (Exception ex)
+                {
+                    progress.Fail(key, ex.Message);
+                    return progress;
+                }
             }
 
-            if (patch.Border != null)
-            {
-                ApplyExcelBorder(target, SpreadsheetFormatParse.XlEdgeTop, patch.Border.Top);
-                ApplyExcelBorder(target, SpreadsheetFormatParse.XlEdgeBottom, patch.Border.Bottom);
-                ApplyExcelBorder(target, SpreadsheetFormatParse.XlEdgeLeft, patch.Border.Left);
-                ApplyExcelBorder(target, SpreadsheetFormatParse.XlEdgeRight, patch.Border.Right);
-            }
+            return progress;
+        }
 
-            if (patch.ColumnWidth.HasValue)
+        private static void ApplyExcelKey(Excel.Range target, SpreadsheetFormatPatch patch, string key)
+        {
+            switch (key)
             {
-                target.ColumnWidth = patch.ColumnWidth.Value;
-            }
+                case "font.name":
+                    target.Font.Name = patch.FontName;
+                    return;
+                case "font.sz":
+                    target.Font.Size = patch.FontSize.Value;
+                    return;
+                case "font.b":
+                    target.Font.Bold = patch.Bold == "1";
+                    return;
+                case "font.i":
+                    target.Font.Italic = patch.Italic == "1";
+                    return;
+                case "font.strike":
+                    target.Font.Strikethrough = patch.Strike == "1";
+                    return;
+                case "font.u":
+                    target.Font.Underline = SpreadsheetFormatCatalog.UnderlineToXl(patch.Underline);
+                    return;
+                case "font.vertAlign":
+                    target.Font.Superscript = patch.VertAlign == "superscript";
+                    target.Font.Subscript = patch.VertAlign == "subscript";
+                    return;
+                case "font.outline":
+                    target.Font.OutlineFont = patch.Outline == "1";
+                    return;
+                case "font.shadow":
+                    target.Font.Shadow = patch.Shadow == "1";
+                    return;
+                case "font.color":
+                    WriteExcelColor(target.Font, patch.FontColor);
+                    return;
+                case "fill.patternType":
+                    target.Interior.Pattern = (Excel.XlPattern)SpreadsheetPattern(patch.PatternType);
+                    return;
+                case "fill.fgColor":
+                    if (patch.PatternType == null)
+                    {
+                        target.Interior.Pattern = Excel.XlPattern.xlPatternSolid;
+                    }
 
-            if (patch.RowHeight.HasValue)
-            {
-                target.RowHeight = patch.RowHeight.Value;
-            }
+                    WriteExcelColor(target.Interior, patch.FgColor, background: false);
+                    return;
+                case "fill.bgColor":
+                    WriteExcelColor(target.Interior, patch.BgColor, background: true);
+                    return;
+                case "border.left":
+                    WriteExcelEdge(target, 7, patch.BorderLeft);
+                    return;
+                case "border.right":
+                    WriteExcelEdge(target, 10, patch.BorderRight);
+                    return;
+                case "border.top":
+                    WriteExcelEdge(target, 8, patch.BorderTop);
+                    return;
+                case "border.bottom":
+                    WriteExcelEdge(target, 9, patch.BorderBottom);
+                    return;
+                case "border.diagonal":
+                    if (patch.DiagonalDown == "1")
+                    {
+                        WriteExcelEdge(target, 5, patch.BorderDiagonal);
+                    }
 
-            if (patch.HorizontalAlign != null
-                && SpreadsheetFormatParse.TryMapHorizontalAlign(patch.HorizontalAlign, out int hAlign))
-            {
-                target.HorizontalAlignment = hAlign;
-            }
+                    if (patch.DiagonalUp == "1")
+                    {
+                        WriteExcelEdge(target, 6, patch.BorderDiagonal);
+                    }
 
-            if (patch.VerticalAlign != null
-                && SpreadsheetFormatParse.TryMapVerticalAlign(patch.VerticalAlign, out int vAlign))
-            {
-                target.VerticalAlignment = vAlign;
+                    return;
+                case "border.diagonalUp":
+                    if (patch.DiagonalUp == "0" && patch.BorderDiagonal == null)
+                    {
+                        WriteExcelEdge(target, 6, NoneEdge());
+                    }
+
+                    return;
+                case "border.diagonalDown":
+                    if (patch.DiagonalDown == "0" && patch.BorderDiagonal == null)
+                    {
+                        WriteExcelEdge(target, 5, NoneEdge());
+                    }
+
+                    return;
+                case "alignment.horizontal":
+                    target.HorizontalAlignment = SpreadsheetAlign(patch.Horizontal, horizontal: true);
+                    return;
+                case "alignment.vertical":
+                    target.VerticalAlignment = SpreadsheetAlign(patch.Vertical, horizontal: false);
+                    return;
+                case "alignment.textRotation":
+                    target.Orientation = SpreadsheetFormatCatalog.TextRotationToOrientation(patch.TextRotation.Value);
+                    return;
+                case "alignment.wrapText":
+                    target.WrapText = patch.WrapText == "1";
+                    return;
+                case "alignment.shrinkToFit":
+                    target.ShrinkToFit = patch.ShrinkToFit == "1";
+                    return;
+                case "alignment.indent":
+                    target.IndentLevel = patch.Indent.Value;
+                    return;
+                case "alignment.readingOrder":
+                    target.ReadingOrder = ReadingOrderXl(patch.ReadingOrder.Value);
+                    return;
+                case "numFmt.formatCode":
+                    target.NumberFormat = patch.FormatCode;
+                    return;
+                case "protection.locked":
+                    target.Locked = patch.Locked == "1";
+                    return;
+                case "protection.hidden":
+                    target.FormulaHidden = patch.FormulaHidden == "1";
+                    return;
+                case "col.width":
+                    target.ColumnWidth = patch.ColumnWidth.Value;
+                    return;
+                case "col.customWidth":
+                    if (patch.CustomWidth == "0")
+                    {
+                        target.ColumnWidth = target.Worksheet.StandardWidth;
+                    }
+
+                    return;
+                case "col.bestFit":
+                    if (patch.BestFit == "1")
+                    {
+                        target.EntireColumn.AutoFit();
+                    }
+
+                    return;
+                case "col.hidden":
+                    target.EntireColumn.Hidden = patch.ColumnHidden == "1";
+                    return;
+                case "col.outlineLevel":
+                    target.EntireColumn.OutlineLevel = patch.ColumnOutlineLevel.Value;
+                    return;
+                case "col.collapsed":
+                    target.EntireColumn.ShowDetail = patch.ColumnCollapsed != "1";
+                    return;
+                case "row.ht":
+                    target.RowHeight = patch.RowHeight.Value;
+                    return;
+                case "row.customHeight":
+                    if (patch.CustomHeight == "0")
+                    {
+                        target.RowHeight = target.Worksheet.StandardHeight;
+                    }
+
+                    return;
+                case "row.hidden":
+                    target.EntireRow.Hidden = patch.RowHidden == "1";
+                    return;
+                case "row.outlineLevel":
+                    target.EntireRow.OutlineLevel = patch.RowOutlineLevel.Value;
+                    return;
+                case "row.collapsed":
+                    target.EntireRow.ShowDetail = patch.RowCollapsed != "1";
+                    return;
+                default:
+                    throw new InvalidOperationException("没有这项的写入：" + key);
             }
         }
 
-        public static void ApplyToEtRange(object target, SpreadsheetFormatPatch patch)
+        private static void ApplyEtKey(object target, SpreadsheetFormatPatch patch, string key)
         {
-            if (target == null || patch == null)
+            object font = EtCom.GetProperty(target, "Font");
+            object interior = EtCom.GetProperty(target, "Interior");
+            object borders = EtCom.GetProperty(target, "Borders");
+            switch (key)
             {
-                return;
-            }
-
-            if (patch.FontName != null
-                || patch.FontSize.HasValue
-                || patch.Bold.HasValue
-                || patch.FontColorHex != null)
-            {
-                object font = EtCom.GetProperty(target, "Font");
-                if (font != null)
-                {
-                    if (patch.FontName != null)
+                case "font.name":
+                    SetEt(font, "Name", patch.FontName);
+                    return;
+                case "font.sz":
+                    SetEt(font, "Size", patch.FontSize.Value);
+                    return;
+                case "font.b":
+                    SetEt(font, "Bold", patch.Bold == "1");
+                    return;
+                case "font.i":
+                    SetEt(font, "Italic", patch.Italic == "1");
+                    return;
+                case "font.strike":
+                    SetEt(font, "Strikethrough", patch.Strike == "1");
+                    return;
+                case "font.u":
+                    SetEt(font, "Underline", SpreadsheetFormatCatalog.UnderlineToXl(patch.Underline));
+                    return;
+                case "font.vertAlign":
+                    SetEt(font, "Superscript", patch.VertAlign == "superscript");
+                    SetEt(font, "Subscript", patch.VertAlign == "subscript");
+                    return;
+                case "font.outline":
+                    SetEt(font, "OutlineFont", patch.Outline == "1");
+                    return;
+                case "font.shadow":
+                    SetEt(font, "Shadow", patch.Shadow == "1");
+                    return;
+                case "font.color":
+                    WriteEtColor(font, patch.FontColor, background: false);
+                    return;
+                case "fill.patternType":
+                    SetEt(interior, "Pattern", SpreadsheetPattern(patch.PatternType));
+                    return;
+                case "fill.fgColor":
+                    if (patch.PatternType == null)
                     {
-                        EtCom.TrySetProperty(font, "Name", patch.FontName);
+                        SetEt(interior, "Pattern", 1);
                     }
 
-                    if (patch.FontSize.HasValue)
+                    WriteEtColor(interior, patch.FgColor, background: false);
+                    return;
+                case "fill.bgColor":
+                    WriteEtColor(interior, patch.BgColor, background: true);
+                    return;
+                case "border.left":
+                    WriteEtEdge(borders, 7, patch.BorderLeft);
+                    return;
+                case "border.right":
+                    WriteEtEdge(borders, 10, patch.BorderRight);
+                    return;
+                case "border.top":
+                    WriteEtEdge(borders, 8, patch.BorderTop);
+                    return;
+                case "border.bottom":
+                    WriteEtEdge(borders, 9, patch.BorderBottom);
+                    return;
+                case "border.diagonal":
+                    if (patch.DiagonalDown == "1")
                     {
-                        EtCom.TrySetProperty(font, "Size", patch.FontSize.Value);
+                        WriteEtEdge(borders, 5, patch.BorderDiagonal);
                     }
 
-                    if (patch.Bold.HasValue)
+                    if (patch.DiagonalUp == "1")
                     {
-                        EtCom.TrySetProperty(font, "Bold", patch.Bold.Value);
+                        WriteEtEdge(borders, 6, patch.BorderDiagonal);
                     }
 
-                    if (patch.FontColorHex != null)
+                    return;
+                case "border.diagonalUp":
+                    if (patch.DiagonalUp == "0" && patch.BorderDiagonal == null)
                     {
-                        EtCom.TrySetProperty(
-                            font,
-                            "Color",
-                            SpreadsheetFormatParse.HexToExcelBgr(patch.FontColorHex));
+                        WriteEtEdge(borders, 6, NoneEdge());
                     }
-                }
-            }
 
-            if (patch.NumberFormat != null)
-            {
-                EtCom.TrySetProperty(target, "NumberFormat", patch.NumberFormat);
-            }
+                    return;
+                case "border.diagonalDown":
+                    if (patch.DiagonalDown == "0" && patch.BorderDiagonal == null)
+                    {
+                        WriteEtEdge(borders, 5, NoneEdge());
+                    }
 
-            if (patch.FillColorHex != null)
-            {
-                object interior = EtCom.GetProperty(target, "Interior");
-                if (interior != null)
-                {
-                    EtCom.TrySetProperty(
-                        interior,
-                        "Color",
-                        SpreadsheetFormatParse.HexToExcelBgr(patch.FillColorHex));
-                }
-            }
+                    return;
+                case "alignment.horizontal":
+                    SetEt(target, "HorizontalAlignment", SpreadsheetAlign(patch.Horizontal, true));
+                    return;
+                case "alignment.vertical":
+                    SetEt(target, "VerticalAlignment", SpreadsheetAlign(patch.Vertical, false));
+                    return;
+                case "alignment.textRotation":
+                    SetEt(target, "Orientation", SpreadsheetFormatCatalog.TextRotationToOrientation(patch.TextRotation.Value));
+                    return;
+                case "alignment.wrapText":
+                    SetEt(target, "WrapText", patch.WrapText == "1");
+                    return;
+                case "alignment.shrinkToFit":
+                    SetEt(target, "ShrinkToFit", patch.ShrinkToFit == "1");
+                    return;
+                case "alignment.indent":
+                    SetEt(target, "IndentLevel", patch.Indent.Value);
+                    return;
+                case "alignment.readingOrder":
+                    SetEt(target, "ReadingOrder", ReadingOrderXl(patch.ReadingOrder.Value));
+                    return;
+                case "numFmt.formatCode":
+                    SetEt(target, "NumberFormat", patch.FormatCode);
+                    return;
+                case "protection.locked":
+                    SetEt(target, "Locked", patch.Locked == "1");
+                    return;
+                case "protection.hidden":
+                    SetEt(target, "FormulaHidden", patch.FormulaHidden == "1");
+                    return;
+                case "col.width":
+                    SetEt(target, "ColumnWidth", patch.ColumnWidth.Value);
+                    return;
+                case "col.customWidth":
+                    if (patch.CustomWidth == "0")
+                    {
+                        object sheet = EtCom.GetProperty(target, "Worksheet");
+                        SetEt(target, "ColumnWidth", EtCom.GetProperty(sheet, "StandardWidth"));
+                    }
 
-            if (patch.Border != null)
-            {
-                object borders = EtCom.GetProperty(target, "Borders");
-                ApplyEtBorder(borders, SpreadsheetFormatParse.XlEdgeTop, patch.Border.Top);
-                ApplyEtBorder(borders, SpreadsheetFormatParse.XlEdgeBottom, patch.Border.Bottom);
-                ApplyEtBorder(borders, SpreadsheetFormatParse.XlEdgeLeft, patch.Border.Left);
-                ApplyEtBorder(borders, SpreadsheetFormatParse.XlEdgeRight, patch.Border.Right);
-            }
+                    return;
+                case "col.bestFit":
+                    if (patch.BestFit == "1")
+                    {
+                        object column = EtCom.GetProperty(target, "EntireColumn");
+                        column.GetType().InvokeMember(
+                            "AutoFit",
+                            System.Reflection.BindingFlags.InvokeMethod | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public,
+                            null,
+                            column,
+                            null);
+                    }
 
-            if (patch.ColumnWidth.HasValue)
-            {
-                EtCom.TrySetProperty(target, "ColumnWidth", patch.ColumnWidth.Value);
-            }
+                    return;
+                case "col.hidden":
+                    SetEt(EtCom.GetProperty(target, "EntireColumn"), "Hidden", patch.ColumnHidden == "1");
+                    return;
+                case "col.outlineLevel":
+                    SetEt(EtCom.GetProperty(target, "EntireColumn"), "OutlineLevel", patch.ColumnOutlineLevel.Value);
+                    return;
+                case "col.collapsed":
+                    SetEt(EtCom.GetProperty(target, "EntireColumn"), "ShowDetail", patch.ColumnCollapsed != "1");
+                    return;
+                case "row.ht":
+                    SetEt(target, "RowHeight", patch.RowHeight.Value);
+                    return;
+                case "row.customHeight":
+                    if (patch.CustomHeight == "0")
+                    {
+                        object sheet = EtCom.GetProperty(target, "Worksheet");
+                        SetEt(target, "RowHeight", EtCom.GetProperty(sheet, "StandardHeight"));
+                    }
 
-            if (patch.RowHeight.HasValue)
-            {
-                EtCom.TrySetProperty(target, "RowHeight", patch.RowHeight.Value);
-            }
-
-            if (patch.HorizontalAlign != null
-                && SpreadsheetFormatParse.TryMapHorizontalAlign(patch.HorizontalAlign, out int hAlign))
-            {
-                EtCom.TrySetProperty(target, "HorizontalAlignment", hAlign);
-            }
-
-            if (patch.VerticalAlign != null
-                && SpreadsheetFormatParse.TryMapVerticalAlign(patch.VerticalAlign, out int vAlign))
-            {
-                EtCom.TrySetProperty(target, "VerticalAlignment", vAlign);
+                    return;
+                case "row.hidden":
+                    SetEt(EtCom.GetProperty(target, "EntireRow"), "Hidden", patch.RowHidden == "1");
+                    return;
+                case "row.outlineLevel":
+                    SetEt(EtCom.GetProperty(target, "EntireRow"), "OutlineLevel", patch.RowOutlineLevel.Value);
+                    return;
+                case "row.collapsed":
+                    SetEt(EtCom.GetProperty(target, "EntireRow"), "ShowDetail", patch.RowCollapsed != "1");
+                    return;
+                default:
+                    throw new InvalidOperationException("没有这项的写入：" + key);
             }
         }
 
-        private static void ApplyExcelBorder(Excel.Range target, int edgeIndex, SpreadsheetBorderEdge edge)
+        private static void WriteExcelEdge(Excel.Range target, int index, SpreadsheetBorderEdgePatch edge)
         {
-            if (edge == null)
+            Excel.Border border = target.Borders[(Excel.XlBordersIndex)index];
+            if (!SpreadsheetFormatCatalog.TryBorderStyle(edge.Style, out int lineStyle, out int weight, out bool setWeight))
             {
-                return;
-            }
-
-            if (!SpreadsheetFormatParse.TryMapBorderStyle(
-                    edge.Style,
-                    out int lineStyle,
-                    out int weight,
-                    out bool none))
-            {
-                return;
-            }
-
-            Excel.Border border = target.Borders[(Excel.XlBordersIndex)edgeIndex];
-            if (none)
-            {
-                border.LineStyle = SpreadsheetFormatParse.XlLineStyleNone;
-                return;
+                throw new InvalidOperationException("边框线型无法写入");
             }
 
             border.LineStyle = lineStyle;
-            border.Weight = weight;
-            if (edge.ColorHex != null)
+            if (setWeight)
             {
-                border.Color = SpreadsheetFormatParse.HexToExcelBgr(edge.ColorHex);
+                border.Weight = (Excel.XlBorderWeight)weight;
+            }
+
+            if (edge.Color != null && edge.Color.HasAny() && edge.Style != "none")
+            {
+                WriteExcelColor(border, edge.Color);
             }
         }
 
-        private static void ApplyEtBorder(object borders, int edgeIndex, SpreadsheetBorderEdge edge)
+        private static void WriteEtEdge(object borders, int index, SpreadsheetBorderEdgePatch edge)
         {
-            if (borders == null || edge == null)
+            object border = EtCom.GetIndexed(borders, index);
+            if (!SpreadsheetFormatCatalog.TryBorderStyle(edge.Style, out int lineStyle, out int weight, out bool setWeight))
             {
+                throw new InvalidOperationException("边框线型无法写入");
+            }
+
+            SetEt(border, "LineStyle", lineStyle);
+            if (setWeight)
+            {
+                SetEt(border, "Weight", weight);
+            }
+
+            if (edge.Color != null && edge.Color.HasAny() && edge.Style != "none")
+            {
+                WriteEtColor(border, edge.Color, background: false);
+            }
+        }
+
+        private static void WriteExcelColor(object target, SpreadsheetColorValue color)
+        {
+            WriteExcelColor(target, color, background: false);
+        }
+
+        private static void WriteExcelColor(object target, SpreadsheetColorValue color, bool background)
+        {
+            string colorProp = background ? "PatternColor" : "Color";
+            string indexProp = background ? "PatternColorIndex" : "ColorIndex";
+            if (color.Auto)
+            {
+                SetMember(target, indexProp, SpreadsheetFormatCatalog.XlColorIndexAutomatic);
                 return;
             }
 
-            if (!SpreadsheetFormatParse.TryMapBorderStyle(
-                    edge.Style,
-                    out int lineStyle,
-                    out int weight,
-                    out bool none))
+            if (color.Indexed.HasValue)
             {
+                SetMember(target, indexProp, color.Indexed.Value);
                 return;
             }
 
-            object border = EtCom.GetIndexed(borders, edgeIndex);
-            if (border == null)
+            if (color.Theme.HasValue)
             {
+                if (!SpreadsheetFormatCatalog.TryOoxmlThemeToExcel(color.Theme.Value, out int excelTheme))
+                {
+                    throw new InvalidOperationException("主题色序号无法写入");
+                }
+
+                SetMember(target, "ThemeColor", excelTheme);
+                SetMember(target, "TintAndShade", color.Tint ?? 0);
                 return;
             }
 
-            if (none)
+            SetMember(target, colorProp, SpreadsheetFormatParse.HexToExcelBgr(color.Rgb));
+        }
+
+        private static void WriteEtColor(object target, SpreadsheetColorValue color, bool background)
+        {
+            string colorProp = background ? "PatternColor" : "Color";
+            string indexProp = background ? "PatternColorIndex" : "ColorIndex";
+            if (color.Auto)
             {
-                EtCom.TrySetProperty(border, "LineStyle", SpreadsheetFormatParse.XlLineStyleNone);
+                SetEt(target, indexProp, SpreadsheetFormatCatalog.XlColorIndexAutomatic);
                 return;
             }
 
-            EtCom.TrySetProperty(border, "LineStyle", lineStyle);
-            EtCom.TrySetProperty(border, "Weight", weight);
-            if (edge.ColorHex != null)
+            if (color.Indexed.HasValue)
             {
-                EtCom.TrySetProperty(
-                    border,
-                    "Color",
-                    SpreadsheetFormatParse.HexToExcelBgr(edge.ColorHex));
+                SetEt(target, indexProp, color.Indexed.Value);
+                return;
             }
+
+            if (color.Theme.HasValue)
+            {
+                if (!SpreadsheetFormatCatalog.TryOoxmlThemeToExcel(color.Theme.Value, out int excelTheme))
+                {
+                    throw new InvalidOperationException("主题色序号无法写入");
+                }
+
+                SetEt(target, "ThemeColor", excelTheme);
+                SetEt(target, "TintAndShade", color.Tint ?? 0);
+                return;
+            }
+
+            SetEt(target, colorProp, SpreadsheetFormatParse.HexToExcelBgr(color.Rgb));
+        }
+
+        private static void SetMember(object target, string name, object value)
+        {
+            target.GetType().InvokeMember(
+                name,
+                System.Reflection.BindingFlags.SetProperty | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public,
+                null,
+                target,
+                new object[] { value });
+        }
+
+        private static void SetEt(object target, string name, object value)
+        {
+            if (target == null)
+            {
+                throw new InvalidOperationException(name + " 对象为空");
+            }
+
+            target.GetType().InvokeMember(
+                name,
+                System.Reflection.BindingFlags.SetProperty | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public,
+                null,
+                target,
+                new object[] { value });
+        }
+
+        private static int SpreadsheetPattern(string name)
+        {
+            if (!SpreadsheetFormatCatalog.TryPattern(name, out int xl, out string error))
+            {
+                throw new InvalidOperationException(error);
+            }
+
+            return xl;
+        }
+
+        private static int SpreadsheetAlign(string name, bool horizontal)
+        {
+            bool ok = horizontal
+                ? SpreadsheetFormatCatalog.TryHorizontal(name, out int xl)
+                : SpreadsheetFormatCatalog.TryVertical(name, out xl);
+            if (!ok)
+            {
+                throw new InvalidOperationException("对齐无法写入");
+            }
+
+            return xl;
+        }
+
+        private static int ReadingOrderXl(int order)
+        {
+            if (order == 1)
+            {
+                return -5003;
+            }
+
+            if (order == 2)
+            {
+                return -5004;
+            }
+
+            return -5002;
+        }
+
+        private static SpreadsheetBorderEdgePatch NoneEdge()
+        {
+            return new SpreadsheetBorderEdgePatch { Style = "none" };
         }
     }
 }

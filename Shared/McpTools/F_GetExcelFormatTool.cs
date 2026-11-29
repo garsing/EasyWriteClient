@@ -75,6 +75,11 @@ namespace WordAddIn1
                                 wire["mixed_fields"] = item.MixedFields ?? new List<string>();
                             }
 
+                            if (item.DiffAddrs != null && item.DiffAddrs.Count > 0)
+                            {
+                                wire["diff_addrs"] = item.DiffAddrs;
+                            }
+
                             wire["format"] = SpreadsheetFormatRead.ToWireDict(item.Format);
                             items.Add(wire);
                         }

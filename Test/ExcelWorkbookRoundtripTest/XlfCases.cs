@@ -26,7 +26,7 @@ namespace ExcelWorkbookRoundtripTest
             {
                 SheetName = "利润表",
                 RangeA1 = "A1",
-                Format = new SpreadsheetFormatPatch { Bold = true }
+                Format = new SpreadsheetFormatPatch { Bold = "1" }
             };
             if (!SpreadsheetHostAdapter.TryApplyFormat(new FakeWordChannel(), req, out _, out ToolResult wrong))
             {
@@ -76,7 +76,7 @@ namespace ExcelWorkbookRoundtripTest
                 {
                     ["wrap_text"] = true
                 });
-                return r.Success ? "空有效字段应失败" : (Has(r.Error, "未指定") ? null : r.Error);
+                return r.Success ? "空有效字段应失败" : (Has(r.Error, "不合法") ? null : r.Error);
             });
 
             WithBook(run, s, "xlf-neg-bang", (id, ch) =>
@@ -123,9 +123,9 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 ToolResult r = s.ApplyFormat(id, name, "A1", Bold());
-                if (!r.Success || !AppliedHas(r, "bold"))
+                if (!r.Success || !AppliedHas(r, "font.b"))
                 {
-                    return r.Success ? "applied_fields 无 bold" : r.Error;
+                    return r.Success ? "applied_fields 无 font.b" : r.Error;
                 }
 
                 ToolResult g = s.GetFormat(id, name, "A1");
@@ -134,7 +134,7 @@ namespace ExcelWorkbookRoundtripTest
                     return g.Error;
                 }
 
-                if (!IsTrue(Fmt(ItemAt(g, 0)), "bold"))
+                if (!FlagOn(Fmt(ItemAt(g, 0)), "font", "b"))
                 {
                     return "get 不是 bold";
                 }
@@ -155,7 +155,7 @@ namespace ExcelWorkbookRoundtripTest
 
                 ToolResult r = s.ApplyFormat(id, name, "A1", new Dictionary<string, object>
                 {
-                    ["number_format"] = "0.00%"
+                    ["numFmt"] = new Dictionary<string, object> { ["formatCode"] = "0.00%" }
                 });
                 if (!r.Success)
                 {
@@ -163,7 +163,7 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 ToolResult g = s.GetFormat(id, name, "A1");
-                if (!g.Success || !Has(Str(Fmt(ItemAt(g, 0)), "number_format"), "%"))
+                if (!g.Success || !Has(Str(Child(Fmt(ItemAt(g, 0)), "numFmt"), "formatCode"), "%"))
                 {
                     return g.Success ? "数字格式无 %" : g.Error;
                 }
@@ -189,8 +189,11 @@ namespace ExcelWorkbookRoundtripTest
                 string name = s.FirstSheetName(ch);
                 ToolResult r = s.ApplyFormat(id, name, "A1", new Dictionary<string, object>
                 {
-                    ["font_name"] = "宋体",
-                    ["font_size"] = 14
+                    ["font"] = new Dictionary<string, object>
+                    {
+                        ["name"] = "宋体",
+                        ["sz"] = 14
+                    }
                 });
                 if (!r.Success)
                 {
@@ -198,14 +201,15 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 Dictionary<string, object> fmt = Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0));
-                if (!Near(Num(fmt, "font_size"), 14, 0.01))
+                Dictionary<string, object> font = Child(fmt, "font");
+                if (!Near(Num(font, "sz"), 14, 0.01))
                 {
-                    return "字号 " + Num(fmt, "font_size");
+                    return "字号 " + Num(font, "sz");
                 }
 
-                return Has(Str(fmt, "font_name"), "宋体")
+                return Has(Str(font, "name"), "宋体")
                     ? null
-                    : "字体 " + Str(fmt, "font_name");
+                    : "字体 " + Str(font, "name");
             });
 
             WithBook(run, s, "xlf-fill", (id, ch) =>
@@ -213,14 +217,18 @@ namespace ExcelWorkbookRoundtripTest
                 string name = s.FirstSheetName(ch);
                 ToolResult r = s.ApplyFormat(id, name, "A1", new Dictionary<string, object>
                 {
-                    ["fill_color"] = "#FFF2CC"
+                    ["fill"] = new Dictionary<string, object>
+                    {
+                        ["patternType"] = "solid",
+                        ["fgColor"] = new Dictionary<string, object> { ["rgb"] = "#FFF2CC" }
+                    }
                 });
                 if (!r.Success)
                 {
                     return r.Error;
                 }
 
-                string fill = Str(Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0)), "fill_color");
+                string fill = Str(Child(Child(Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0)), "fill"), "fgColor"), "rgb");
                 return HexEq(fill, "FFF2CC") ? null : "fill=" + fill;
             });
 
@@ -229,8 +237,11 @@ namespace ExcelWorkbookRoundtripTest
                 string name = s.FirstSheetName(ch);
                 ToolResult r = s.ApplyFormat(id, name, "A1", new Dictionary<string, object>
                 {
-                    ["horizontal_align"] = "center",
-                    ["vertical_align"] = "center"
+                    ["alignment"] = new Dictionary<string, object>
+                    {
+                        ["horizontal"] = "center",
+                        ["vertical"] = "center"
+                    }
                 });
                 if (!r.Success)
                 {
@@ -238,9 +249,10 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 Dictionary<string, object> fmt = Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0));
-                return StrEq(fmt, "horizontal_align", "center") && StrEq(fmt, "vertical_align", "center")
+                Dictionary<string, object> alignment = Child(fmt, "alignment");
+                return StrEq(alignment, "horizontal", "center") && StrEq(alignment, "vertical", "center")
                     ? null
-                    : "对齐 " + Str(fmt, "horizontal_align") + "/" + Str(fmt, "vertical_align");
+                    : "对齐 " + Str(alignment, "horizontal") + "/" + Str(alignment, "vertical");
             });
 
             WithBook(run, s, "xlf-border", (id, ch) =>
@@ -253,7 +265,7 @@ namespace ExcelWorkbookRoundtripTest
                         ["bottom"] = new Dictionary<string, object>
                         {
                             ["style"] = "thin",
-                            ["color"] = "#000000"
+                            ["color"] = new Dictionary<string, object> { ["rgb"] = "#000000" }
                         }
                     }
                 });
@@ -268,19 +280,16 @@ namespace ExcelWorkbookRoundtripTest
                     return "无 border";
                 }
 
-                foreach (string edge in new[] { "top", "bottom", "left", "right" })
-                {
-                    if (!border.ContainsKey(edge))
-                    {
-                        return "缺边 " + edge;
-                    }
-                }
-
                 Dictionary<string, object> bottom = border["bottom"] as Dictionary<string, object>;
                 string style = bottom == null ? "" : Convert.ToString(bottom.ContainsKey("style") ? bottom["style"] : "");
-                return string.Equals(style, "thin", StringComparison.OrdinalIgnoreCase)
-                    ? null
-                    : "底边 " + style;
+                if (!string.Equals(style, "thin", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "底边 " + style;
+                }
+
+                return border.ContainsKey("top") || border.ContainsKey("left") || border.ContainsKey("right")
+                    ? "没写的边不该出现"
+                    : null;
             });
 
             WithBook(run, s, "xlf-col-width", (id, ch) =>
@@ -288,7 +297,7 @@ namespace ExcelWorkbookRoundtripTest
                 string name = s.FirstSheetName(ch);
                 ToolResult r = s.ApplyFormat(id, name, "A1:D1", new Dictionary<string, object>
                 {
-                    ["column_width"] = 14
+                    ["col"] = new Dictionary<string, object> { ["width"] = 14 }
                 });
                 if (!r.Success)
                 {
@@ -296,9 +305,9 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 Dictionary<string, object> fmt = Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0));
-                return Near(Num(fmt, "column_width"), 14, 0.3)
+                return Near(Num(Child(fmt, "col"), "width"), 14, 0.3)
                     ? null
-                    : "列宽 " + Num(fmt, "column_width");
+                    : "列宽 " + Num(Child(fmt, "col"), "width");
             });
 
             WithBook(run, s, "xlf-row-height", (id, ch) =>
@@ -306,7 +315,7 @@ namespace ExcelWorkbookRoundtripTest
                 string name = s.FirstSheetName(ch);
                 ToolResult r = s.ApplyFormat(id, name, "A1:A3", new Dictionary<string, object>
                 {
-                    ["row_height"] = 22
+                    ["row"] = new Dictionary<string, object> { ["ht"] = 22 }
                 });
                 if (!r.Success)
                 {
@@ -314,9 +323,9 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 Dictionary<string, object> fmt = Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0));
-                return Near(Num(fmt, "row_height"), 22, 0.3)
+                return Near(Num(Child(fmt, "row"), "ht"), 22, 0.3)
                     ? null
-                    : "行高 " + Num(fmt, "row_height");
+                    : "行高 " + Num(Child(fmt, "row"), "ht");
             });
 
             WithBook(run, s, "xlf-partial", (id, ch) =>
@@ -330,20 +339,25 @@ namespace ExcelWorkbookRoundtripTest
 
                 ToolResult second = s.ApplyFormat(id, name, "A1", new Dictionary<string, object>
                 {
-                    ["fill_color"] = "#FFF2CC"
+                    ["fill"] = new Dictionary<string, object>
+                    {
+                        ["patternType"] = "solid",
+                        ["fgColor"] = new Dictionary<string, object> { ["rgb"] = "#FFF2CC" }
+                    }
                 });
                 if (!second.Success)
                 {
                     return second.Error;
                 }
 
-                if (AppliedHas(second, "bold") || !AppliedHas(second, "fill_color"))
+                if (AppliedHas(second, "font.b") || !AppliedHas(second, "fill.fgColor"))
                 {
                     return "第二次 applied_fields 不对";
                 }
 
                 Dictionary<string, object> fmt = Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0));
-                return IsTrue(fmt, "bold") && HexEq(Str(fmt, "fill_color"), "FFF2CC")
+                return FlagOn(fmt, "font", "b")
+                    && HexEq(Str(Child(Child(fmt, "fill"), "fgColor"), "rgb"), "FFF2CC")
                     ? null
                     : "partial 丢了字段";
             });
@@ -362,7 +376,7 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 ToolResult g = s.GetFormat(id, "隐藏底稿", "A1");
-                return g.Success && IsTrue(Fmt(ItemAt(g, 0)), "bold")
+                return g.Success && FlagOn(Fmt(ItemAt(g, 0)), "font", "b")
                     ? null
                     : (g.Error ?? "隐藏表没套上");
             });
@@ -437,9 +451,9 @@ namespace ExcelWorkbookRoundtripTest
                 }
 
                 Dictionary<string, object> fmt = Fmt(one);
-                return !fmt.ContainsKey("row_height")
+                return !fmt.ContainsKey("row")
                     ? null
-                    : "列汇总不该带 row_height";
+                    : "列汇总不该带 row";
             });
 
             WithBook(run, s, "xlf-get-columns", (id, ch) =>
@@ -498,7 +512,7 @@ namespace ExcelWorkbookRoundtripTest
                     return "缺 A1/A2";
                 }
 
-                return IsTrue(Fmt(a1), "bold") && !IsTrue(Fmt(a2), "bold")
+                return FlagOn(Fmt(a1), "font", "b") && !FlagOn(Fmt(a2), "font", "b")
                     ? null
                     : "两格皮相同";
             });
@@ -513,7 +527,7 @@ namespace ExcelWorkbookRoundtripTest
 
                 ToolResult ap = s.ApplyFormat(id, name, "A1", new Dictionary<string, object>
                 {
-                    ["number_format"] = "0.00"
+                    ["numFmt"] = new Dictionary<string, object> { ["formatCode"] = "0.00" }
                 });
                 if (!ap.Success)
                 {
@@ -538,8 +552,8 @@ namespace ExcelWorkbookRoundtripTest
                     return again.Error;
                 }
 
-                string a = Str(Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0)), "number_format");
-                string b = Str(Fmt(ItemAt(s.GetFormat(id, name, "B1"), 0)), "number_format");
+                string a = Str(Child(Fmt(ItemAt(s.GetFormat(id, name, "A1"), 0)), "numFmt"), "formatCode");
+                string b = Str(Child(Fmt(ItemAt(s.GetFormat(id, name, "B1"), 0)), "numFmt"), "formatCode");
                 return !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.Ordinal)
                     ? null
                     : "回抄数字格式 " + a + " / " + b;
@@ -587,7 +601,10 @@ namespace ExcelWorkbookRoundtripTest
 
         private static Dictionary<string, object> Bold()
         {
-            return new Dictionary<string, object> { ["bold"] = true };
+            return new Dictionary<string, object>
+            {
+                ["font"] = new Dictionary<string, object> { ["b"] = "1" }
+            };
         }
 
         private static void WithBook(
@@ -742,6 +759,21 @@ namespace ExcelWorkbookRoundtripTest
             }
 
             return item["format"] as Dictionary<string, object> ?? new Dictionary<string, object>();
+        }
+
+        private static Dictionary<string, object> Child(Dictionary<string, object> d, string key)
+        {
+            if (d == null || !d.ContainsKey(key))
+            {
+                return new Dictionary<string, object>();
+            }
+
+            return d[key] as Dictionary<string, object> ?? new Dictionary<string, object>();
+        }
+
+        private static bool FlagOn(Dictionary<string, object> format, string group, string key)
+        {
+            return string.Equals(Str(Child(format, group), key), "1", StringComparison.Ordinal);
         }
 
         private static bool IsTrue(Dictionary<string, object> d, string key)
