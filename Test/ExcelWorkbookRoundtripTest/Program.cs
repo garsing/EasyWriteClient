@@ -20,6 +20,8 @@ namespace ExcelWorkbookRoundtripTest
             bool runPivot = ShouldRun(caseFilter, "xlp-");
             bool runCond = ShouldRun(caseFilter, "xlc-");
             bool runFmt = ShouldRun(caseFilter, "xlf-");
+            bool runOoxml = ShouldRun(caseFilter, "xlo-")
+                || string.Equals(caseFilter, "xlo", StringComparison.OrdinalIgnoreCase);
             bool runManage = ShouldRun(caseFilter, "xlm-");
             bool runStruct = ShouldRun(caseFilter, "xls-");
             bool runWrite = ShouldRun(caseFilter, "xlw-");
@@ -61,6 +63,10 @@ namespace ExcelWorkbookRoundtripTest
             else if (runCond)
             {
                 Console.WriteLine("Excel / ET 条件格式（xlc-）");
+            }
+            else if (runOoxml)
+            {
+                Console.WriteLine("Excel / ET OOXML 套格式（xlo-）");
             }
             else if (runFmt)
             {
@@ -120,6 +126,11 @@ namespace ExcelWorkbookRoundtripTest
                 XlmCases.Run(run, useEt);
             }
 
+            if (runOoxml)
+            {
+                XloCases.Run(run, useEt, caseFilter);
+            }
+
             if (runFmt)
             {
                 XlfCases.Run(run, useEt);
@@ -160,11 +171,13 @@ namespace ExcelWorkbookRoundtripTest
             Console.WriteLine();
             int target = run550
                 ? run.TotalTarget
-                : (runSortFilter
+                : (runOoxml
+                    ? (IsWholeOoxml(caseFilter) ? XloCases.Target : run.CasesPassed + run.CasesFailed + run.CasesSkipped)
+                    : (runSortFilter
                     ? (IsWholeSortFilter(caseFilter) ? XsfCases.Target : run.CasesPassed + run.CasesFailed + run.CasesSkipped)
                     : (runBulk
                         ? XlbCases.Target
-                        : (runImage ? 48 : ((runCond || runChart) ? 38 : 30))));
+                        : (runImage ? 48 : ((runCond || runChart) ? 38 : 30)))));
             Console.WriteLine("正式用例 通过 " + run.CasesPassed
                 + "  失败 " + run.CasesFailed
                 + "  跳过 " + run.CasesSkipped
@@ -190,6 +203,12 @@ namespace ExcelWorkbookRoundtripTest
             }
 
             return "";
+        }
+
+        private static bool IsWholeOoxml(string caseFilter)
+        {
+            return string.Equals(caseFilter, "xlo", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "xlo-", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsWholeSortFilter(string caseFilter)

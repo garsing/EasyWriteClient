@@ -129,7 +129,13 @@ namespace WordAddIn1.SpreadsheetHost
 
             try
             {
-                AssignColumn(patch, context, ReadDouble(() => cell.ColumnWidth), ReadBool(() => cell.EntireColumn.Hidden));
+                AssignColumn(
+                    patch,
+                    context,
+                    ReadDouble(() => cell.ColumnWidth),
+                    ReadBool(() => cell.EntireColumn.Hidden),
+                    ReadInt(() => cell.EntireColumn.OutlineLevel),
+                    ReadBool(() => cell.EntireColumn.ShowDetail));
             }
             catch (Exception)
             {
@@ -137,7 +143,13 @@ namespace WordAddIn1.SpreadsheetHost
 
             try
             {
-                AssignRow(patch, context, ReadDouble(() => cell.RowHeight), ReadBool(() => cell.EntireRow.Hidden));
+                AssignRow(
+                    patch,
+                    context,
+                    ReadDouble(() => cell.RowHeight),
+                    ReadBool(() => cell.EntireRow.Hidden),
+                    ReadInt(() => cell.EntireRow.OutlineLevel),
+                    ReadBool(() => cell.EntireRow.ShowDetail));
             }
             catch (Exception)
             {
@@ -231,16 +243,22 @@ namespace WordAddIn1.SpreadsheetHost
                 patch.QuotePrefix = "1";
             }
 
+            object etCol = EtCom.GetProperty(cell, "EntireColumn");
             AssignColumn(
                 patch,
                 context,
                 ReadDouble(() => EtCom.GetProperty(cell, "ColumnWidth")),
-                ReadBool(() => EtCom.GetProperty(EtCom.GetProperty(cell, "EntireColumn"), "Hidden")));
+                ReadBool(() => EtCom.GetProperty(etCol, "Hidden")),
+                ReadInt(() => EtCom.GetProperty(etCol, "OutlineLevel")),
+                ReadBool(() => EtCom.GetProperty(etCol, "ShowDetail")));
+            object etRow = EtCom.GetProperty(cell, "EntireRow");
             AssignRow(
                 patch,
                 context,
                 ReadDouble(() => EtCom.GetProperty(cell, "RowHeight")),
-                ReadBool(() => EtCom.GetProperty(EtCom.GetProperty(cell, "EntireRow"), "Hidden")));
+                ReadBool(() => EtCom.GetProperty(etRow, "Hidden")),
+                ReadInt(() => EtCom.GetProperty(etRow, "OutlineLevel")),
+                ReadBool(() => EtCom.GetProperty(etRow, "ShowDetail")));
             return patch;
         }
 
@@ -587,7 +605,9 @@ namespace WordAddIn1.SpreadsheetHost
             SpreadsheetFormatPatch patch,
             SpreadsheetFormatReadContext context,
             double? width,
-            bool? hidden)
+            bool? hidden,
+            int? outline,
+            bool? showDetail)
         {
             if (width.HasValue
                 && (context == null || context.StandardWidth <= 0
@@ -601,13 +621,25 @@ namespace WordAddIn1.SpreadsheetHost
             {
                 patch.ColumnHidden = "1";
             }
+
+            if (outline.HasValue && outline.Value > 0)
+            {
+                patch.ColumnOutlineLevel = outline.Value;
+            }
+
+            if (showDetail == false)
+            {
+                patch.ColumnCollapsed = "1";
+            }
         }
 
         private static void AssignRow(
             SpreadsheetFormatPatch patch,
             SpreadsheetFormatReadContext context,
             double? height,
-            bool? hidden)
+            bool? hidden,
+            int? outline,
+            bool? showDetail)
         {
             if (height.HasValue
                 && (context == null || context.StandardHeight <= 0
@@ -620,6 +652,16 @@ namespace WordAddIn1.SpreadsheetHost
             if (hidden == true)
             {
                 patch.RowHidden = "1";
+            }
+
+            if (outline.HasValue && outline.Value > 0)
+            {
+                patch.RowOutlineLevel = outline.Value;
+            }
+
+            if (showDetail == false)
+            {
+                patch.RowCollapsed = "1";
             }
         }
 
