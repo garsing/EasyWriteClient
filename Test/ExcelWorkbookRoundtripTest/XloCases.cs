@@ -128,6 +128,8 @@ namespace ExcelWorkbookRoundtripTest
                     return Clear(session, id, sheet, spec);
                 case "partial":
                     return Partial(session, id, sheet);
+                case "collapse":
+                    return Collapse(session, id, sheet, spec);
                 case "apply":
                     return ApplyOnly(session, id, channel, sheet, spec);
                 case "blank":
@@ -405,6 +407,29 @@ namespace ExcelWorkbookRoundtripTest
             }
 
             return HexEq(Str(Child(Child(format, "fill"), "fgColor"), "rgb"), "FFF2CC") ? null : "底色丢了";
+        }
+
+        private static string Collapse(XlSession session, string id, string sheet, Spec spec)
+        {
+            ToolResult applied = session.ApplyFormat(id, sheet, "A1", spec.Format);
+            if (!applied.Success)
+            {
+                return applied.Error;
+            }
+
+            Dictionary<string, object> detail = CellFormat(session, id, sheet, "A1");
+            if (Num(Child(detail, spec.Group), "outlineLevel") < 1)
+            {
+                return "大纲没留在 A1";
+            }
+
+            string summary = spec.Text == "row" ? "A2" : "B1";
+            if (FlagOn(detail, spec.Group, "collapsed") || FlagOn(CellFormat(session, id, sheet, summary), spec.Group, "collapsed"))
+            {
+                return null;
+            }
+
+            return "A1 和 " + summary + " 都没有 collapsed";
         }
 
         private static string ApplyOnly(XlSession session, string id, IOperationChannel channel, string sheet, Spec spec)
@@ -800,7 +825,7 @@ namespace ExcelWorkbookRoundtripTest
             AddHost(list, "xlo-host-dark-trellis", Fill("darkTrellis", null, null), "darkTrellis");
             AddHost(list, "xlo-host-light-trellis", Fill("lightTrellis", null, null), "lightTrellis");
 
-            list.Add(new Spec { Id = "xlo-font-name", Kind = "contains", Format = Font("name", "宋体"), Group = "font", Key = "name", Text = "宋体" });
+            list.Add(new Spec { Id = "xlo-font-name", Kind = "contains", Format = Font("name", "微软雅黑"), Group = "font", Key = "name", Text = "微软雅黑" });
             list.Add(new Spec { Id = "xlo-font-sz", Kind = "num", Format = Font("sz", 14), Group = "font", Key = "sz", Number = 14, Tol = 0.05 });
             list.Add(new Spec { Id = "xlo-font-b", Kind = "flag", Format = Font("b", "1"), Group = "font", Key = "b", Applied = "font.b" });
             list.Add(new Spec { Id = "xlo-font-i", Kind = "flag", Format = Font("i", "1"), Group = "font", Key = "i", Applied = "font.i" });
@@ -890,7 +915,7 @@ namespace ExcelWorkbookRoundtripTest
             list.Add(TextSpec("xlo-code-percent", Group("numFmt", "formatCode", "0.00%"), "numFmt", "formatCode", "0.00%"));
             list.Add(ClearSpec("xlo-code-general", Group("numFmt", "formatCode", "0.00"), Group("numFmt", "formatCode", "General"), "numFmt", "*"));
             list.Add(new Spec { Id = "xlo-code-keep-value", Kind = "value" });
-            list.Add(new Spec { Id = "xlo-lock-off", Kind = "flag", Format = Group("protection", "locked", "0"), Group = "protection", Key = "locked", Applied = "protection.locked" });
+            list.Add(TextSpec("xlo-lock-off", Group("protection", "locked", "0"), "protection", "locked", "0"));
             list.Add(new Spec { Id = "xlo-hidden-formula", Kind = "flag", Format = Group("protection", "hidden", "1"), Group = "protection", Key = "hidden", Applied = "protection.hidden" });
 
             list.Add(new Spec { Id = "xlo-col-width", Kind = "num", Range = "A1:D1", Format = Group("col", "width", 14), Group = "col", Key = "width", Number = 14, Tol = 0.3 });
@@ -901,14 +926,13 @@ namespace ExcelWorkbookRoundtripTest
             list.Add(new Spec
             {
                 Id = "xlo-col-collapsed",
-                Kind = "flag",
+                Kind = "collapse",
                 Format = new Dictionary<string, object>
                 {
                     ["col"] = new Dictionary<string, object> { ["outlineLevel"] = 1, ["collapsed"] = "1" }
                 },
                 Group = "col",
-                Key = "collapsed",
-                Applied = "col.collapsed"
+                Text = "col"
             });
             list.Add(new Spec { Id = "xlo-row-ht", Kind = "num", Range = "A1:A3", Format = Group("row", "ht", 22), Group = "row", Key = "ht", Number = 22, Tol = 0.5 });
             list.Add(ClearSpec("xlo-row-standard", Group("row", "ht", 28), Group("row", "customHeight", "0"), "row", "ht"));
@@ -917,14 +941,13 @@ namespace ExcelWorkbookRoundtripTest
             list.Add(new Spec
             {
                 Id = "xlo-row-collapsed",
-                Kind = "flag",
+                Kind = "collapse",
                 Format = new Dictionary<string, object>
                 {
                     ["row"] = new Dictionary<string, object> { ["outlineLevel"] = 1, ["collapsed"] = "1" }
                 },
                 Group = "row",
-                Key = "collapsed",
-                Applied = "row.collapsed"
+                Text = "row"
             });
 
             list.Add(new Spec { Id = "xlo-blank-font", Kind = "blank" });

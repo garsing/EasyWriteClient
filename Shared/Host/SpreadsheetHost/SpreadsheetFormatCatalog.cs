@@ -284,6 +284,14 @@ namespace WordAddIn1.SpreadsheetHost
             }
         }
 
+        public const int XlOrientationHorizontal = -4128;
+
+        public const int XlOrientationDownward = -4170;
+
+        public const int XlOrientationUpward = -4171;
+
+        public const int XlOrientationVertical = -4166;
+
         public static int TextRotationToOrientation(int textRotation)
         {
             if (textRotation <= 90)
@@ -296,12 +304,32 @@ namespace WordAddIn1.SpreadsheetHost
 
         public static int OrientationToTextRotation(int orientation)
         {
-            if (orientation >= 0)
+            if (orientation == 0 || orientation == XlOrientationHorizontal || orientation == 255 || orientation == XlOrientationVertical)
+            {
+                return 0;
+            }
+
+            if (orientation == 90 || orientation == XlOrientationUpward)
+            {
+                return 90;
+            }
+
+            if (orientation == XlOrientationDownward)
+            {
+                return 180;
+            }
+
+            if (orientation > 0)
             {
                 return orientation;
             }
 
-            return 180 + orientation;
+            if (orientation >= -90)
+            {
+                return 180 + orientation;
+            }
+
+            return 0;
         }
 
         public static bool TryBorderStyle(string style, out int lineStyle, out int weight, out bool setWeight)

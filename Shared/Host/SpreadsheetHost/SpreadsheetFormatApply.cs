@@ -203,7 +203,7 @@ namespace WordAddIn1.SpreadsheetHost
                     target.EntireColumn.OutlineLevel = patch.ColumnOutlineLevel.Value;
                     return;
                 case "col.collapsed":
-                    target.EntireColumn.ShowDetail = patch.ColumnCollapsed != "1";
+                    SetExcelCollapsed(target, columns: true, collapsed: patch.ColumnCollapsed == "1");
                     return;
                 case "row.ht":
                     target.RowHeight = patch.RowHeight.Value;
@@ -222,7 +222,7 @@ namespace WordAddIn1.SpreadsheetHost
                     target.EntireRow.OutlineLevel = patch.RowOutlineLevel.Value;
                     return;
                 case "row.collapsed":
-                    target.EntireRow.ShowDetail = patch.RowCollapsed != "1";
+                    SetExcelCollapsed(target, columns: false, collapsed: patch.RowCollapsed == "1");
                     return;
                 default:
                     throw new InvalidOperationException("没有这项的写入：" + key);
@@ -377,10 +377,14 @@ namespace WordAddIn1.SpreadsheetHost
                     SetEt(EtCom.GetProperty(target, "EntireColumn"), "Hidden", patch.ColumnHidden == "1");
                     return;
                 case "col.outlineLevel":
-                    SetEt(EtCom.GetProperty(target, "EntireColumn"), "OutlineLevel", patch.ColumnOutlineLevel.Value);
+                    if (patch.ColumnCollapsed == null)
+                    {
+                        SetEt(EtCom.GetProperty(target, "EntireColumn"), "OutlineLevel", patch.ColumnOutlineLevel.Value);
+                    }
+
                     return;
                 case "col.collapsed":
-                    SetEt(EtCom.GetProperty(target, "EntireColumn"), "ShowDetail", patch.ColumnCollapsed != "1");
+                    SetEtCollapsed(target, columns: true, collapsed: patch.ColumnCollapsed == "1");
                     return;
                 case "row.ht":
                     SetEt(target, "RowHeight", patch.RowHeight.Value);
@@ -400,7 +404,7 @@ namespace WordAddIn1.SpreadsheetHost
                     SetEt(EtCom.GetProperty(target, "EntireRow"), "OutlineLevel", patch.RowOutlineLevel.Value);
                     return;
                 case "row.collapsed":
-                    SetEt(EtCom.GetProperty(target, "EntireRow"), "ShowDetail", patch.RowCollapsed != "1");
+                    SetEtCollapsed(target, columns: false, collapsed: patch.RowCollapsed == "1");
                     return;
                 default:
                     throw new InvalidOperationException("没有这项的写入：" + key);
@@ -522,6 +526,25 @@ namespace WordAddIn1.SpreadsheetHost
                 null,
                 target,
                 new object[] { value });
+        }
+
+        private static void SetExcelCollapsed(Excel.Range target, bool columns, bool collapsed)
+        {
+            Excel.Range band = columns ? target.EntireColumn : target.EntireRow;
+            band.Group();
+            band.ShowDetail = !collapsed;
+        }
+
+        private static void SetEtCollapsed(object target, bool columns, bool collapsed)
+        {
+            object band = EtCom.GetProperty(target, columns ? "EntireColumn" : "EntireRow");
+            band.GetType().InvokeMember(
+                "Group",
+                System.Reflection.BindingFlags.InvokeMethod | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public,
+                null,
+                band,
+                null);
+            SetEt(band, "ShowDetail", !collapsed);
         }
 
         private static void SetEt(object target, string name, object value)

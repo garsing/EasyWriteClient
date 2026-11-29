@@ -553,9 +553,13 @@ namespace WordAddIn1.SpreadsheetHost
                 }
             }
 
-            if (orientation.HasValue && orientation.Value != 0 && orientation.Value != 255)
+            if (orientation.HasValue)
             {
-                patch.TextRotation = SpreadsheetFormatCatalog.OrientationToTextRotation(orientation.Value);
+                int rotation = SpreadsheetFormatCatalog.OrientationToTextRotation(orientation.Value);
+                if (rotation != 0)
+                {
+                    patch.TextRotation = rotation;
+                }
             }
 
             if (wrap == true) patch.WrapText = "1";
