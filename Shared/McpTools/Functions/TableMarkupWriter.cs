@@ -418,6 +418,34 @@ namespace WordAddIn1
             {
                 throw new InvalidOperationException(written.Error ?? "写入格子失败");
             }
+
+            for (int i = 0; i < cell.Nested.Count; i++)
+            {
+                TableMarkupTable nested = cell.Nested[i];
+                Try(warnings, "nested" + row + "," + col + "." + (i + 1), () => WriteNestedTable(wordCell, nested, warnings));
+            }
+        }
+
+        private static void WriteNestedTable(Word.Cell wordCell, TableMarkupTable nested, List<string> warnings)
+        {
+            int rows = nested.Rows.Count;
+            int cols = nested.ColumnCount;
+            if (rows < 1 || cols < 1)
+            {
+                throw new InvalidOperationException("嵌套表至少要有一行一列");
+            }
+
+            Word.Range at = wordCell.Range;
+            at.MoveEnd(Word.WdUnits.wdCharacter, -1);
+            object collapse = Word.WdCollapseDirection.wdCollapseEnd;
+            at.Collapse(ref collapse);
+            Word.Table child = wordCell.Range.Document.Tables.Add(at, rows, cols);
+            WriteProperties(
+                child,
+                nested,
+                warnings,
+                writeText: true,
+                afterRows: () => TryMerge(child, nested, warnings));
         }
 
         private static readonly int[] LineWidthEighths = { 2, 4, 6, 8, 12, 18, 24, 36, 48 };
