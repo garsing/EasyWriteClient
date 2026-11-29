@@ -82,7 +82,19 @@ namespace WordAddIn1
 
                     foreach (XElement nested in td.Elements().Where(e => e.Name.LocalName == "table"))
                     {
-                        cell.Nested.Add(ReadTable(nested));
+                        bool stub = !nested.Elements().Any(e => e.Name.LocalName == "tr");
+                        string nestedId = Attr(nested, "id");
+                        if (stub)
+                        {
+                            if (!string.IsNullOrEmpty(nestedId))
+                            {
+                                cell.NestedIds.Add(nestedId);
+                            }
+                        }
+                        else
+                        {
+                            cell.Nested.Add(ReadTable(nested));
+                        }
                     }
 
                     row.Cells.Add(cell);

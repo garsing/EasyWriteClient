@@ -40,6 +40,7 @@ namespace WordAddIn1
                     "WordOpenXML 表数(" + tables.Count + ") 与 T_ 数(" + tableIds.Count + ") 不一致");
             }
 
+            string display = DocumentState.GetNumberedTableMarkup();
             var catalog = new List<Dictionary<string, object>>();
             for (int i = 0; i < tableIds.Count; i++)
             {
@@ -49,7 +50,11 @@ namespace WordAddIn1
                     continue;
                 }
 
-                TableMarkupTable model = TableMarkupReader.Read(tables[i], null, null);
+                TableMarkupTable model = TableMarkupReader.Read(
+                    tables[i],
+                    null,
+                    null,
+                    new Queue<string>(NestedTableParentFinder.ListDirectChildIds(display, tableId)));
                 string xml = TableMarkupReader.Serialize(model);
 
                 var entry = new Dictionary<string, object>

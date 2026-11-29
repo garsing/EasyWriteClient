@@ -290,8 +290,9 @@ namespace WordDocumentRoundtripTest
                         xml => xml.Contains("费用") && xml.Contains("font-weight:bold") && xml.Contains("font-style:italic") && xml.Contains("color:#FF0000") && xml.Contains(">30</span>"));
                     return;
                 case "tm-nested":
-                    Read(run, s, id, Tbl("", OneCol(), "<w:tr><w:tc><w:p><w:r><w:t>外</w:t></w:r></w:p>" + Tbl("", TwoCol(), Row(Cell("子甲"), Cell("子乙"))) + "</w:tc></w:tr>"),
-                        xml => Count(xml, "<table") == 2 && xml.Contains("子甲") && xml.Contains("外"));
+                    NestedRead(run, s, id,
+                        Tbl("", OneCol(), "<w:tr><w:tc><w:p><w:r><w:t>外</w:t></w:r></w:p>" + Tbl("", TwoCol(), Row(Cell("子甲"), Cell("子乙"))) + "</w:tc></w:tr>"),
+                        "外", "子甲");
                     return;
                 case "tm-apply-font":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table font-name=\"黑体\"/>", true,
@@ -339,9 +340,9 @@ namespace WordDocumentRoundtripTest
                         && xml.Contains("font-weight:bold") && xml.Contains("费用") && xml.Contains("30"));
                     return;
                 case "tm-create-nest":
-                    Create(run, s, id,
+                    NestedCreate(run, s, id,
                         "<table><tblGrid><gridCol width=\"120\"/></tblGrid><tr><td>外<table><tblGrid><gridCol width=\"40\"/></tblGrid><tr><td>内</td></tr></table></td></tr></table>",
-                        xml => Count(xml, "<table") >= 2 && xml.Contains("内") && xml.Contains("外"));
+                        "外", "内");
                     return;
                 default:
                     run.CaseFail(id, "没有实现");
@@ -661,6 +662,135 @@ namespace WordDocumentRoundtripTest
         {
             Read(run, s, id, GridTbl("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\" w:themeFill=\"accent1\"/>"),
                 xml => Regex.IsMatch(xml ?? "", "fill=\"#[0-9A-Fa-f]{6}\""));
+        }
+
+        private static void NestedRead(TestRun run, WdSession s, string id, string tbl, string outerText, string innerText)
+        {
+            string path;
+            try
+            {
+                path = WriteHostDocx(s.App, tbl);
+            }
+            catch (Exception ex)
+            {
+                run.CaseFail(id, ex.Message);
+                return;
+            }
+
+            NestedOpenExtract(run, s, id, path, outerText, innerText);
+        }
+
+        private static void NestedCreate(TestRun run, WdSession s, string id, string markup, string outerText, string innerText)
+        {
+            string path, channel;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                run.CaseFail(id, "打不开空稿");
+                return;
+            }
+
+            try
+            {
+                ToolResult created = s.CreateTableFromXml(new Dictionary<string, object>
+                {
+                    ["channel_id"] = channel,
+                    ["path"] = WriteFile(markup)
+                });
+                string tableId = WdSession.Str(created, "table_id");
+                if (string.IsNullOrEmpty(tableId))
+                {
+                    tableId = FirstTable(Content(s, channel));
+                }
+
+                string fail;
+                if (!created.Success)
+                {
+                    run.CaseFail(id, created.Error ?? "建表失败");
+                    return;
+                }
+
+                if (!CheckNestedExtract(s, channel, tableId, outerText, innerText, out fail))
+                {
+                    run.CaseFail(id, fail);
+                    return;
+                }
+
+                run.CaseOk(id);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void NestedOpenExtract(TestRun run, WdSession s, string id, string path, string outerText, string innerText)
+        {
+            string channel = null;
+            try
+            {
+                ToolResult opened = s.Open(path, false, s.App);
+                if (!opened.Success)
+                {
+                    run.CaseFail(id, opened.Error ?? "打开失败");
+                    return;
+                }
+
+                channel = WdSession.Str(opened, "channel_id");
+                string tableId = FirstTable(Content(s, channel));
+                if (string.IsNullOrEmpty(tableId))
+                {
+                    run.CaseFail(id, "没有 T_ " + Trim(Content(s, channel)));
+                    return;
+                }
+
+                string fail;
+                if (!CheckNestedExtract(s, channel, tableId, outerText, innerText, out fail))
+                {
+                    run.CaseFail(id, fail);
+                    return;
+                }
+
+                run.CaseOk(id);
+            }
+            finally
+            {
+                if (channel != null)
+                {
+                    s.CloseDocByPath(path);
+                }
+
+                TryDelete(path);
+            }
+        }
+
+        private static bool CheckNestedExtract(
+            WdSession s,
+            string channel,
+            string outerId,
+            string outerText,
+            string innerText,
+            out string fail)
+        {
+            fail = "";
+            string outer = string.IsNullOrEmpty(outerId) ? "" : Extract(s, channel, outerId);
+            Match stub = Regex.Match(outer ?? "", "<table id=\"(T_[^\"]+)\"\\s*/>");
+            if (string.IsNullOrEmpty(outer)
+                || !outer.Contains(outerText)
+                || outer.Contains(innerText)
+                || !stub.Success)
+            {
+                fail = "外表抽出应含「" + outerText + "」和内表编号、不含「" + innerText + "」 " + Trim(outer);
+                return false;
+            }
+
+            string inner = Extract(s, channel, stub.Groups[1].Value);
+            if (string.IsNullOrEmpty(inner) || !inner.Contains(innerText) || inner.Contains("<table id="))
+            {
+                fail = "按内表编号抽出应含「" + innerText + "」 " + Trim(inner);
+                return false;
+            }
+
+            return true;
         }
 
         private static void Create(TestRun run, WdSession s, string id, string markup, Func<string, bool> ok)

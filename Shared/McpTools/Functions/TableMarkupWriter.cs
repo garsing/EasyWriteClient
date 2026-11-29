@@ -408,6 +408,11 @@ namespace WordAddIn1
             }
 
             WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false, warnings);
+            if (cell.NestedIds.Count > 0)
+            {
+                return;
+            }
+
             CellWriteResult written = TableCellContentWriter.WriteCell(wordCell, cell.Text ?? "");
             if (written != null && !string.IsNullOrEmpty(written.Warning))
             {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
 using Word = Microsoft.Office.Interop.Word;
@@ -8,6 +9,16 @@ namespace WordAddIn1
     public static class TableMarkupExtract
     {
         public static string FromTable(Word.Table table, Word.Document document, out int rows, out int cols)
+        {
+            return FromTable(table, document, tableId: null, out rows, out cols);
+        }
+
+        public static string FromTable(
+            Word.Table table,
+            Word.Document document,
+            string tableId,
+            out int rows,
+            out int cols)
         {
             if (table == null)
             {
@@ -27,10 +38,26 @@ namespace WordAddIn1
                 throw new InvalidOperationException("无法找到表格元素");
             }
 
-            TableMarkupTable model = TableMarkupReader.Read(tbl, WholeFont(table), DocumentFont(document));
+            Queue<string> nestedIds = DirectNestedIds(document, tableId);
+            TableMarkupTable model = TableMarkupReader.Read(
+                tbl,
+                WholeFont(table),
+                DocumentFont(document),
+                nestedIds);
             rows = model.Rows.Count;
             cols = model.ColumnCount;
             return TableMarkupReader.Serialize(model);
+        }
+
+        private static Queue<string> DirectNestedIds(Word.Document document, string tableId)
+        {
+            string markup = DocumentState.GetNumberedTableMarkup();
+            if (string.IsNullOrEmpty(markup) && document != null)
+            {
+                markup = TableMarkupSkeleton.FromDocument(document);
+            }
+
+            return new Queue<string>(NestedTableParentFinder.ListDirectChildIds(markup, tableId));
         }
 
         private static TableMarkupFont DocumentFont(Word.Document document)

@@ -13,6 +13,9 @@ namespace WordAddIn1
         public int RowSpan { get; set; } = 1;
 
         public List<TableMarkupTable> Nested { get; } = new List<TableMarkupTable>();
+
+        /// <summary>抽出时格内嵌套表收成编号，不展开。套回忽略；要内表格式用该编号再抽。</summary>
+        public List<string> NestedIds { get; } = new List<string>();
     }
 
     public sealed class TableMarkupRow

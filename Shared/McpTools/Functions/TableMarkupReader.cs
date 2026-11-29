@@ -40,6 +40,15 @@ namespace WordAddIn1
 
         public static TableMarkupTable Read(XElement tbl, TableMarkupFont wholeTable, TableMarkupFont documentDefault)
         {
+            return Read(tbl, wholeTable, documentDefault, nestedChildIds: null);
+        }
+
+        public static TableMarkupTable Read(
+            XElement tbl,
+            TableMarkupFont wholeTable,
+            TableMarkupFont documentDefault,
+            Queue<string> nestedChildIds)
+        {
             var table = new TableMarkupTable();
             if (tbl == null)
             {
@@ -49,7 +58,7 @@ namespace WordAddIn1
             ReadTableProperties(tbl.Element(W + "tblPr"), table.Attrs, wholeTable, documentDefault);
             ReadGrid(tbl.Element(W + "tblGrid"), table);
             bool rightToLeft = tbl.Element(W + "tblPr")?.Element(W + "bidiVisual") != null;
-            ReadRows(tbl, table, rightToLeft);
+            ReadRows(tbl, table, rightToLeft, nestedChildIds ?? new Queue<string>());
             return table;
         }
 
@@ -138,7 +147,11 @@ namespace WordAddIn1
             table.HasGrid = table.ColWidths.Count > 0;
         }
 
-        private static void ReadRows(XElement tbl, TableMarkupTable table, bool rightToLeft)
+        private static void ReadRows(
+            XElement tbl,
+            TableMarkupTable table,
+            bool rightToLeft,
+            Queue<string> nestedChildIds)
         {
             List<XElement> rows = tbl.Elements(W + "tr").ToList();
             Dictionary<(int row, int col), int> rowspans =
@@ -173,7 +186,10 @@ namespace WordAddIn1
                     cell.Text = ReadCellText(tc);
                     foreach (XElement nested in tc.Elements(W + "tbl"))
                     {
-                        cell.Nested.Add(Read(nested, null, null));
+                        string nestedId = nestedChildIds != null && nestedChildIds.Count > 0
+                            ? nestedChildIds.Dequeue()
+                            : "";
+                        cell.NestedIds.Add(nestedId ?? "");
                     }
 
                     row.Cells.Add(cell);
@@ -618,7 +634,9 @@ namespace WordAddIn1
                     }
 
                     WriteAttrs(sb, cell.Attrs);
-                    bool empty = string.IsNullOrEmpty(cell.Text) && cell.Nested.Count == 0;
+                    bool empty = string.IsNullOrEmpty(cell.Text)
+                        && cell.Nested.Count == 0
+                        && cell.NestedIds.Count == 0;
                     if (empty)
                     {
                         sb.Append("/>\n");
@@ -627,6 +645,17 @@ namespace WordAddIn1
 
                     sb.Append(">");
                     sb.Append(cell.Text);
+                    foreach (string nestedId in cell.NestedIds)
+                    {
+                        sb.Append("<table");
+                        if (!string.IsNullOrEmpty(nestedId))
+                        {
+                            sb.Append(" id=\"").Append(WebUtility.HtmlEncode(nestedId)).Append('"');
+                        }
+
+                        sb.Append("/>");
+                    }
+
                     foreach (TableMarkupTable nested in cell.Nested)
                     {
                         sb.Append("\n");

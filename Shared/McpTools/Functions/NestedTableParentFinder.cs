@@ -73,6 +73,33 @@ namespace WordAddIn1
             return ids;
         }
 
+        /// <summary>display 里直接挂在 <paramref name="parentTableId"/> 格内的内表编号，出现序。</summary>
+        public static List<string> ListDirectChildIds(string display, string parentTableId)
+        {
+            var ids = new List<string>();
+            if (string.IsNullOrEmpty(display) || string.IsNullOrEmpty(parentTableId))
+            {
+                return ids;
+            }
+
+            foreach (string id in ListOpenIds(display))
+            {
+                if (string.Equals(id, parentTableId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                Result loc = Find(display, id);
+                if (loc.Kind == Kind.Nested
+                    && string.Equals(loc.ParentTableId, parentTableId, StringComparison.Ordinal))
+                {
+                    ids.Add(id);
+                }
+            }
+
+            return ids;
+        }
+
         public static Result Find(string display, string tableId)
         {
             if (string.IsNullOrEmpty(display) || string.IsNullOrEmpty(tableId))

@@ -113,7 +113,12 @@ namespace WordAddIn1
                     List<string> readWarnings = new List<string>();
                     try
                     {
-                        xmlContent = TableMarkupExtract.FromTable(targetTable, document, out rowCount, out colCount);
+                        xmlContent = TableMarkupExtract.FromTable(
+                            targetTable,
+                            document,
+                            tableId,
+                            out rowCount,
+                            out colCount);
                     }
                     catch (Exception ex)
                     {
