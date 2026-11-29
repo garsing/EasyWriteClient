@@ -848,8 +848,14 @@ namespace WordAddIn1
             }
 
             Word.Document document = table.Range.Document;
-            Word.Style style = table.get_Style() as Word.Style;
-            if (style != null && StyleUsedByOtherTables(document, table, style))
+            if (WpsChartExtract.IsWpsDocument(document))
+            {
+                WriteFontOn(table.Range.Font, hasName, name, hasSize, sizeText, hasColor, color);
+                return;
+            }
+
+            Word.Style style = TableMarkupTableStyle.Resolve(table);
+            if (style != null && TableMarkupTableStyle.UsedByOtherTables(document, table, style))
             {
                 string copyName = "EwTbl_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 Word.Style copy = document.Styles.Add(copyName, Word.WdStyleType.wdStyleTypeTable);
@@ -861,7 +867,7 @@ namespace WordAddIn1
                 {
                 }
 
-                table.set_Style(copy);
+                TableMarkupTableStyle.Assign(table, copy);
                 style = copy;
             }
 
@@ -870,10 +876,28 @@ namespace WordAddIn1
                 throw new InvalidOperationException("表格没有样式，无法写入整表字体");
             }
 
-            Word.Font font = style.Font;
+            WriteFontOn(style.Font, hasName, name, hasSize, sizeText, hasColor, color);
+        }
+
+        private static void WriteFontOn(
+            Word.Font font,
+            bool hasName,
+            string name,
+            bool hasSize,
+            string sizeText,
+            bool hasColor,
+            string color)
+        {
             if (hasName)
             {
-                font.NameFarEast = name;
+                try
+                {
+                    font.NameFarEast = name;
+                }
+                catch (Exception)
+                {
+                }
+
                 font.Name = name;
             }
 
@@ -886,33 +910,6 @@ namespace WordAddIn1
             {
                 font.Color = TableFormatExtractor.ConvertRgbHexToWdColor(color);
             }
-        }
-
-        private static bool StyleUsedByOtherTables(Word.Document document, Word.Table self, Word.Style style)
-        {
-            string name = style.NameLocal;
-            int used = 0;
-            foreach (Word.Table other in document.Tables)
-            {
-                try
-                {
-                    Word.Style otherStyle = other.get_Style() as Word.Style;
-                    if (otherStyle != null && string.Equals(otherStyle.NameLocal, name, StringComparison.Ordinal))
-                    {
-                        used++;
-                    }
-                }
-                catch (Exception)
-                {
-                }
-
-                if (used > 1)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static void SetAllowOverlap(Word.Table table, bool allow)

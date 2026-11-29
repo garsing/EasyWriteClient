@@ -4289,9 +4289,10 @@ namespace WordDocumentRoundtripTest
                 return font;
             }
 
-            if (style != null)
+            string name = Convert.ToString(style);
+            if (!string.IsNullOrWhiteSpace(name))
             {
-                object named = TryCall(GetProp(doc, "Styles"), "Item", style);
+                object named = TryCall(GetProp(doc, "Styles"), "Item", name);
                 font = TryGet(named, "Font");
                 if (font != null)
                 {

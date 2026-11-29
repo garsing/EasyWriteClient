@@ -142,7 +142,23 @@ namespace WordAddIn1
         {
             try
             {
-                Word.Font font = StyleFont(table) ?? table.Range.Font;
+                Word.Font font = null;
+                try
+                {
+                    if (WpsChartExtract.IsWpsDocument(table.Range.Document))
+                    {
+                        font = table.Range.Font;
+                    }
+                    else
+                    {
+                        Word.Style style = TableMarkupTableStyle.Resolve(table);
+                        font = style != null ? style.Font : null;
+                    }
+                }
+                catch (Exception)
+                {
+                }
+
                 if (font == null)
                 {
                     return null;
@@ -159,41 +175,6 @@ namespace WordAddIn1
             {
                 return null;
             }
-        }
-
-        private static Word.Font StyleFont(Word.Table table)
-        {
-            try
-            {
-                Word.Style style = table.get_Style() as Word.Style;
-                if (style != null)
-                {
-                    return style.Font;
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            try
-            {
-                object raw = ((dynamic)table).Style;
-                var style = raw as Word.Style;
-                if (style != null)
-                {
-                    return style.Font;
-                }
-
-                if (raw != null)
-                {
-                    return ((dynamic)raw).Font as Word.Font;
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            return null;
         }
 
         private static string FirstName(Word.Font font)
