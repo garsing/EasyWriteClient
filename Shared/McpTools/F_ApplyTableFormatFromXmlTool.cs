@@ -95,16 +95,9 @@ namespace WordAddIn1
                 return true;
             }
 
-            if (!TryGetXmlContent(args, out string xmlContent, out string xmlError))
+            if (!TryGetXmlContent(args, out _, out string xmlError))
             {
                 failure = DocumentCheckpointMutatingTools.Fail(xmlError);
-                return true;
-            }
-
-            var parseResult = TableConfigXmlParser.Parse(xmlContent);
-            if (parseResult.Config == null)
-            {
-                failure = DocumentCheckpointMutatingTools.Fail(parseResult.Error ?? "XML 解析失败");
                 return true;
             }
 

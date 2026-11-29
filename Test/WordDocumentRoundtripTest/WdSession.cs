@@ -868,6 +868,73 @@ namespace WordDocumentRoundtripTest
                 RegexOptions.IgnoreCase);
         }
 
+        public bool AddTable(string fullPath, int rows, int cols, string[] cells)
+        {
+            if (rows < 1 || cols < 1)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (IsWps)
+                {
+                    return WithWpsDoc(fullPath, doc => InsertTableLate(doc, rows, cols, cells));
+                }
+
+                return WithWordDoc(fullPath, doc =>
+                {
+                    int end = doc.Content.End;
+                    int pos = end > 0 ? end - 1 : 0;
+                    Word.Range range = doc.Range(pos, pos);
+                    Word.Table table = doc.Tables.Add(range, rows, cols);
+                    FillWordTable(table, cells);
+                    return true;
+                });
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool EditFirstTable(string fullPath, Action<Word.Table> word, Action<object> wps)
+        {
+            try
+            {
+                if (IsWps)
+                {
+                    return WithWpsDoc(fullPath, doc =>
+                    {
+                        object tables = GetProp(doc, "Tables");
+                        int count = Convert.ToInt32(GetProp(tables, "Count"));
+                        if (count < 1 || wps == null)
+                        {
+                            return false;
+                        }
+
+                        wps(Invoke(tables, "Item", 1));
+                        return true;
+                    });
+                }
+
+                return WithWordDoc(fullPath, doc =>
+                {
+                    if (doc.Tables.Count < 1 || word == null)
+                    {
+                        return false;
+                    }
+
+                    word(doc.Tables[1]);
+                    return true;
+                });
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public bool TypePlain(string fullPath, string text)
         {
             return IsWps

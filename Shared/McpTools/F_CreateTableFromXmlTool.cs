@@ -239,20 +239,6 @@ namespace WordAddIn1
                 return true;
             }
 
-            ParseResult parseResult = ParseXmlFile(xmlResolved.LocalPath);
-            if (parseResult.Config == null)
-            {
-                failure = DocumentCheckpointMutatingTools.Fail("XML解析失败: " + parseResult.Error);
-                return true;
-            }
-
-            ValidationResult validationResult = ValidateConfig(parseResult.Config);
-            if (!validationResult.IsValid)
-            {
-                failure = DocumentCheckpointMutatingTools.Fail("配置验证失败: " + validationResult.Error);
-                return true;
-            }
-
             if (args != null && args.ContainsKey("position") && args["position"] != null
                 && !string.IsNullOrWhiteSpace(args["position"].ToString()))
             {

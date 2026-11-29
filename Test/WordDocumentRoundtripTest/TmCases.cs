@@ -1,0 +1,990 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using WordAddIn1;
+
+namespace WordDocumentRoundtripTest
+{
+    /// <summary>
+    /// 表格稿按标签。对照 docs/测试/word测试/表格稿按标签。抽出、建表、套回走产品工具。
+    /// </summary>
+    internal static class TmCases
+    {
+        public const int Target = 76;
+
+        private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+        private static readonly string[] Ids =
+        {
+            "tm-reject-config", "tm-reject-create", "tm-reject-root", "tm-reject-xml", "tm-reject-empty", "tm-reject-missing",
+            "tm-omit-grid", "tm-omit-align", "tm-omit-style", "tm-omit-font", "tm-omit-zero", "tm-keep-text", "tm-keep-three", "tm-omit-none",
+            "tm-font-name", "tm-font-size", "tm-font-color", "tm-style",
+            "tm-width-pt", "tm-width-pct", "tm-width-auto", "tm-layout-fixed", "tm-align-center", "tm-align-right", "tm-indent",
+            "tm-margins", "tm-spacing", "tm-fill", "tm-fill-style", "tm-border-start", "tm-look", "tm-band", "tm-bidi", "tm-caption", "tm-overlap", "tm-wrap",
+            "tm-grid", "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing", "tm-row-hidden",
+            "tm-row-before", "tm-row-cnf", "tm-row-div", "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
+            "tm-dir-tbrl", "tm-dir-btlr", "tm-dir-tbrlv", "tm-cell-margins", "tm-cell-flags", "tm-cell-borders", "tm-cell-cnf", "tm-cell-headers", "tm-span", "tm-nested",
+            "tm-apply-font", "tm-apply-omit", "tm-apply-text", "tm-apply-clear", "tm-apply-rows", "tm-apply-merge", "tm-apply-warn", "tm-apply-share", "tm-apply-span", "tm-apply-theme",
+            "tm-create-sample", "tm-create-nest"
+        };
+
+        public static int Count(string filter)
+        {
+            int n = 0;
+            foreach (string id in Ids)
+            {
+                if (Want(filter, id))
+                {
+                    n++;
+                }
+            }
+
+            return n;
+        }
+
+        public static void Run(TestRun run, string host, string filter)
+        {
+            var s = new WdSession(host);
+            foreach (string id in Ids)
+            {
+                if (!Want(filter, id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    RunOne(run, s, id);
+                }
+                catch (Exception ex)
+                {
+                    run.CaseFail(id, ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+        }
+
+        private static bool Want(string filter, string id)
+        {
+            if (string.IsNullOrEmpty(filter)
+                || string.Equals(filter, "tm", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(filter, "tm-", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return id.StartsWith(filter, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void RunOne(TestRun run, WdSession s, string id)
+        {
+            switch (id)
+            {
+                case "tm-reject-config":
+                    RejectApply(run, s, id, "<TableConfig><General/></TableConfig>", "重新抽出");
+                    return;
+                case "tm-reject-create":
+                    RejectCreate(run, s, id, "<TableConfig><General/></TableConfig>");
+                    return;
+                case "tm-reject-root":
+                    RejectApply(run, s, id, "<document/>", null);
+                    return;
+                case "tm-reject-xml":
+                    RejectApply(run, s, id, "<table>", null);
+                    return;
+                case "tm-reject-empty":
+                    RejectApply(run, s, id, "", null);
+                    return;
+                case "tm-reject-missing":
+                    RejectMissing(run, s, id);
+                    return;
+                case "tm-omit-grid":
+                    Read(run, s, id, GridTbl(DefaultBorders()), xml => !Has(xml, "border-"));
+                    return;
+                case "tm-omit-align":
+                    Read(run, s, id, GridTbl(""), xml => Absent(xml, "align", "layout", "overlap", "wrap"));
+                    return;
+                case "tm-omit-style":
+                    Read(run, s, id, GridTbl("<w:tblStyle w:val=\"TableGrid\"/>"), xml => !Has(xml, "style="));
+                    return;
+                case "tm-omit-font":
+                    Read(run, s, id, GridTbl(""), xml => Absent(xml, "font-name", "font-size", "font-color"));
+                    return;
+                case "tm-omit-zero":
+                    Read(run, s, id, GridTbl(""), xml => Absent(xml, "indent=", "margin-top", "margin-left", "cell-spacing"));
+                    return;
+                case "tm-keep-text":
+                    Read(run, s, id, GridTbl(""), xml => xml.Contains("甲") && xml.Contains("乙") && xml.Contains("丙") && (xml.Contains("<td/>") || xml.Contains("<td></td>") || xml.Contains("<td />")));
+                    return;
+                case "tm-keep-three":
+                    Read(run, s, id, ThreeLine(), xml =>
+                        xml.Contains("border-top=\"single 1.5")
+                        && xml.Contains("border-bottom=\"single 1.5")
+                        && xml.Contains("border-inside-h=\"nil\"")
+                        && xml.Contains("border-bottom=\"single 0.75")
+                        && !xml.Contains("ThreeLine") && !xml.Contains("<Style"));
+                    return;
+                case "tm-omit-none":
+                    Read(run, s, id, GridTbl("<w:tblBorders>" + Edge("top", "nil", "0") + Edge("left", "nil", "0") + Edge("bottom", "nil", "0") + Edge("right", "nil", "0") + Edge("insideH", "nil", "0") + Edge("insideV", "nil", "0") + "</w:tblBorders>"), xml => !Has(xml, "border-"));
+                    return;
+                case "tm-font-name":
+                    ReadStyled(run, s, id, "黑体", "21", "000000", xml => HasAttr(xml, "font-name", "黑体") && !xml.Contains("w:rFonts"));
+                    return;
+                case "tm-font-size":
+                    ReadStyled(run, s, id, "宋体", "28", "000000", xml => HasAttr(xml, "font-size", "14"));
+                    return;
+                case "tm-font-color":
+                    ReadStyled(run, s, id, "宋体", "21", "FF0000", xml => HasAttr(xml, "font-color", "#FF0000"));
+                    return;
+                case "tm-style":
+                    ReadStyled(run, s, id, "宋体", "21", "000000", xml => HasAttr(xml, "style", "EwFont"));
+                    return;
+                case "tm-width-pt":
+                    Read(run, s, id, GridTbl("<w:tblW w:w=\"8000\" w:type=\"dxa\"/>"), xml => HasAttr(xml, "width", "400") && !xml.Contains("8000"));
+                    return;
+                case "tm-width-pct":
+                    Read(run, s, id, GridTbl("<w:tblW w:w=\"2500\" w:type=\"pct\"/>"), xml => HasAttr(xml, "width", "50%"));
+                    return;
+                case "tm-width-auto":
+                    Read(run, s, id, GridTbl("<w:tblW w:w=\"0\" w:type=\"auto\"/>"), xml => HasAttr(xml, "width", "auto"));
+                    return;
+                case "tm-layout-fixed":
+                    Read(run, s, id, GridTbl("<w:tblLayout w:type=\"fixed\"/>"), xml => HasAttr(xml, "layout", "fixed"));
+                    return;
+                case "tm-align-center":
+                    Read(run, s, id, GridTbl("<w:jc w:val=\"center\"/>"), xml => HasAttr(xml, "align", "center"));
+                    return;
+                case "tm-align-right":
+                    Read(run, s, id, GridTbl("<w:jc w:val=\"right\"/>"), xml => HasAttr(xml, "align", "right"));
+                    return;
+                case "tm-indent":
+                    Read(run, s, id, GridTbl("<w:tblInd w:w=\"240\" w:type=\"dxa\"/>"), xml => HasAttr(xml, "indent", "12"));
+                    return;
+                case "tm-margins":
+                    Read(run, s, id, GridTbl("<w:tblCellMar>" + Mar("top", 40) + Mar("right", 80) + Mar("bottom", 120) + Mar("left", 160) + "</w:tblCellMar>"),
+                        xml => HasAttr(xml, "margin-top", "2") && HasAttr(xml, "margin-right", "4") && HasAttr(xml, "margin-bottom", "6") && HasAttr(xml, "margin-left", "8"));
+                    return;
+                case "tm-spacing":
+                    Read(run, s, id, GridTbl("<w:tblCellSpacing w:w=\"60\" w:type=\"dxa\"/>"), xml => HasAttr(xml, "cell-spacing", "3"));
+                    return;
+                case "tm-fill":
+                    Read(run, s, id, GridTbl("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F5F5F5\"/>"), xml => HasAttr(xml, "fill", "#F5F5F5"));
+                    return;
+                case "tm-fill-style":
+                    Read(run, s, id, GridTbl("<w:shd w:val=\"pct50\" w:color=\"00FF00\" w:fill=\"auto\"/>"), xml => HasAttr(xml, "fill-style", "pct50") && HasAttr(xml, "fill-color", "#00FF00"));
+                    return;
+                case "tm-border-start":
+                    Read(run, s, id, GridTbl("<w:tblBorders>" + Edge("start", "dashed", "6", "0000FF") + Edge("end", "nil", "0") + "</w:tblBorders>"),
+                        xml => xml.Contains("border-start=\"dashed 0.75 #0000FF\"") && xml.Contains("border-end=\"nil\""));
+                    return;
+                case "tm-look":
+                    Read(run, s, id, GridTbl("<w:tblLook w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/>"),
+                        xml => xml.Contains("look=\"") && xml.Contains("header") && xml.Contains("band-row") && !xml.Contains("header=\"1\""));
+                    return;
+                case "tm-band":
+                    Read(run, s, id, GridTbl("<w:tblStyleRowBandSize w:val=\"2\"/><w:tblStyleColBandSize w:val=\"3\"/>"),
+                        xml => HasAttr(xml, "band-size-row", "2") && HasAttr(xml, "band-size-col", "3"));
+                    return;
+                case "tm-bidi":
+                    Read(run, s, id, GridTbl("<w:bidiVisual/>"), xml => HasAttr(xml, "bidi", "1"));
+                    return;
+                case "tm-caption":
+                    Read(run, s, id, GridTbl("<w:tblCaption w:val=\"利润表\"/><w:tblDescription w:val=\"单位万元\"/>"),
+                        xml => HasAttr(xml, "caption", "利润表") && HasAttr(xml, "description", "单位万元"));
+                    return;
+                case "tm-overlap":
+                    Read(run, s, id, GridTbl("<w:tblOverlap w:val=\"overlap\"/>"), xml => HasAttr(xml, "overlap", "overlap"));
+                    return;
+                case "tm-wrap":
+                    Read(run, s, id, GridTbl("<w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpXSpec=\"center\" w:tblpYSpec=\"top\" w:tblpX=\"720\" w:tblpY=\"960\" w:leftFromText=\"120\" w:rightFromText=\"120\" w:topFromText=\"120\" w:bottomFromText=\"120\"/>"),
+                        xml => xml.Contains("wrap=\"around\"") && xml.Contains("x-anchor=\"page\"") && xml.Contains("y-anchor=\"page\"")
+                            && xml.Contains("x-spec=\"center\"") && xml.Contains("y-spec=\"top\"")
+                            && xml.Contains("x=\"36\"") && xml.Contains("y=\"48\"")
+                            && xml.Contains("from-left=\"6\"") && xml.Contains("from-right=\"6\"") && xml.Contains("from-top=\"6\"") && xml.Contains("from-bottom=\"6\""));
+                    return;
+                case "tm-grid":
+                    Read(run, s, id, Tbl("", "<w:gridCol w:w=\"3200\"/><w:gridCol w:w=\"2400\"/><w:gridCol w:w=\"2400\"/>", Row(Cell("甲"), Cell("乙"), Cell("丙"))),
+                        xml => xml.Contains("width=\"160\"") && xml.Contains("width=\"120\"") && !xml.Contains("3200"));
+                    return;
+                case "tm-row-h":
+                    Read(run, s, id, GridTblRows("<w:trHeight w:val=\"440\" w:hRule=\"atLeast\"/>"), xml => xml.Contains("height=\"22\"") && xml.Contains("height-rule=\"atLeast\""));
+                    return;
+                case "tm-row-exact":
+                    Read(run, s, id, GridTblRows("<w:trHeight w:val=\"360\" w:hRule=\"exact\"/>"), xml => xml.Contains("height=\"18\"") && xml.Contains("height-rule=\"exact\""));
+                    return;
+                case "tm-row-auto":
+                    Read(run, s, id, GridTblRows("<w:trHeight w:val=\"0\" w:hRule=\"auto\"/>"), xml => !xml.Contains("height-rule"));
+                    return;
+                case "tm-row-header":
+                    Read(run, s, id, GridTblRows("<w:tblHeader/>"), xml => xml.Contains("header=\"1\""));
+                    return;
+                case "tm-row-nosplit":
+                    Read(run, s, id, GridTblRows("<w:cantSplit/>"), xml => xml.Contains("cant-split=\"1\""));
+                    return;
+                case "tm-row-align":
+                    Read(run, s, id, GridTblRows("<w:jc w:val=\"right\"/>"), xml => xml.Contains("<tr align=\"right\"") && !HasAttr(xml, "align", "center"));
+                    return;
+                case "tm-row-spacing":
+                    Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"), xml => xml.Contains("cell-spacing=\"2\""));
+                    return;
+                case "tm-row-hidden":
+                    Read(run, s, id, GridTblRows("<w:hidden/>"), xml => xml.Contains("hidden=\"1\""));
+                    return;
+                case "tm-row-before":
+                    Read(run, s, id, GridTblRows("<w:gridBefore w:val=\"1\"/><w:wBefore w:w=\"720\" w:type=\"dxa\"/><w:gridAfter w:val=\"1\"/><w:wAfter w:w=\"480\" w:type=\"dxa\"/>"),
+                        xml => xml.Contains("grid-before=\"1\"") && xml.Contains("width-before=\"36\"") && xml.Contains("grid-after=\"1\"") && xml.Contains("width-after=\"24\""));
+                    return;
+                case "tm-row-cnf":
+                    Read(run, s, id, GridTblRows("<w:cnfStyle w:val=\"100000000000\"/>"), xml => xml.Contains("cnf=") && xml.Contains("header"));
+                    return;
+                case "tm-row-div":
+                    Read(run, s, id, GridTblRows("<w:divId w:val=\"7\"/>"), xml => HasAttr(xml, "div-id", "7"));
+                    return;
+                case "tm-cell-width":
+                    Read(run, s, id, GridTblCellPr("<w:tcW w:w=\"1800\" w:type=\"dxa\"/>"), xml => xml.Contains("width=\"90\""));
+                    return;
+                case "tm-colspan":
+                    Read(run, s, id, Tbl("", TwoCol(), "<w:tr>" + CellPr("甲", "<w:gridSpan w:val=\"2\"/>") + "</w:tr>" + Row(Cell("丙"), Cell("丁"))),
+                        xml => xml.Contains("colspan=\"2\"") && Count(xml, "<td") == 3);
+                    return;
+                case "tm-rowspan":
+                    Read(run, s, id, Tbl("", TwoCol(),
+                        "<w:tr>" + CellPr("费用", "<w:vMerge w:val=\"restart\"/>") + Cell("右") + "</w:tr><w:tr>" + CellPr("", "<w:vMerge/>") + Cell("下") + "</w:tr>"),
+                        xml => xml.Contains("rowspan=\"2\"") && Count(xml, "<td") == 3 && xml.Contains("右") && xml.Contains("下"));
+                    return;
+                case "tm-cell-fill":
+                    Read(run, s, id, GridTblCellPr("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F5F5F5\"/>"),
+                        xml => xml.Contains("<td") && xml.Contains("fill=\"#F5F5F5\"") && !xml.Contains("<table fill="));
+                    return;
+                case "tm-cell-fill-style":
+                    Read(run, s, id, GridTblCellPr("<w:shd w:val=\"solid\" w:color=\"0000FF\" w:fill=\"auto\"/>"),
+                        xml => xml.Contains("fill-style=\"solid\"") && xml.Contains("fill-color=\"#0000FF\""));
+                    return;
+                case "tm-valign":
+                    Read(run, s, id, Tbl("", TwoCol(),
+                        "<w:tr>" + CellPr("中", "<w:vAlign w:val=\"center\"/>") + CellPr("底", "<w:vAlign w:val=\"bottom\"/>") + "</w:tr><w:tr>" + CellPr("顶", "<w:vAlign w:val=\"top\"/>") + Cell("丁") + "</w:tr>"),
+                        xml => xml.Contains("valign=\"center\"") && xml.Contains("valign=\"bottom\"") && !xml.Contains("valign=\"top\""));
+                    return;
+                case "tm-dir-tbrl":
+                    Read(run, s, id, Tbl("", TwoCol(), "<w:tr>" + CellPr("直", "<w:textDirection w:val=\"tbRl\"/>") + CellPr("横", "<w:textDirection w:val=\"lrTb\"/>") + "</w:tr>"),
+                        xml => xml.Contains("text-direction=\"tbRl\"") && !xml.Contains("text-direction=\"lrTb\""));
+                    return;
+                case "tm-dir-btlr":
+                    Read(run, s, id, GridTblCellPr("<w:textDirection w:val=\"btLr\"/>"), xml => xml.Contains("text-direction=\"btLr\""));
+                    return;
+                case "tm-dir-tbrlv":
+                    Read(run, s, id, GridTblCellPr("<w:textDirection w:val=\"tbRlV\"/>"), xml => xml.Contains("text-direction=\"tbRlV\""));
+                    return;
+                case "tm-cell-margins":
+                    Read(run, s, id, GridTblCellPr("<w:tcMar>" + Mar("top", 20) + Mar("right", 40) + Mar("bottom", 60) + Mar("left", 80) + "</w:tcMar>"),
+                        xml => xml.Contains("margin-top=\"1\"") && xml.Contains("margin-right=\"2\"") && xml.Contains("margin-bottom=\"3\"") && xml.Contains("margin-left=\"4\""));
+                    return;
+                case "tm-cell-flags":
+                    Read(run, s, id, GridTblCellPr("<w:noWrap/><w:tcFitText w:val=\"1\"/><w:hideMark/>"),
+                        xml => xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"") && xml.Contains("hide-mark=\"1\""));
+                    return;
+                case "tm-cell-borders":
+                    Read(run, s, id, GridTblCellPr("<w:tcBorders>" + Edge("top", "double", "4", "000000") + Edge("tl2br", "single", "4", "FF0000") + Edge("tr2bl", "single", "4", "FF0000") + Edge("start", "nil", "0") + Edge("end", "single", "8", "000000") + Edge("insideH", "nil", "0") + "</w:tcBorders>"),
+                        xml => xml.Contains("border-top=\"double") && xml.Contains("border-tl2br=\"single 0.5 #FF0000\"") && xml.Contains("border-tr2bl=\"single 0.5 #FF0000\"")
+                            && xml.Contains("border-start=\"nil\"") && xml.Contains("border-end=\"single 1") && xml.Contains("border-inside-h=\"nil\""));
+                    return;
+                case "tm-cell-cnf":
+                    Read(run, s, id, GridTblCellPr("<w:cnfStyle w:val=\"010000000000\"/>"), xml => xml.Contains("cnf=") && xml.Contains("odd-row"));
+                    return;
+                case "tm-cell-headers":
+                    Read(run, s, id, GridTblCellPr("<w:headers w:val=\"h1\"/>"), xml => HasAttr(xml, "headers", "h1"));
+                    return;
+                case "tm-span":
+                    Read(run, s, id, Tbl("", TwoCol(), "<w:tr>" + CellRuns("费用", Run("30", true, true, "FF0000")) + Cell("乙") + "</w:tr>"),
+                        xml => xml.Contains("费用") && xml.Contains("font-weight:bold") && xml.Contains("font-style:italic") && xml.Contains("color:#FF0000") && xml.Contains(">30</span>"));
+                    return;
+                case "tm-nested":
+                    Read(run, s, id, Tbl("", OneCol(), "<w:tr><w:tc><w:p><w:r><w:t>外</w:t></w:r></w:p>" + Tbl("", TwoCol(), Row(Cell("子甲"), Cell("子乙"))) + "</w:tc></w:tr>"),
+                        xml => Count(xml, "<table") == 2 && xml.Contains("子甲") && xml.Contains("外"));
+                    return;
+                case "tm-apply-font":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table font-name=\"黑体\"/>", true,
+                        (xml, raw) => xml.Contains("font-name=\"黑体\"") && xml.Contains("甲") && !raw.Contains("not-a-border"));
+                    return;
+                case "tm-apply-omit":
+                    ApplyPaint(run, s, id, "<table font-size=\"12\"/>",
+                        t => t.Rows.Alignment = Microsoft.Office.Interop.Word.WdRowAlignment.wdAlignRowCenter,
+                        xml => xml.Contains("align=\"center\""));
+                    return;
+                case "tm-apply-text":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table><tblGrid><gridCol width=\"80\"/><gridCol width=\"80\"/></tblGrid><tr><td>一</td><td>二</td></tr><tr><td>三</td><td>四</td></tr></table>",
+                        true, (xml, raw) => xml.Contains("一") && xml.Contains("四") && !xml.Contains(">甲<"));
+                    return;
+                case "tm-apply-clear":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table><tblGrid><gridCol width=\"80\"/><gridCol width=\"80\"/></tblGrid><tr><td/><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>",
+                        true, (xml, raw) => Regex.IsMatch(xml ?? "", "<td[^>]*/>|<td[^>]*>\\s*</td>") && xml.Contains("乙") && !xml.Contains(">甲<"));
+                    return;
+                case "tm-apply-rows":
+                    ApplyFailUntouched(run, s, id, "<table><tr><td>一</td><td>二</td></tr><tr><td>三</td><td>四</td></tr><tr><td>五</td><td>六</td></tr></table>");
+                    return;
+                case "tm-apply-merge":
+                    ApplyFailUntouched(run, s, id, "<table><tr><td colspan=\"2\">并</td></tr><tr><td>丙</td><td>丁</td></tr></table>");
+                    return;
+                case "tm-apply-warn":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table align=\"center\" border-top=\"not-a-border\"/>", true,
+                        (xml, raw) => xml.Contains("align=\"center\"") && raw.IndexOf("border", StringComparison.OrdinalIgnoreCase) >= 0);
+                    return;
+                case "tm-apply-share":
+                    Share(run, s, id);
+                    return;
+                case "tm-apply-span":
+                    BoldSurvives(run, s, id);
+                    return;
+                case "tm-apply-theme":
+                    Theme(run, s, id);
+                    return;
+                case "tm-create-sample":
+                    Create(run, s, id, SampleXml(), xml =>
+                        xml.Contains("width=\"160\"") && xml.Contains("width=\"120\"") && xml.Contains("height=\"22\"")
+                        && xml.Contains("header=\"1\"") && xml.Contains("border-bottom=\"single 0.75")
+                        && xml.Contains("fill=\"#F5F5F5\"") && xml.Contains("rowspan=\"2\"")
+                        && xml.Contains("font-weight:bold") && xml.Contains("费用") && xml.Contains("30"));
+                    return;
+                case "tm-create-nest":
+                    Create(run, s, id,
+                        "<table><tblGrid><gridCol width=\"120\"/></tblGrid><tr><td>外<table><tblGrid><gridCol width=\"40\"/></tblGrid><tr><td>内</td></tr></table></td></tr></table>",
+                        xml => Count(xml, "<table") >= 2 && xml.Contains("内") && xml.Contains("外"));
+                    return;
+                default:
+                    run.CaseFail(id, "没有实现");
+                    return;
+            }
+        }
+
+        private static void RejectApply(TestRun run, WdSession s, string id, string xml, string needle)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, xml));
+                string again = Extract(s, channel, tableId);
+                bool text = again.Contains("甲") || Content(s, channel).Contains("甲");
+                bool msg = needle == null || (applied.Error ?? "").Contains(needle);
+                run.CaseOkFail(id, !applied.Success && msg && text, applied.Success ? "不该成功 " + again : (applied.Error ?? "无错误"));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void RejectCreate(TestRun run, WdSession s, string id, string xml)
+        {
+            string path, channel;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                run.CaseFail(id, "打不开空稿");
+                return;
+            }
+
+            try
+            {
+                ToolResult created = s.CreateTableFromXml(new Dictionary<string, object>
+                {
+                    ["channel_id"] = channel,
+                    ["path"] = WriteFile(xml)
+                });
+                string body = Content(s, channel);
+                run.CaseOkFail(id, !created.Success && body.IndexOf("id=\"T_", StringComparison.Ordinal) < 0, created.Success ? "旧稿建出了表" : (created.Error ?? ""));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void RejectMissing(TestRun run, WdSession s, string id)
+        {
+            string path, channel;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                run.CaseFail(id, "打不开空稿");
+                return;
+            }
+
+            try
+            {
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, "T_missing_tm", "<table align=\"center\"/>"));
+                run.CaseOkFail(id, !applied.Success, applied.Success ? "不存在的表不该成功" : (applied.Error ?? ""));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void Read(TestRun run, WdSession s, string id, string tbl, Func<string, bool> ok)
+        {
+            ReadDoc(run, s, id, tbl, null, ok);
+        }
+
+        private static void ReadDoc(TestRun run, WdSession s, string id, string tbl, string styles, Func<string, bool> ok)
+        {
+            string path = WriteDocx(tbl, styles);
+            string channel = null;
+            try
+            {
+                ToolResult opened = s.Open(path, false, s.App);
+                if (!opened.Success)
+                {
+                    run.CaseFail(id, opened.Error ?? "打开失败");
+                    return;
+                }
+
+                channel = WdSession.Str(opened, "channel_id");
+                string tableId = FirstTable(Content(s, channel));
+                if (string.IsNullOrEmpty(tableId))
+                {
+                    run.CaseFail(id, "没有 T_ " + Trim(Content(s, channel)));
+                    return;
+                }
+
+                string xml = Extract(s, channel, tableId);
+                run.CaseOkFail(id, !string.IsNullOrEmpty(xml) && ok(xml), string.IsNullOrEmpty(xml) ? "抽出失败" : Trim(xml));
+            }
+            finally
+            {
+                if (channel != null)
+                {
+                    s.CloseDocByPath(path);
+                }
+
+                TryDelete(path);
+            }
+        }
+
+        private static void ReadStyled(TestRun run, WdSession s, string id, string font, string sz, string color, Func<string, bool> ok)
+        {
+            string styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<w:styles xmlns:w=\"" + W + "\">"
+                + "<w:style w:type=\"table\" w:styleId=\"EwFont\"><w:name w:val=\"EwFont\"/>"
+                + "<w:tblStylePr w:type=\"wholeTable\"><w:rPr>"
+                + "<w:rFonts w:ascii=\"" + font + "\" w:hAnsi=\"" + font + "\" w:eastAsia=\"" + font + "\"/>"
+                + "<w:sz w:val=\"" + sz + "\"/><w:szCs w:val=\"" + sz + "\"/>"
+                + "<w:color w:val=\"" + color + "\"/>"
+                + "</w:rPr></w:tblStylePr></w:style></w:styles>";
+            ReadDoc(run, s, id, GridTbl("<w:tblStyle w:val=\"EwFont\"/>"), styles, ok);
+        }
+
+        private static void ApplyThen(TestRun run, WdSession s, string id, string[] cells, string markup, bool expectOk, Func<string, string, bool> ok)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, cells, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, markup));
+                string xml = Extract(s, channel, tableId);
+                string raw = JsonConvert.SerializeObject(applied.Data ?? applied.Error);
+                bool pass = applied.Success == expectOk && ok(xml ?? "", raw ?? "");
+                run.CaseOkFail(id, pass, (applied.Error ?? "") + " " + Trim(xml));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void ApplyPaint(TestRun run, WdSession s, string id, string markup, Action<Microsoft.Office.Interop.Word.Table> paint, Func<string, bool> ok)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                bool painted = s.IsWps || s.EditFirstTable(path, paint, null);
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, markup));
+                string xml = Extract(s, channel, tableId);
+                run.CaseOkFail(id, painted && applied.Success && ok(xml ?? ""), (applied.Error ?? "") + " " + Trim(xml));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void ApplyFailUntouched(TestRun run, WdSession s, string id, string markup)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, markup));
+                string body = Content(s, channel);
+                run.CaseOkFail(id, !applied.Success && body.Contains("甲") && body.Contains("丁"), applied.Success ? "不该成功" : (applied.Error ?? "字丢了"));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void Share(TestRun run, WdSession s, string id)
+        {
+            string path, channel;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                run.CaseFail(id, "打不开空稿");
+                return;
+            }
+
+            try
+            {
+                if (!s.AddTable(path, 1, 1, new[] { "甲" }) || !s.AddTable(path, 1, 1, new[] { "乙" }))
+                {
+                    run.CaseFail(id, "建两张表失败");
+                    return;
+                }
+
+                string body = Content(s, channel);
+                MatchCollection ids = Regex.Matches(body, "id=\"(T_[^\"]+)\"");
+                if (ids.Count < 2)
+                {
+                    run.CaseFail(id, "不够两张表 " + Trim(body));
+                    return;
+                }
+
+                string first = ids[0].Groups[1].Value;
+                string second = ids[1].Groups[1].Value;
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, first, "<table font-name=\"楷体\"/>"));
+                string a = Extract(s, channel, first);
+                string b = Extract(s, channel, second);
+                run.CaseOkFail(id, applied.Success && a.Contains("font-name=\"楷体\"") && !b.Contains("font-name=\"楷体\""),
+                    (applied.Error ?? "") + " A=" + Trim(a) + " B=" + Trim(b));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void BoldSurvives(TestRun run, WdSession s, string id)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                bool bold = false;
+                bool painted = s.EditFirstTable(
+                    path,
+                    t => t.Cell(1, 1).Range.Font.Bold = 1,
+                    cell => { });
+                if (!s.IsWps)
+                {
+                    painted = s.EditFirstTable(path, t => t.Cell(1, 1).Range.Font.Bold = 1, null);
+                }
+
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, "<table font-name=\"黑体\"/>"));
+                s.EditFirstTable(path, t => bold = t.Cell(1, 1).Range.Font.Bold != 0, null);
+                run.CaseOkFail(id, painted && applied.Success && bold, (applied.Error ?? "") + " bold=" + bold);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void Theme(TestRun run, WdSession s, string id)
+        {
+            Read(run, s, id, GridTbl("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\" w:themeFill=\"accent1\"/>"),
+                xml => Regex.IsMatch(xml ?? "", "fill=\"#[0-9A-Fa-f]{6}\""));
+        }
+
+        private static void Create(TestRun run, WdSession s, string id, string markup, Func<string, bool> ok)
+        {
+            string path, channel;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                run.CaseFail(id, "打不开空稿");
+                return;
+            }
+
+            try
+            {
+                ToolResult created = s.CreateTableFromXml(new Dictionary<string, object>
+                {
+                    ["channel_id"] = channel,
+                    ["path"] = WriteFile(markup)
+                });
+                string tableId = WdSession.Str(created, "table_id");
+                if (string.IsNullOrEmpty(tableId))
+                {
+                    tableId = FirstTable(Content(s, channel));
+                }
+
+                string xml = string.IsNullOrEmpty(tableId) ? "" : Extract(s, channel, tableId);
+                run.CaseOkFail(id, created.Success && ok(xml ?? ""), (created.Error ?? "") + " " + Trim(xml));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static bool OpenBlank(WdSession s, out string path, out string channel)
+        {
+            path = s.NewDocxPath();
+            channel = null;
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                return false;
+            }
+
+            channel = WdSession.Str(opened, "channel_id");
+            return !string.IsNullOrEmpty(channel);
+        }
+
+        private static bool OpenGrid(WdSession s, string[] cells, out string path, out string channel, out string tableId, out string error)
+        {
+            tableId = null;
+            error = null;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                error = "打不开空稿";
+                return false;
+            }
+
+            if (!s.AddTable(path, 2, 2, cells))
+            {
+                error = "COM 建表失败";
+                s.CloseDocByPath(path);
+                return false;
+            }
+
+            tableId = FirstTable(Content(s, channel));
+            if (string.IsNullOrEmpty(tableId))
+            {
+                error = "没有 T_";
+                s.CloseDocByPath(path);
+                return false;
+            }
+
+            return true;
+        }
+
+        private static string Extract(WdSession s, string channel, string tableId)
+        {
+            ToolResult extracted = s.ExtractTableFormat(new Dictionary<string, object>
+            {
+                ["channel_id"] = channel,
+                ["path"] = Path.Combine(Path.GetTempPath(), "ew-tm-out-" + Guid.NewGuid().ToString("N") + ".xml"),
+                ["table_selection"] = new Dictionary<string, object>
+                {
+                    ["type"] = "by_id",
+                    ["table_id"] = tableId
+                }
+            });
+            if (!extracted.Success)
+            {
+                return "";
+            }
+
+            return WdSession.Str(extracted, "format_content");
+        }
+
+        private static string Content(WdSession s, string channel)
+        {
+            ToolResult got = s.GetContent(channel, null);
+            return got.Success ? WdSession.Str(got, "document_content") : "";
+        }
+
+        private static string FirstTable(string body)
+        {
+            Match m = Regex.Match(body ?? "", "id=\"(T_[^\"]+)\"");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        private static Dictionary<string, object> ApplyArgs(string channel, string tableId, string xml)
+        {
+            return new Dictionary<string, object>
+            {
+                ["channel_id"] = channel,
+                ["table_id"] = tableId,
+                ["xml_content"] = xml ?? ""
+            };
+        }
+
+        private static string WriteFile(string xml)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "ew-tm-" + Guid.NewGuid().ToString("N") + ".xml");
+            File.WriteAllText(path, xml ?? "", new UTF8Encoding(false));
+            return path;
+        }
+
+        private static string WriteDocx(string tbl, string styles)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "ew-tm-" + Guid.NewGuid().ToString("N") + ".docx");
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
+            using (FileStream stream = File.Create(path))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+            {
+                Put(zip, "[Content_Types].xml", ContentTypes(styles != null));
+                Put(zip, "_rels/.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                    + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                    + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
+                    + "</Relationships>");
+                Put(zip, "word/_rels/document.xml.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                    + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                    + (styles == null ? "" : "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>")
+                    + "</Relationships>");
+                Put(zip, "word/document.xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                    + "<w:document xmlns:w=\"" + W + "\"><w:body>" + tbl + "<w:p/></w:body></w:document>");
+                if (styles != null)
+                {
+                    Put(zip, "word/styles.xml", styles);
+                }
+            }
+
+            return path;
+        }
+
+        private static string ContentTypes(bool styles)
+        {
+            return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+                + (styles ? "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" : "")
+                + "</Types>";
+        }
+
+        private static void Put(ZipArchive zip, string name, string text)
+        {
+            ZipArchiveEntry entry = zip.CreateEntry(name);
+            using (Stream stream = entry.Open())
+            {
+                byte[] bytes = new UTF8Encoding(false).GetBytes(text);
+                stream.Write(bytes, 0, bytes.Length);
+            }
+        }
+
+        private static string GridTbl(string pr)
+        {
+            return Tbl(pr, TwoCol(), Row(Cell("甲"), Cell("乙")) + Row(Cell("丙"), Cell("")));
+        }
+
+        private static string GridTblRows(string trPr)
+        {
+            return Tbl("", TwoCol(), "<w:tr><w:trPr>" + trPr + "</w:trPr>" + Cell("甲") + Cell("乙") + "</w:tr>" + Row(Cell("丙"), Cell("丁")));
+        }
+
+        private static string GridTblCellPr(string tcPr)
+        {
+            return Tbl("", TwoCol(), "<w:tr>" + CellPr("甲", tcPr) + Cell("乙") + "</w:tr>");
+        }
+
+        private static string ThreeLine()
+        {
+            string borders = "<w:tblBorders>"
+                + Edge("top", "single", "12", "000000")
+                + Edge("left", "nil", "0")
+                + Edge("bottom", "single", "12", "000000")
+                + Edge("right", "nil", "0")
+                + Edge("insideH", "nil", "0")
+                + Edge("insideV", "nil", "0")
+                + "</w:tblBorders>";
+            return Tbl(borders, TwoCol(), "<w:tr>" + CellPr("甲", "<w:tcBorders>" + Edge("bottom", "single", "6", "000000") + "</w:tcBorders>") + Cell("乙") + "</w:tr>");
+        }
+
+        private static string DefaultBorders()
+        {
+            return "<w:tblBorders>"
+                + Edge("top", "single", "4") + Edge("left", "single", "4") + Edge("bottom", "single", "4")
+                + Edge("right", "single", "4") + Edge("insideH", "single", "4") + Edge("insideV", "single", "4")
+                + "</w:tblBorders>";
+        }
+
+        private static string Tbl(string pr, string grid, string rows)
+        {
+            return "<w:tbl><w:tblPr>" + (pr ?? "") + "</w:tblPr><w:tblGrid>" + grid + "</w:tblGrid>" + rows + "</w:tbl>";
+        }
+
+        private static string TwoCol()
+        {
+            return "<w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/>";
+        }
+
+        private static string OneCol()
+        {
+            return "<w:gridCol w:w=\"2000\"/>";
+        }
+
+        private static string Row(params string[] cells)
+        {
+            return "<w:tr>" + string.Concat(cells) + "</w:tr>";
+        }
+
+        private static string Cell(string text)
+        {
+            return "<w:tc><w:p><w:r><w:t>" + text + "</w:t></w:r></w:p></w:tc>";
+        }
+
+        private static string CellPr(string text, string tcPr)
+        {
+            return "<w:tc><w:tcPr>" + tcPr + "</w:tcPr><w:p><w:r><w:t>" + text + "</w:t></w:r></w:p></w:tc>";
+        }
+
+        private static string CellRuns(string plain, string run)
+        {
+            return "<w:tc><w:p><w:r><w:t>" + plain + "</w:t></w:r>" + run + "</w:p></w:tc>";
+        }
+
+        private static string Run(string text, bool bold, bool italic, string color)
+        {
+            return "<w:r><w:rPr>"
+                + (bold ? "<w:b/>" : "")
+                + (italic ? "<w:i/>" : "")
+                + (color == null ? "" : "<w:color w:val=\"" + color + "\"/>")
+                + "</w:rPr><w:t>" + text + "</w:t></w:r>";
+        }
+
+        private static string Edge(string name, string val, string sz)
+        {
+            return Edge(name, val, sz, "auto");
+        }
+
+        private static string Edge(string name, string val, string sz, string color)
+        {
+            return "<w:" + name + " w:val=\"" + val + "\" w:sz=\"" + sz + "\" w:space=\"0\" w:color=\"" + color + "\"/>";
+        }
+
+        private static string Mar(string side, int twips)
+        {
+            return "<w:" + side + " w:w=\"" + twips.ToString() + "\" w:type=\"dxa\"/>";
+        }
+
+        private static string SampleXml()
+        {
+            return "<table font-name=\"宋体\" font-size=\"10.5\" width=\"400\" align=\"center\""
+                + " border-top=\"single 1.5 #000000\" border-bottom=\"single 1.5 #000000\""
+                + " border-left=\"nil\" border-right=\"nil\" border-inside-h=\"nil\" border-inside-v=\"nil\">"
+                + "<tblGrid><gridCol width=\"160\"/><gridCol width=\"120\"/><gridCol width=\"120\"/></tblGrid>"
+                + "<tr height=\"22\" height-rule=\"atLeast\" header=\"1\">"
+                + "<td border-bottom=\"single 0.75 #000000\">项目</td>"
+                + "<td border-bottom=\"single 0.75 #000000\">收入</td>"
+                + "<td border-bottom=\"single 0.75 #000000\">费用</td></tr>"
+                + "<tr><td>收入</td><td fill=\"#F5F5F5\">100</td><td rowspan=\"2\">费用</td></tr>"
+                + "<tr><td>合计</td><td><span style=\"font-weight:bold\">30</span></td></tr>"
+                + "</table>";
+        }
+
+        private static bool Has(string xml, string token)
+        {
+            return (xml ?? "").IndexOf(token, StringComparison.Ordinal) >= 0;
+        }
+
+        private static bool HasAttr(string xml, string name, string value)
+        {
+            return (xml ?? "").IndexOf(name + "=\"" + value + "\"", StringComparison.Ordinal) >= 0;
+        }
+
+        private static bool Absent(string xml, params string[] tokens)
+        {
+            foreach (string token in tokens)
+            {
+                if (Has(xml, token))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static int Count(string xml, string token)
+        {
+            int n = 0;
+            int i = 0;
+            while (!string.IsNullOrEmpty(xml) && (i = xml.IndexOf(token, i, StringComparison.Ordinal)) >= 0)
+            {
+                n++;
+                i += token.Length;
+            }
+
+            return n;
+        }
+
+        private static string Trim(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return "";
+            }
+
+            text = text.Replace("\r", " ").Replace("\n", " ");
+            return text.Length <= 280 ? text : text.Substring(0, 280);
+        }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    internal static class TestRunTm
+    {
+        public static void CaseOkFail(this TestRun run, string name, bool ok, string reason)
+        {
+            if (ok)
+            {
+                run.CaseOk(name);
+            }
+            else
+            {
+                run.CaseFail(name, reason);
+            }
+        }
+    }
+}

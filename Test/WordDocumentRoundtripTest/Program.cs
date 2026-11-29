@@ -283,6 +283,40 @@ namespace WordDocumentRoundtripTest
                 return SuperBleedProbe.Show();
             }
 
+            if (caseFilter.StartsWith("tm-", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(caseFilter, "tm", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("文字 表格稿按标签（tm-）");
+                Console.WriteLine("经 Desktop 管道 " + DesktopToolPipe.PipeName + " 调本机已开的易写");
+                Console.WriteLine(host == "wps" ? "宿主 WPS 文字" : "宿主 Word");
+                if (!DesktopLauncher.EnsureAvailable())
+                {
+                    Console.WriteLine("连不上易写 Desktop。");
+                    return 1;
+                }
+
+                WdSession.SweepBeforeRun(host);
+                var tmRun = new TestRun { TotalTarget = TmCases.Count(caseFilter) };
+                var tmSw = Stopwatch.StartNew();
+                try
+                {
+                    TmCases.Run(tmRun, host, caseFilter);
+                }
+                finally
+                {
+                    tmSw.Stop();
+                    WdSession.SweepAfterRun(host);
+                }
+
+                Console.WriteLine();
+                Console.WriteLine("正式用例 通过 " + tmRun.CasesPassed
+                    + "  失败 " + tmRun.CasesFailed
+                    + "  跳过 " + tmRun.CasesSkipped
+                    + "  （目标 " + tmRun.TotalTarget + "）");
+                Console.WriteLine("ELAPSED_SEC=" + tmSw.Elapsed.TotalSeconds.ToString("F1"));
+                return tmRun.CasesFailed == 0 ? 0 : 1;
+            }
+
             if (caseFilter.StartsWith("fr-", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(caseFilter, "fr", StringComparison.OrdinalIgnoreCase))
             {
