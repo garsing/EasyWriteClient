@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -17,7 +19,9 @@ namespace WordDocumentRoundtripTest
     /// </summary>
     internal static class TmCases
     {
-        public const int Target = 76;
+        public const int Target = 81;
+
+        public const int DumpTarget = 14;
 
         private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -25,6 +29,7 @@ namespace WordDocumentRoundtripTest
         {
             "tm-reject-config", "tm-reject-create", "tm-reject-root", "tm-reject-xml", "tm-reject-empty", "tm-reject-missing",
             "tm-omit-grid", "tm-omit-align", "tm-omit-style", "tm-omit-font", "tm-omit-zero", "tm-keep-text", "tm-keep-three", "tm-omit-none",
+            "tm-omit-look", "tm-omit-pad", "tm-omit-from", "tm-omit-layout-com", "tm-omit-indent-nest",
             "tm-font-name", "tm-font-size", "tm-font-color", "tm-style",
             "tm-width-pt", "tm-width-pct", "tm-width-auto", "tm-layout-fixed", "tm-align-center", "tm-align-right", "tm-indent",
             "tm-margins", "tm-spacing", "tm-fill", "tm-fill-style", "tm-border-start", "tm-look", "tm-bidi", "tm-caption", "tm-overlap", "tm-wrap",
@@ -54,6 +59,12 @@ namespace WordDocumentRoundtripTest
         public static void Run(TestRun run, string host, string filter)
         {
             var s = new WdSession(host);
+            if (string.Equals(filter, "tm-dump-defaults", StringComparison.OrdinalIgnoreCase))
+            {
+                DumpAllInjected(run, s);
+                return;
+            }
+
             foreach (string id in Ids)
             {
                 if (!Want(filter, id))
@@ -135,6 +146,25 @@ namespace WordDocumentRoundtripTest
                 case "tm-omit-none":
                     Read(run, s, id, GridTbl("<w:tblBorders>" + Edge("top", "nil", "0") + Edge("left", "nil", "0") + Edge("bottom", "nil", "0") + Edge("right", "nil", "0") + Edge("insideH", "nil", "0") + Edge("insideV", "nil", "0") + "</w:tblBorders>"), xml => !Has(xml, "border-"));
                     return;
+                case "tm-omit-look":
+                    Read(run, s, id, GridTbl("<w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/>"),
+                        xml => Absent(xml, "look="));
+                    return;
+                case "tm-omit-pad":
+                    Read(run, s, id, GridTbl("<w:tblCellMar>" + Mar("top", 0) + Mar("right", 108) + Mar("bottom", 0) + Mar("left", 108) + "</w:tblCellMar>"),
+                        xml => Absent(xml, "margin-left", "margin-right"));
+                    return;
+                case "tm-omit-from":
+                    Read(run, s, id, GridTbl("<w:tblpPr w:leftFromText=\"180\" w:rightFromText=\"180\" w:vertAnchor=\"text\" w:tblpY=\"1\"/>"),
+                        xml => xml.Contains("wrap=\"around\"") && Absent(xml, "from-left", "from-right"));
+                    return;
+                case "tm-omit-layout-com":
+                    ReadComGrid(run, s, id, xml => Absent(xml, "layout"));
+                    return;
+                case "tm-omit-indent-nest":
+                    Read(run, s, id, GridTbl("<w:tblInd w:w=\"5\" w:type=\"dxa\"/>"),
+                        xml => s.IsWps ? Absent(xml, "indent=") : HasAttr(xml, "indent", "0.25"));
+                    return;
                 case "tm-font-name":
                     ReadStyleFont(run, s, id, font =>
                     {
@@ -163,7 +193,7 @@ namespace WordDocumentRoundtripTest
                 case "tm-layout-fixed":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
                         "<table layout=\"fixed\"><tblGrid><gridCol width=\"160\"/><gridCol width=\"120\"/></tblGrid></table>",
-                        true, (xml, raw) => s.IsWps ? Absent(xml, "layout") : HasAttr(xml, "layout", "fixed"));
+                        true, (xml, raw) => Absent(xml, "layout"));
                     return;
                 case "tm-align-center":
                     Read(run, s, id, GridTbl("<w:jc w:val=\"center\"/>"), xml => HasAttr(xml, "align", "center"));
@@ -448,6 +478,26 @@ namespace WordDocumentRoundtripTest
         private static void Read(TestRun run, WdSession s, string id, string tbl, Func<string, bool> ok)
         {
             ReadDoc(run, s, id, tbl, null, ok);
+        }
+
+        private static void ReadComGrid(TestRun run, WdSession s, string id, Func<string, bool> ok)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                string xml = Extract(s, channel, tableId);
+                run.CaseOkFail(id, !string.IsNullOrEmpty(xml) && ok(xml), string.IsNullOrEmpty(xml) ? "抽出失败" : Trim(xml));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
         }
 
         private static void ReadHost(TestRun run, WdSession s, string id, string tbl, Func<string, bool> ok)
@@ -1011,6 +1061,433 @@ namespace WordDocumentRoundtripTest
             {
                 s.CloseDocByPath(path);
             }
+        }
+
+        private static void DumpAllInjected(TestRun run, WdSession s)
+        {
+            var seen = new SortedSet<string>(StringComparer.Ordinal);
+            DumpInsert(run, s, "tm-dump-insert-empty", GridTbl(""), seen);
+            DumpInsert(run, s, "tm-dump-insert-bare", BareTbl(), seen);
+            DumpInsert(run, s, "tm-dump-insert-1x1", Tbl("", OneCol(), Row(Cell("甲"))), seen);
+            DumpInsert(run, s, "tm-dump-insert-grid", GridTbl(DefaultBorders()), seen);
+            DumpInsert(run, s, "tm-dump-insert-nil", GridTbl(NilBorders()), seen);
+            DumpInsert(run, s, "tm-dump-insert-three", ThreeLine(), seen);
+            DumpInsert(run, s, "tm-dump-insert-tablegrid", GridTbl("<w:tblStyle w:val=\"TableGrid\"/>"), seen);
+            DumpInsertHost(run, s, "tm-dump-insert-host", GridTbl(""), seen);
+            DumpCom(run, s, "tm-dump-com-2x2", 2, 2, new[] { "甲", "乙", "丙", "丁" }, null, seen);
+            DumpCom(run, s, "tm-dump-com-1x1", 1, 1, new[] { "甲" }, null, seen);
+            DumpCom(run, s, "tm-dump-com-wrap", 2, 2, new[] { "甲", "乙", "丙", "丁" }, t =>
+            {
+                t.Rows.WrapAroundText = -1;
+            }, seen);
+            DumpCom(run, s, "tm-dump-com-style", 2, 2, new[] { "甲", "乙", "丙", "丁" }, TrySetTableGridStyle, seen);
+            DumpCom(run, s, "tm-dump-com-save", 2, 2, new[] { "甲", "乙", "丙", "丁" }, t => t.Range.Document.Save(), seen);
+            DumpComNested(run, s, "tm-dump-com-nested", seen);
+            Console.WriteLine("==== " + s.App + " 注入键去重（不含 caption / 列宽数字）====");
+            foreach (string line in seen)
+            {
+                Console.WriteLine(line);
+            }
+        }
+
+        private static void DumpInsert(TestRun run, WdSession s, string id, string tbl, SortedSet<string> seen)
+        {
+            string path = null;
+            string channel = null;
+            try
+            {
+                path = WriteDocx(tbl, null);
+                ToolResult opened = s.Open(path, false, s.App);
+                if (!opened.Success)
+                {
+                    run.CaseFail(id, opened.Error ?? "打开失败");
+                    return;
+                }
+
+                channel = WdSession.Str(opened, "channel_id");
+                DumpOpenTable(run, s, id, path, seen);
+            }
+            catch (Exception ex)
+            {
+                run.CaseFail(id, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (channel != null)
+                {
+                    s.CloseDocByPath(path);
+                }
+
+                TryDelete(path);
+            }
+        }
+
+        private static void DumpInsertHost(TestRun run, WdSession s, string id, string tbl, SortedSet<string> seen)
+        {
+            string path = null;
+            string channel = null;
+            try
+            {
+                path = WriteHostDocx(s.App, tbl);
+                ToolResult opened = s.Open(path, false, s.App);
+                if (!opened.Success)
+                {
+                    run.CaseFail(id, opened.Error ?? "打开失败");
+                    return;
+                }
+
+                channel = WdSession.Str(opened, "channel_id");
+                DumpOpenTable(run, s, id, path, seen);
+            }
+            catch (Exception ex)
+            {
+                run.CaseFail(id, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (channel != null)
+                {
+                    s.CloseDocByPath(path);
+                }
+
+                TryDelete(path);
+            }
+        }
+
+        private static void DumpCom(
+            TestRun run,
+            WdSession s,
+            string id,
+            int rows,
+            int cols,
+            string[] cells,
+            Action<Word.Table> paint,
+            SortedSet<string> seen)
+        {
+            string path = null;
+            string channel = null;
+            try
+            {
+                if (!OpenBlank(s, out path, out channel))
+                {
+                    run.CaseFail(id, "打不开空稿");
+                    return;
+                }
+
+                if (!s.AddTable(path, rows, cols, cells))
+                {
+                    run.CaseFail(id, "COM 建表失败");
+                    return;
+                }
+
+                if (paint != null)
+                {
+                    bool painted = s.EditFirstTable(path, paint, table =>
+                    {
+                        if (string.Equals(id, "tm-dump-com-wrap", StringComparison.Ordinal))
+                        {
+                            WdSession.ComSet(WdSession.ComGet(table, "Rows"), "WrapAroundText", -1);
+                        }
+                    });
+                    if (!painted && !s.IsWps)
+                    {
+                        run.CaseFail(id, "COM 铺属性失败");
+                        return;
+                    }
+                }
+
+                DumpOpenTable(run, s, id, path, seen);
+            }
+            catch (Exception ex)
+            {
+                run.CaseFail(id, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (channel != null)
+                {
+                    s.CloseDocByPath(path);
+                }
+
+                TryDelete(path);
+            }
+        }
+
+        private static void DumpComNested(TestRun run, WdSession s, string id, SortedSet<string> seen)
+        {
+            string path = null;
+            string channel = null;
+            try
+            {
+                if (!OpenBlank(s, out path, out channel))
+                {
+                    run.CaseFail(id, "打不开空稿");
+                    return;
+                }
+
+                if (!s.AddTable(path, 1, 1, new[] { "外" }))
+                {
+                    run.CaseFail(id, "外表失败");
+                    return;
+                }
+
+                bool nested = s.EditFirstTable(path, table =>
+                {
+                    Word.Cell host = table.Cell(1, 1);
+                    Word.Range at = host.Range;
+                    int end = at.End;
+                    at.SetRange(at.Start, end > at.Start ? end - 1 : at.Start);
+                    host.Tables.Add(at, 1, 2);
+                }, table =>
+                {
+                    object cell = InvokeItem(table, "Cell", 1, 1);
+                    object range = WdSession.ComGet(cell, "Range");
+                    object tables = WdSession.ComGet(cell, "Tables");
+                    InvokeItem(tables, "Add", range, 1, 2);
+                });
+
+                if (!nested)
+                {
+                    run.CaseFail(id, "内表失败");
+                    return;
+                }
+
+                DumpOpenTable(run, s, id, path, seen);
+            }
+            catch (Exception ex)
+            {
+                run.CaseFail(id, ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                if (channel != null)
+                {
+                    s.CloseDocByPath(path);
+                }
+
+                TryDelete(path);
+            }
+        }
+
+        private static object InvokeItem(object target, string name, params object[] args)
+        {
+            return target.GetType().InvokeMember(
+                name,
+                System.Reflection.BindingFlags.InvokeMethod | System.Reflection.BindingFlags.GetProperty,
+                null,
+                target,
+                args);
+        }
+
+        private static void TrySetTableGridStyle(Word.Table table)
+        {
+            string[] names = { "Table Grid", "TableGrid", "网格型", "普通表格" };
+            foreach (string name in names)
+            {
+                try
+                {
+                    table.set_Style(name);
+                    return;
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static void DumpOpenTable(TestRun run, WdSession s, string id, string path, SortedSet<string> seen)
+        {
+            var live = new List<string>();
+            string raw = null;
+            bool got = s.EditFirstTable(
+                path,
+                table =>
+                {
+                    raw = table.Range.WordOpenXML;
+                    CollectLive(table, live);
+                },
+                table =>
+                {
+                    object range = WdSession.ComGet(table, "Range");
+                    raw = Convert.ToString(WdSession.ComGet(range, "WordOpenXML"));
+                    CollectLive(table, live);
+                });
+            if (!got || string.IsNullOrEmpty(raw))
+            {
+                run.CaseFail(id, "取不到 WordOpenXML");
+                return;
+            }
+
+            Console.WriteLine("---- " + id + " " + s.App + " ----");
+            foreach (string line in live)
+            {
+                Console.WriteLine(line);
+                RememberDump(seen, line);
+            }
+
+            foreach (string line in FlattenTableProps(raw))
+            {
+                Console.WriteLine(line);
+                RememberDump(seen, line);
+            }
+
+            run.CaseOk(id);
+        }
+
+        private static void CollectLive(object table, List<string> live)
+        {
+            live.Add("com/AllowAutoFit=" + ComText(table, "AllowAutoFit"));
+            live.Add("com/AllowOverlap=" + ComText(table, "AllowOverlap"));
+            object rows = WdSession.ComGet(table, "Rows");
+            live.Add("com/Rows.AllowOverlap=" + ComText(rows, "AllowOverlap"));
+            live.Add("com/WrapAroundText=" + ComText(rows, "WrapAroundText"));
+            live.Add("com/LeftIndent=" + ComText(rows, "LeftIndent"));
+            live.Add("com/TopPadding=" + ComText(table, "TopPadding"));
+            live.Add("com/BottomPadding=" + ComText(table, "BottomPadding"));
+            live.Add("com/LeftPadding=" + ComText(table, "LeftPadding"));
+            live.Add("com/RightPadding=" + ComText(table, "RightPadding"));
+            live.Add("com/Spacing=" + ComText(table, "Spacing"));
+            object style = WdSession.ComGet(table, "Style");
+            string styleName = ComText(style, "NameLocal");
+            if (styleName == "(无)" || styleName.StartsWith("(失败", StringComparison.Ordinal))
+            {
+                styleName = Convert.ToString(style) ?? "(无)";
+            }
+
+            live.Add("com/Style=" + styleName);
+        }
+
+        private static string ComText(object target, string name)
+        {
+            if (target == null)
+            {
+                return "(无)";
+            }
+
+            try
+            {
+                object value = WdSession.ComGet(target, name);
+                return value == null ? "(空)" : Convert.ToString(value, CultureInfo.InvariantCulture);
+            }
+            catch (Exception ex)
+            {
+                return "(失败 " + ex.GetType().Name + ")";
+            }
+        }
+
+        private static void RememberDump(SortedSet<string> seen, string line)
+        {
+            if (string.IsNullOrEmpty(line)
+                || line.IndexOf("tblCaption", StringComparison.Ordinal) >= 0
+                || line.IndexOf("gridCol w=", StringComparison.Ordinal) >= 0
+                || Regex.IsMatch(line, @"tc\[\d+\]\.tcPr/tcW"))
+            {
+                return;
+            }
+
+            seen.Add(line);
+        }
+
+        private static string BareTbl()
+        {
+            return "<w:tbl><w:tblGrid>" + TwoCol() + "</w:tblGrid>"
+                + Row(Cell("甲"), Cell("乙")) + Row(Cell("丙"), Cell("")) + "</w:tbl>";
+        }
+
+        private static string NilBorders()
+        {
+            return "<w:tblBorders>"
+                + Edge("top", "nil", "0") + Edge("left", "nil", "0") + Edge("bottom", "nil", "0")
+                + Edge("right", "nil", "0") + Edge("insideH", "nil", "0") + Edge("insideV", "nil", "0")
+                + "</w:tblBorders>";
+        }
+
+        private static List<string> FlattenTableProps(string wordOpenXml)
+        {
+            var lines = new List<string>();
+            List<XElement> tables = XDocument.Parse(wordOpenXml).Descendants(XName.Get("tbl", W)).ToList();
+            if (tables.Count == 0)
+            {
+                lines.Add("(没有 w:tbl)");
+                return lines;
+            }
+
+            for (int t = 0; t < tables.Count; t++)
+            {
+                XElement tbl = tables[t];
+                string head = tables.Count == 1 ? "" : "tbl[" + t + "].";
+                WalkProps(head + "tblPr", tbl.Element(XName.Get("tblPr", W)), lines);
+                WalkProps(head + "tblGrid", tbl.Element(XName.Get("tblGrid", W)), lines);
+                int row = 0;
+                foreach (XElement tr in tbl.Elements(XName.Get("tr", W)))
+                {
+                    WalkProps(head + "tr[" + row + "].trPr", tr.Element(XName.Get("trPr", W)), lines);
+                    int col = 0;
+                    foreach (XElement tc in tr.Elements(XName.Get("tc", W)))
+                    {
+                        WalkProps(head + "tr[" + row + "].tc[" + col + "].tcPr", tc.Element(XName.Get("tcPr", W)), lines);
+                        col++;
+                    }
+
+                    row++;
+                }
+            }
+
+            return lines;
+        }
+
+        private static void WalkProps(string prefix, XElement node, List<string> lines)
+        {
+            if (node == null)
+            {
+                lines.Add(prefix + " (无)");
+                return;
+            }
+
+            bool any = false;
+            foreach (XElement child in node.Elements())
+            {
+                string local = child.Name.LocalName;
+                if (SkipDumpName(local))
+                {
+                    continue;
+                }
+
+                any = true;
+                var parts = new List<string>();
+                foreach (XAttribute attr in child.Attributes())
+                {
+                    if (!SkipDumpName(attr.Name.LocalName))
+                    {
+                        parts.Add(attr.Name.LocalName + "=" + attr.Value);
+                    }
+                }
+
+                string extra = parts.Count == 0 ? "" : " " + string.Join(" ", parts);
+                lines.Add(prefix + "/" + local + extra);
+                if (child.HasElements)
+                {
+                    WalkProps(prefix + "/" + local, child, lines);
+                }
+            }
+
+            if (!any)
+            {
+                lines.Add(prefix + " (空)");
+            }
+        }
+
+        private static bool SkipDumpName(string local)
+        {
+            if (string.IsNullOrEmpty(local))
+            {
+                return true;
+            }
+
+            return local.StartsWith("rsid", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(local, "paraId", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(local, "textId", StringComparison.OrdinalIgnoreCase)
+                || local.IndexOf("Change", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static bool OpenBlank(WdSession s, out string path, out string channel)

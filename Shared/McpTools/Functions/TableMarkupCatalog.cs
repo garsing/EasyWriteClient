@@ -265,9 +265,12 @@ namespace WordAddIn1
                 return true;
             }
 
-            return wps
-                ? string.Equals(layout, "fixed", StringComparison.OrdinalIgnoreCase)
-                : string.Equals(layout, "autofit", StringComparison.OrdinalIgnoreCase);
+            if (string.Equals(layout, "fixed", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return !wps && string.Equals(layout, "autofit", StringComparison.OrdinalIgnoreCase);
         }
 
         public static bool IsOmittedOverlap(string overlap, bool wps)
@@ -284,12 +287,31 @@ namespace WordAddIn1
 
         public static bool IsOmittedLength(string formatted, bool wps)
         {
-            if (formatted == "0" || formatted == "0.5")
+            if (formatted == "0" || formatted == "0.5" || formatted == "5.4")
             {
                 return true;
             }
 
-            return wps && formatted == "5.4";
+            return wps && formatted == "0.25";
+        }
+
+        /// <summary>环绕后宿主常写距文字 9 磅（180 twip）。</summary>
+        public static bool IsOmittedWrapFromText(string formatted)
+        {
+            return formatted == "0" || formatted == "9";
+        }
+
+        /// <summary>Word 打开空表常写成 04A0：标题行、首列、行条纹。</summary>
+        public static bool IsOmittedLook(IList<string> tokens)
+        {
+            if (tokens == null || tokens.Count == 0)
+            {
+                return true;
+            }
+
+            var set = new HashSet<string>(tokens, StringComparer.OrdinalIgnoreCase);
+            return set.SetEquals(new[] { "header", "first-col", "band-row" })
+                || set.SetEquals(new[] { "header", "first-col" });
         }
     }
 }

@@ -101,16 +101,9 @@ namespace WordAddIn1
             try
             {
                 bool autoFit = table.AllowAutoFit;
-                if (wps)
+                if (wps && autoFit)
                 {
-                    if (autoFit)
-                    {
-                        model.Attrs["layout"] = "autofit";
-                    }
-                }
-                else if (!autoFit)
-                {
-                    model.Attrs["layout"] = "fixed";
+                    model.Attrs["layout"] = "autofit";
                 }
             }
             catch (Exception)

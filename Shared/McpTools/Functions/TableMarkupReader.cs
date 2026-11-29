@@ -623,7 +623,12 @@ namespace WordAddIn1
                 on.Add("band-col");
             }
 
-            if (on.Count > 0)
+            if (on.Count == 0)
+            {
+                AddLookFromVal(on, TableMarkupCatalog.Attr(look, W, "val"));
+            }
+
+            if (!TableMarkupCatalog.IsOmittedLook(on))
             {
                 attrs["look"] = string.Join(" ", on);
             }
@@ -634,6 +639,46 @@ namespace WordAddIn1
             if (TableMarkupCatalog.Attr(look, W, attr) == "1")
             {
                 on.Add(token);
+            }
+        }
+
+        private static void AddLookFromVal(List<string> on, string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)
+                || !int.TryParse(raw, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int bits)
+                || bits == 0)
+            {
+                return;
+            }
+
+            if ((bits & 0x0020) != 0)
+            {
+                on.Add("header");
+            }
+
+            if ((bits & 0x0040) != 0)
+            {
+                on.Add("total");
+            }
+
+            if ((bits & 0x0080) != 0)
+            {
+                on.Add("first-col");
+            }
+
+            if ((bits & 0x0100) != 0)
+            {
+                on.Add("last-col");
+            }
+
+            if ((bits & 0x0200) == 0)
+            {
+                on.Add("band-row");
+            }
+
+            if ((bits & 0x0400) == 0)
+            {
+                on.Add("band-col");
             }
         }
 
@@ -651,10 +696,10 @@ namespace WordAddIn1
             Copy(attrs, "y-spec", TableMarkupCatalog.Attr(pPr, W, "tblpYSpec"));
             CopyTwips(attrs, "x", TableMarkupCatalog.Attr(pPr, W, "tblpX"));
             CopyTwips(attrs, "y", TableMarkupCatalog.Attr(pPr, W, "tblpY"));
-            CopyTwips(attrs, "from-left", TableMarkupCatalog.Attr(pPr, W, "leftFromText"));
-            CopyTwips(attrs, "from-right", TableMarkupCatalog.Attr(pPr, W, "rightFromText"));
-            CopyTwips(attrs, "from-top", TableMarkupCatalog.Attr(pPr, W, "topFromText"));
-            CopyTwips(attrs, "from-bottom", TableMarkupCatalog.Attr(pPr, W, "bottomFromText"));
+            CopyTwips(attrs, "from-left", TableMarkupCatalog.Attr(pPr, W, "leftFromText"), omitWrapFrom: true);
+            CopyTwips(attrs, "from-right", TableMarkupCatalog.Attr(pPr, W, "rightFromText"), omitWrapFrom: true);
+            CopyTwips(attrs, "from-top", TableMarkupCatalog.Attr(pPr, W, "topFromText"), omitWrapFrom: true);
+            CopyTwips(attrs, "from-bottom", TableMarkupCatalog.Attr(pPr, W, "bottomFromText"), omitWrapFrom: true);
         }
 
         private static void Copy(Dictionary<string, string> attrs, string key, string value)
@@ -667,10 +712,23 @@ namespace WordAddIn1
 
         private static void CopyTwips(Dictionary<string, string> attrs, string key, string raw)
         {
-            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
+            CopyTwips(attrs, key, raw, omitWrapFrom: false);
+        }
+
+        private static void CopyTwips(Dictionary<string, string> attrs, string key, string raw, bool omitWrapFrom)
+        {
+            if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int twips))
             {
-                attrs[key] = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
+                return;
             }
+
+            string formatted = TableMarkupCatalog.FormatPoints(TableMarkupCatalog.TwipsToPoints(twips));
+            if (omitWrapFrom && TableMarkupCatalog.IsOmittedWrapFromText(formatted))
+            {
+                return;
+            }
+
+            attrs[key] = formatted;
         }
 
         private static void ReadCount(Dictionary<string, string> attrs, string key, XElement element)

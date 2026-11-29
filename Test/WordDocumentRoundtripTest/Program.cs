@@ -296,7 +296,12 @@ namespace WordDocumentRoundtripTest
                 }
 
                 WdSession.SweepBeforeRun(host);
-                var tmRun = new TestRun { TotalTarget = TmCases.Count(caseFilter) };
+                var tmRun = new TestRun
+                {
+                    TotalTarget = string.Equals(caseFilter, "tm-dump-defaults", StringComparison.OrdinalIgnoreCase)
+                        ? TmCases.DumpTarget
+                        : TmCases.Count(caseFilter)
+                };
                 var tmSw = Stopwatch.StartNew();
                 try
                 {
