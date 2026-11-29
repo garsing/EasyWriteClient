@@ -34,7 +34,7 @@ namespace WordAddIn1
                 return result;
             }
 
-            WriteProperties(table, markup, result.Warnings, writeText: markup.Rows.Count > 0);
+            WriteProperties(table, markup, result.Warnings, writeText: markup.Rows.Count > 0, afterRows: null);
             result.Success = true;
             return result;
         }
@@ -68,8 +68,12 @@ namespace WordAddIn1
             }
 
             result.Table = table;
-            TryMerge(table, markup, result.Warnings);
-            WriteProperties(table, markup, result.Warnings, writeText: true);
+            WriteProperties(
+                table,
+                markup,
+                result.Warnings,
+                writeText: true,
+                afterRows: () => TryMerge(table, markup, result.Warnings));
             result.Success = true;
             return result;
         }
@@ -210,9 +214,14 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteProperties(Word.Table table, TableMarkupTable markup, List<string> warnings, bool writeText)
+        private static void WriteProperties(
+            Word.Table table,
+            TableMarkupTable markup,
+            List<string> warnings,
+            bool writeText,
+            Action afterRows)
         {
-            Try(warnings, "table", () => WriteTableAttrs(table, markup.Attrs));
+            Try(warnings, "table", () => WriteTableAttrs(table, markup.Attrs, warnings));
             Try(warnings, "tblGrid", () => WriteGrid(table, markup));
             Try(warnings, "font", () => WriteFont(table, markup.Attrs));
             if (!writeText)
@@ -226,6 +235,17 @@ namespace WordAddIn1
                 TableMarkupRow row = markup.Rows[r];
                 int rowIndex = r + 1;
                 Try(warnings, "tr" + rowIndex, () => WriteRow(table, rowIndex, row.Attrs));
+            }
+
+            if (afterRows != null)
+            {
+                afterRows();
+            }
+
+            for (int r = 0; r < markup.Rows.Count; r++)
+            {
+                TableMarkupRow row = markup.Rows[r];
+                int rowIndex = r + 1;
                 int c = 0;
                 foreach (TableMarkupCell cell in row.Cells)
                 {
@@ -237,13 +257,13 @@ namespace WordAddIn1
                     int colIndex = c + 1;
                     int capturedCol = colIndex;
                     TableMarkupCell captured = cell;
-                    Try(warnings, "td" + rowIndex + "," + colIndex, () => WriteCell(table, rowIndex, capturedCol, captured));
+                    Try(warnings, "td" + rowIndex + "," + colIndex, () => WriteCell(table, rowIndex, capturedCol, captured, warnings));
                     c += Math.Max(1, cell.ColSpan);
                 }
             }
         }
 
-        private static void WriteTableAttrs(Word.Table table, Dictionary<string, string> attrs)
+        private static void WriteTableAttrs(Word.Table table, Dictionary<string, string> attrs, List<string> warnings)
         {
             if (attrs.TryGetValue("width", out string width) && TableMarkupCatalog.TryParseWidth(width, out string type, out int raw))
             {
@@ -296,7 +316,7 @@ namespace WordAddIn1
                 table.Shading.BackgroundPatternColor = TableFormatExtractor.ConvertRgbHexToWdColor(fill);
             }
 
-            WriteBorders(table.Borders, attrs, tableLevel: true);
+            WriteBorders(table.Borders, attrs, tableLevel: true, warnings);
             if (attrs.TryGetValue("caption", out string caption))
             {
                 table.Title = caption;
@@ -363,7 +383,7 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteCell(Word.Table table, int row, int col, TableMarkupCell cell)
+        private static void WriteCell(Word.Table table, int row, int col, TableMarkupCell cell, List<string> warnings)
         {
             Word.Cell wordCell = table.Cell(row, col);
             if (cell.Attrs.TryGetValue("valign", out string valign))
@@ -387,7 +407,7 @@ namespace WordAddIn1
                 wordCell.Width = TableMarkupCatalog.TwipsToPoints(raw);
             }
 
-            WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false);
+            WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false, warnings);
             CellWriteResult written = TableCellContentWriter.WriteCell(wordCell, cell.Text ?? "");
             if (written != null && !string.IsNullOrEmpty(written.Warning))
             {
@@ -400,20 +420,22 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteBorders(Word.Borders borders, Dictionary<string, string> attrs, bool tableLevel)
+        private static readonly int[] LineWidthEighths = { 2, 4, 6, 8, 12, 18, 24, 36, 48 };
+
+        private static void WriteBorders(Word.Borders borders, Dictionary<string, string> attrs, bool tableLevel, List<string> warnings)
         {
-            TryBorder(borders, attrs, "border-top", Word.WdBorderType.wdBorderTop);
-            TryBorder(borders, attrs, "border-left", Word.WdBorderType.wdBorderLeft);
-            TryBorder(borders, attrs, "border-bottom", Word.WdBorderType.wdBorderBottom);
-            TryBorder(borders, attrs, "border-right", Word.WdBorderType.wdBorderRight);
+            TryBorder(borders, attrs, "border-top", Word.WdBorderType.wdBorderTop, warnings);
+            TryBorder(borders, attrs, "border-left", Word.WdBorderType.wdBorderLeft, warnings);
+            TryBorder(borders, attrs, "border-bottom", Word.WdBorderType.wdBorderBottom, warnings);
+            TryBorder(borders, attrs, "border-right", Word.WdBorderType.wdBorderRight, warnings);
             if (tableLevel)
             {
-                TryBorder(borders, attrs, "border-inside-h", Word.WdBorderType.wdBorderHorizontal);
-                TryBorder(borders, attrs, "border-inside-v", Word.WdBorderType.wdBorderVertical);
+                TryBorder(borders, attrs, "border-inside-h", Word.WdBorderType.wdBorderHorizontal, warnings);
+                TryBorder(borders, attrs, "border-inside-v", Word.WdBorderType.wdBorderVertical, warnings);
             }
         }
 
-        private static void TryBorder(Word.Borders borders, Dictionary<string, string> attrs, string key, Word.WdBorderType type)
+        private static void TryBorder(Word.Borders borders, Dictionary<string, string> attrs, string key, Word.WdBorderType type, List<string> warnings)
         {
             if (!attrs.TryGetValue(key, out string text))
             {
@@ -433,7 +455,14 @@ namespace WordAddIn1
             }
 
             border.LineStyle = MapLineStyle(val);
-            border.LineWidth = MapLineWidth(eighths);
+            border.LineWidth = MapLineWidth(eighths, out int used, out bool exact);
+            if (!exact && warnings != null)
+            {
+                warnings.Add(key + " 没有 " + TableMarkupCatalog.FormatPoints(TableMarkupCatalog.EighthsToPoints(eighths))
+                    + " 磅这一档，已设为最接近的 "
+                    + TableMarkupCatalog.FormatPoints(TableMarkupCatalog.EighthsToPoints(used)) + " 磅");
+            }
+
             if (!string.IsNullOrEmpty(color))
             {
                 border.Color = TableFormatExtractor.ConvertRgbHexToWdColor(color);
@@ -452,29 +481,23 @@ namespace WordAddIn1
             }
         }
 
-        private static Word.WdLineWidth MapLineWidth(int eighths)
+        private static Word.WdLineWidth MapLineWidth(int eighths, out int used, out bool exact)
         {
-            if (eighths <= 2)
+            used = LineWidthEighths[0];
+            int best = Math.Abs(eighths - used);
+            for (int i = 1; i < LineWidthEighths.Length; i++)
             {
-                return Word.WdLineWidth.wdLineWidth025pt;
+                int candidate = LineWidthEighths[i];
+                int delta = Math.Abs(eighths - candidate);
+                if (delta < best)
+                {
+                    used = candidate;
+                    best = delta;
+                }
             }
 
-            if (eighths <= 4)
-            {
-                return Word.WdLineWidth.wdLineWidth050pt;
-            }
-
-            if (eighths <= 8)
-            {
-                return Word.WdLineWidth.wdLineWidth100pt;
-            }
-
-            if (eighths <= 12)
-            {
-                return Word.WdLineWidth.wdLineWidth150pt;
-            }
-
-            return Word.WdLineWidth.wdLineWidth225pt;
+            exact = best == 0;
+            return (Word.WdLineWidth)used;
         }
 
         private static void WriteFont(Word.Table table, Dictionary<string, string> attrs)

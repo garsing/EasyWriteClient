@@ -59,6 +59,12 @@ namespace WordAddIn1
                     }
 
                     await Task.CompletedTask;
+                    string message = "表格已按 <table> 稿套回";
+                    if (applyResult.Warnings != null && applyResult.Warnings.Count > 0)
+                    {
+                        message += "，但存在以下警告: " + string.Join("; ", applyResult.Warnings);
+                    }
+
                     return new ToolResult
                     {
                         Success = true,
@@ -69,7 +75,7 @@ namespace WordAddIn1
                             rows = applyResult.RowCount,
                             columns = applyResult.ColumnCount,
                             warnings = applyResult.Warnings,
-                            message = "表格已按 <table> 稿套回",
+                            message = message,
                         },
                     };
                 }
