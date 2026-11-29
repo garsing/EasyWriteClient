@@ -17,7 +17,7 @@ namespace WordDocumentRoundtripTest
     /// </summary>
     internal static class TmCases
     {
-        public const int Target = 70;
+        public const int Target = 77;
 
         private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -31,8 +31,10 @@ namespace WordDocumentRoundtripTest
             "tm-grid", "tm-row-h", "tm-row-exact", "tm-row-auto", "tm-row-header", "tm-row-nosplit", "tm-row-align", "tm-row-spacing",
             "tm-row-before", "tm-cell-width", "tm-colspan", "tm-rowspan", "tm-cell-fill", "tm-cell-fill-style", "tm-valign",
             "tm-dir-tbrl", "tm-dir-btlr", "tm-dir-tbrlv", "tm-cell-margins", "tm-cell-flags", "tm-cell-borders", "tm-span", "tm-nested",
+            "tm-nested-around",
             "tm-apply-font", "tm-apply-omit", "tm-apply-text", "tm-apply-clear", "tm-apply-rows", "tm-apply-merge", "tm-apply-warn", "tm-apply-share", "tm-apply-span", "tm-apply-theme",
-            "tm-create-sample", "tm-create-nest"
+            "tm-create-sample", "tm-create-nest",
+            "tm-apply-nest-font", "tm-apply-nest-host", "tm-apply-nest-around", "tm-apply-nest-miss", "tm-apply-nest-badid", "tm-apply-nest-full"
         };
 
         public static int Count(string filter)
@@ -293,6 +295,9 @@ namespace WordDocumentRoundtripTest
                 case "tm-nested":
                     NestedRead(run, s, id, "外", "子甲");
                     return;
+                case "tm-nested-around":
+                    NestedAroundExtract(run, s, id);
+                    return;
                 case "tm-apply-font":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table font-name=\"黑体\"/>", true,
                         (xml, raw) => xml.Contains("font-name=\"黑体\"") && xml.Contains("甲") && !raw.Contains("not-a-border"));
@@ -342,6 +347,29 @@ namespace WordDocumentRoundtripTest
                     NestedCreate(run, s, id,
                         "<table><tblGrid><gridCol width=\"120\"/></tblGrid><tr><td>外<table><tblGrid><gridCol width=\"40\"/></tblGrid><tr><td>内</td></tr></table></td></tr></table>",
                         "外", "内");
+                    return;
+                case "tm-apply-nest-font":
+                    NestedApply(run, s, id, "<table font-name=\"黑体\"/>", true,
+                        (outer, inner, innerId) => outer.Contains("外") && outer.Contains("id=\"" + innerId + "\"")
+                            && !outer.Contains(">内<") && inner.Contains("内"));
+                    return;
+                case "tm-apply-nest-host":
+                    NestedApply(run, s, id, null, true,
+                        (outer, inner, innerId) => outer.Contains("外2") && outer.Contains("fill=\"#F5F5F5\"")
+                            && outer.Contains("id=\"" + innerId + "\"") && !outer.Contains(">内<") && inner.Contains("内"),
+                        innerId => "<table><tr><td fill=\"#F5F5F5\">外2<table id=\"" + innerId + "\"/></td></tr></table>");
+                    return;
+                case "tm-apply-nest-around":
+                    NestedApplyAround(run, s, id);
+                    return;
+                case "tm-apply-nest-miss":
+                    NestedApplyFail(run, s, id, innerId => "<table><tr><td>外2</td></tr></table>");
+                    return;
+                case "tm-apply-nest-badid":
+                    NestedApplyFail(run, s, id, innerId => "<table><tr><td>外<table id=\"T_other\"/></td></tr></table>");
+                    return;
+                case "tm-apply-nest-full":
+                    NestedApplyFail(run, s, id, innerId => "<table><tr><td>外<table><tr><td>内改</td></tr></table></td></tr></table>");
                     return;
                 default:
                     run.CaseFail(id, "没有实现");
@@ -752,6 +780,174 @@ namespace WordDocumentRoundtripTest
             {
                 s.CloseDocByPath(path);
             }
+        }
+
+        private static void NestedAroundExtract(TestRun run, WdSession s, string id)
+        {
+            string path, channel, outerId, innerId, err;
+            if (!TryOpenNested(s, "前", "内", "后", out path, out channel, out outerId, out innerId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                string outer = Extract(s, channel, outerId);
+                int before = (outer ?? "").IndexOf("前", StringComparison.Ordinal);
+                int stub = (outer ?? "").IndexOf("<table id=\"" + innerId + "\"", StringComparison.Ordinal);
+                int after = (outer ?? "").IndexOf("后", StringComparison.Ordinal);
+                string inner = Extract(s, channel, innerId);
+                bool ok = before >= 0 && stub > before && after > stub
+                    && !(outer ?? "").Contains("内")
+                    && (inner ?? "").Contains("内");
+                run.CaseOkFail(id, ok, Trim(outer) + " | " + Trim(inner));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void NestedApply(
+            TestRun run,
+            WdSession s,
+            string id,
+            string xml,
+            bool expectSuccess,
+            Func<string, string, string, bool> ok,
+            Func<string, string> xmlFromInner = null)
+        {
+            string path, channel, outerId, innerId, err;
+            if (!TryOpenNested(s, "外", "内", "", out path, out channel, out outerId, out innerId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                string markup = xmlFromInner != null ? xmlFromInner(innerId) : xml;
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, outerId, markup));
+                if (applied.Success != expectSuccess)
+                {
+                    run.CaseFail(id, expectSuccess ? (applied.Error ?? "套用失败") : "不该成功 " + Trim(Extract(s, channel, outerId)));
+                    return;
+                }
+
+                string outer = Extract(s, channel, outerId);
+                string inner = Extract(s, channel, innerId);
+                run.CaseOkFail(id, ok(outer ?? "", inner ?? "", innerId), (applied.Error ?? "") + " " + Trim(outer) + " | " + Trim(inner));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void NestedApplyAround(TestRun run, WdSession s, string id)
+        {
+            string path, channel, outerId, innerId, err;
+            if (!TryOpenNested(s, "前", "内", "后", out path, out channel, out outerId, out innerId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                string markup = "<table><tr><td>前2<table id=\"" + innerId + "\"/>后2</td></tr></table>";
+                ToolResult applied = s.ApplyTableFormatFromXml(ApplyArgs(channel, outerId, markup));
+                string outer = Extract(s, channel, outerId);
+                string inner = Extract(s, channel, innerId);
+                int before = (outer ?? "").IndexOf("前2", StringComparison.Ordinal);
+                int stub = (outer ?? "").IndexOf("<table id=\"" + innerId + "\"", StringComparison.Ordinal);
+                int after = (outer ?? "").IndexOf("后2", StringComparison.Ordinal);
+                bool ok = applied.Success && before >= 0 && stub > before && after > stub
+                    && (inner ?? "").Contains("内") && !(inner ?? "").Contains("前2");
+                run.CaseOkFail(id, ok, (applied.Error ?? "") + " " + Trim(outer) + " | " + Trim(inner));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void NestedApplyFail(TestRun run, WdSession s, string id, Func<string, string> xmlFromInner)
+        {
+            NestedApply(run, s, id, null, false,
+                (outer, inner, innerId) => outer.Contains("外") && inner.Contains("内") && !inner.Contains("内改") && !outer.Contains("外2"),
+                xmlFromInner);
+        }
+
+        private static bool TryOpenNested(
+            WdSession s,
+            string before,
+            string innerText,
+            string after,
+            out string path,
+            out string channel,
+            out string outerId,
+            out string innerId,
+            out string err)
+        {
+            path = null;
+            channel = null;
+            outerId = null;
+            innerId = null;
+            err = null;
+            if (!OpenBlank(s, out path, out channel))
+            {
+                err = "打不开空稿";
+                return false;
+            }
+
+            if (!s.AddTable(path, 1, 1, new[] { before }))
+            {
+                err = "COM 建外表失败";
+                s.CloseDocByPath(path);
+                return false;
+            }
+
+            if (!s.EditFirstTable(path, table =>
+            {
+                Word.Cell host = table.Cell(1, 1);
+                Word.Range at = host.Range;
+                at.MoveEnd(Word.WdUnits.wdCharacter, -1);
+                at.Collapse(Word.WdCollapseDirection.wdCollapseEnd);
+                Word.Table inner = host.Tables.Add(at, 1, 1);
+                inner.Cell(1, 1).Range.Text = innerText;
+                if (!string.IsNullOrEmpty(after))
+                {
+                    Word.Range tail = inner.Range.Document.Range(inner.Range.End, inner.Range.End);
+                    tail.Text = after;
+                }
+            }, null))
+            {
+                err = "COM 建内表失败";
+                s.CloseDocByPath(path);
+                return false;
+            }
+
+            outerId = FirstTable(Content(s, channel));
+            if (string.IsNullOrEmpty(outerId))
+            {
+                err = "没有外表 T_";
+                s.CloseDocByPath(path);
+                return false;
+            }
+
+            string extracted = Extract(s, channel, outerId);
+            Match stub = Regex.Match(extracted ?? "", "<table id=\"(T_[^\"]+)\"\\s*/>");
+            if (!stub.Success)
+            {
+                err = "抽出没有内表桩 " + Trim(extracted);
+                s.CloseDocByPath(path);
+                return false;
+            }
+
+            innerId = stub.Groups[1].Value;
+            return true;
         }
 
         private static bool CheckNestedExtract(

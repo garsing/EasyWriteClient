@@ -73,7 +73,16 @@ namespace WordAddIn1
                 }
             }
 
-            WriteProperties(table, markup, result.Warnings, writeText: markup.Rows.Count > 0, afterRows: null);
+            try
+            {
+                WriteProperties(table, markup, result.Warnings, writeText: markup.Rows.Count > 0, afterRows: null);
+            }
+            catch (Exception ex)
+            {
+                result.Error = ex.Message;
+                return result;
+            }
+
             result.Success = true;
             return result;
         }
@@ -412,7 +421,7 @@ namespace WordAddIn1
                     int colIndex = c + 1;
                     int capturedCol = colIndex;
                     TableMarkupCell captured = cell;
-                    Try(warnings, "td" + rowIndex + "," + colIndex, () => WriteCell(table, rowIndex, capturedCol, captured, warnings));
+                    WriteCell(table, rowIndex, capturedCol, captured, warnings);
                     c += Math.Max(1, cell.ColSpan);
                 }
             }
@@ -598,14 +607,42 @@ namespace WordAddIn1
             List<string> parts = HostPartsForWrite(cell, nests.Count);
             Word.Range cellRange = wordCell.Range;
             Word.Document document = cellRange.Document;
-            SetGapText(document, cellRange.Start, nests[0].Range.Start, parts[0]);
+            WriteTextBeforeTable(document, cellRange.Start, nests[0], parts[0]);
             for (int i = 0; i < nests.Count - 1; i++)
             {
-                SetGapText(document, nests[i].Range.End, nests[i + 1].Range.Start, parts[i + 1]);
+                WriteTextBeforeTable(document, nests[i].Range.End, nests[i + 1], parts[i + 1]);
             }
 
             int afterEnd = cellRange.End - 1;
             SetGapText(document, nests[nests.Count - 1].Range.End, afterEnd, parts[nests.Count]);
+        }
+
+        private static void WriteTextBeforeTable(Word.Document document, int from, Word.Table nested, string content)
+        {
+            string body = TableCellContentWriter.NormalizePlainText(content ?? "");
+            int tableStart = nested.Range.Start;
+            if (tableStart <= from)
+            {
+                return;
+            }
+
+            Word.Range prefix = document.Range(from, tableStart);
+            string raw = prefix.Text ?? "";
+            if (raw.EndsWith("\r", StringComparison.Ordinal) || raw.EndsWith("\a", StringComparison.Ordinal))
+            {
+                prefix.End = Math.Max(prefix.Start, prefix.End - 1);
+            }
+
+            if (prefix.End > prefix.Start)
+            {
+                prefix.Text = body;
+                return;
+            }
+
+            if (body.Length > 0)
+            {
+                document.Range(from, from).InsertAfter(body);
+            }
         }
 
         private static List<string> HostPartsForWrite(TableMarkupCell cell, int nestCount)
