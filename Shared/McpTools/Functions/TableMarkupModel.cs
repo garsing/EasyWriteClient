@@ -8,13 +8,16 @@ namespace WordAddIn1
 
         public string Text { get; set; } = "";
 
+        /// <summary>有内表时：第 i 个桩前的字是 HostParts[i]，最后一个桩后的字是 HostParts[NestedIds.Count]。无内表时只用 Text。</summary>
+        public List<string> HostParts { get; } = new List<string>();
+
         public int ColSpan { get; set; } = 1;
 
         public int RowSpan { get; set; } = 1;
 
         public List<TableMarkupTable> Nested { get; } = new List<TableMarkupTable>();
 
-        /// <summary>抽出时格内嵌套表收成编号，不展开。套回忽略；要内表格式用该编号再抽。</summary>
+        /// <summary>抽出时格内嵌套表收成编号，不展开。套现表桩只表示保留内表。</summary>
         public List<string> NestedIds { get; } = new List<string>();
     }
 

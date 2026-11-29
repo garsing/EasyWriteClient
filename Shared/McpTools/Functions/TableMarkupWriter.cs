@@ -565,7 +565,7 @@ namespace WordAddIn1
             WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false, warnings);
             if (cell.NestedIds.Count > 0)
             {
-                WriteHostTextKeepingNested(wordCell, cell.Text ?? "");
+                WriteHostTextKeepingNested(wordCell, cell);
                 return;
             }
 
@@ -587,30 +587,89 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteHostTextKeepingNested(Word.Cell wordCell, string content)
+        private static void WriteHostTextKeepingNested(Word.Cell wordCell, TableMarkupCell cell)
         {
-            int nestStart = FirstNestedStart(wordCell);
-            if (nestStart < 0)
+            List<Word.Table> nests = NestedInOrder(wordCell);
+            if (nests.Count == 0)
             {
                 return;
             }
 
+            List<string> parts = HostPartsForWrite(cell, nests.Count);
             Word.Range cellRange = wordCell.Range;
-            if (nestStart <= cellRange.Start)
+            Word.Document document = cellRange.Document;
+            SetGapText(document, cellRange.Start, nests[0].Range.Start, parts[0]);
+            for (int i = 0; i < nests.Count - 1; i++)
             {
-                Word.Range insert = cellRange.Duplicate;
-                object collapseStart = Word.WdCollapseDirection.wdCollapseStart;
-                insert.Collapse(ref collapseStart);
-                insert.Text = TableCellContentWriter.NormalizePlainText(content) + "\r";
+                SetGapText(document, nests[i].Range.End, nests[i + 1].Range.Start, parts[i + 1]);
+            }
+
+            int afterEnd = cellRange.End - 1;
+            SetGapText(document, nests[nests.Count - 1].Range.End, afterEnd, parts[nests.Count]);
+        }
+
+        private static List<string> HostPartsForWrite(TableMarkupCell cell, int nestCount)
+        {
+            var parts = new List<string>();
+            if (cell.HostParts.Count > 0)
+            {
+                parts.AddRange(cell.HostParts);
+            }
+            else
+            {
+                parts.Add(cell.Text ?? "");
+            }
+
+            while (parts.Count < nestCount + 1)
+            {
+                parts.Add("");
+            }
+
+            return parts;
+        }
+
+        private static List<Word.Table> NestedInOrder(Word.Cell wordCell)
+        {
+            var nests = new List<Word.Table>();
+            if (wordCell == null || wordCell.Tables == null)
+            {
+                return nests;
+            }
+
+            foreach (Word.Table nested in wordCell.Tables)
+            {
+                nests.Add(nested);
+            }
+
+            nests.Sort((a, b) => a.Range.Start.CompareTo(b.Range.Start));
+            return nests;
+        }
+
+        private static void SetGapText(Word.Document document, int start, int end, string content)
+        {
+            string body = content ?? "";
+            if (end < start)
+            {
                 return;
             }
 
-            Word.Range before = cellRange.Document.Range(cellRange.Start, nestStart);
-            string body = content ?? "";
+            if (end == start)
+            {
+                if (TableCellContentWriter.NormalizePlainText(body).Length == 0)
+                {
+                    return;
+                }
+
+                Word.Range insert = document.Range(start, start);
+                insert.Text = TableCellContentWriter.NormalizePlainText(body) + "\r";
+                return;
+            }
+
+            Word.Range gap = document.Range(start, end);
             if (body.IndexOf('<') >= 0)
             {
-                before.Text = "\r";
-                Word.Range htmlAt = cellRange.Document.Range(cellRange.Start, cellRange.Start);
+                gap.Text = "\r";
+                Word.Range htmlAt = document.Range(start, start);
                 CellWriteResult html = TableCellContentWriter.InjectHtml(htmlAt, body);
                 if (html != null && !html.Success)
                 {
@@ -620,27 +679,7 @@ namespace WordAddIn1
                 return;
             }
 
-            before.Text = TableCellContentWriter.NormalizePlainText(body) + "\r";
-        }
-
-        private static int FirstNestedStart(Word.Cell wordCell)
-        {
-            if (wordCell == null || wordCell.Tables == null || wordCell.Tables.Count < 1)
-            {
-                return -1;
-            }
-
-            int start = int.MaxValue;
-            foreach (Word.Table nested in wordCell.Tables)
-            {
-                int at = nested.Range.Start;
-                if (at < start)
-                {
-                    start = at;
-                }
-            }
-
-            return start == int.MaxValue ? -1 : start;
+            gap.Text = TableCellContentWriter.NormalizePlainText(body) + "\r";
         }
 
         private static void WriteNestedTable(Word.Cell wordCell, TableMarkupTable nested, List<string> warnings)

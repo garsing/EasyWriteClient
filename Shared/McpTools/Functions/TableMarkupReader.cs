@@ -183,20 +183,71 @@ namespace WordAddIn1
                     }
 
                     ReadCellProperties(tcPr, cell.Attrs, rightToLeft);
-                    cell.Text = ReadCellText(tc);
-                    foreach (XElement nested in DirectNestedTables(tc, tbl))
-                    {
-                        string nestedId = nestedChildIds != null && nestedChildIds.Count > 0
-                            ? nestedChildIds.Dequeue()
-                            : "";
-                        cell.NestedIds.Add(nestedId ?? "");
-                    }
+                    ReadCellHostAndNested(tc, tbl, cell, nestedChildIds);
 
                     row.Cells.Add(cell);
                     col += span;
                 }
 
                 table.Rows.Add(row);
+            }
+        }
+
+        private static void ReadCellHostAndNested(
+            XElement tc,
+            XElement ownerTbl,
+            TableMarkupCell cell,
+            Queue<string> nestedChildIds)
+        {
+            cell.HostParts.Add("");
+            foreach (XElement node in tc.Descendants())
+            {
+                if (node.Name == W + "tbl")
+                {
+                    XElement parentTbl = node.Ancestors(W + "tbl").FirstOrDefault();
+                    if (parentTbl != ownerTbl)
+                    {
+                        continue;
+                    }
+
+                    string nestedId = nestedChildIds != null && nestedChildIds.Count > 0
+                        ? nestedChildIds.Dequeue()
+                        : "";
+                    cell.NestedIds.Add(nestedId ?? "");
+                    cell.HostParts.Add("");
+                    continue;
+                }
+
+                if (node.Name != W + "p")
+                {
+                    continue;
+                }
+
+                XElement paraTbl = node.Ancestors(W + "tbl").FirstOrDefault();
+                if (paraTbl != ownerTbl)
+                {
+                    continue;
+                }
+
+                string html = ReadParagraphHtml(node);
+                if (html.Length == 0)
+                {
+                    continue;
+                }
+
+                int last = cell.HostParts.Count - 1;
+                if (cell.HostParts[last].Length > 0)
+                {
+                    cell.HostParts[last] += "\n";
+                }
+
+                cell.HostParts[last] += html;
+            }
+
+            cell.Text = cell.HostParts.Count > 0 ? cell.HostParts[0] : "";
+            if (cell.NestedIds.Count == 0 && cell.HostParts.Count == 1)
+            {
+                cell.HostParts.Clear();
             }
         }
 
@@ -290,54 +341,60 @@ namespace WordAddIn1
             ReadBorders(attrs, tcPr.Element(W + "tcBorders"), CellBorders, omitDefaultGrid: false, rightToLeft);
         }
 
+        private static string ReadParagraphHtml(XElement p)
+        {
+            var para = new StringBuilder();
+            foreach (XElement run in p.Elements(W + "r"))
+            {
+                string text = string.Concat(run.Descendants(W + "t").Select(t => (string)t));
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+
+                XElement rPr = run.Element(W + "rPr");
+                bool bold = rPr?.Element(W + "b") != null
+                    && !string.Equals(TableMarkupCatalog.Val(rPr.Element(W + "b"), W), "0", StringComparison.Ordinal);
+                bool italic = rPr?.Element(W + "i") != null
+                    && !string.Equals(TableMarkupCatalog.Val(rPr.Element(W + "i"), W), "0", StringComparison.Ordinal);
+                string color = TableMarkupCatalog.FormatColor(TableMarkupCatalog.Val(rPr?.Element(W + "color"), W));
+                if (bold || italic || color != null)
+                {
+                    para.Append("<span style=\"");
+                    if (color != null)
+                    {
+                        para.Append("color:").Append(color).Append(';');
+                    }
+
+                    if (bold)
+                    {
+                        para.Append("font-weight:bold;");
+                    }
+
+                    if (italic)
+                    {
+                        para.Append("font-style:italic;");
+                    }
+
+                    para.Append("\">").Append(WebUtility.HtmlEncode(text)).Append("</span>");
+                }
+                else
+                {
+                    para.Append(WebUtility.HtmlEncode(text));
+                }
+            }
+
+            return para.ToString();
+        }
+
         private static string ReadCellText(XElement tc)
         {
             var sb = new StringBuilder();
             bool anyPara = false;
             foreach (XElement p in tc.Elements(W + "p"))
             {
-                var para = new StringBuilder();
-                foreach (XElement run in p.Elements(W + "r"))
-                {
-                    string text = string.Concat(run.Descendants(W + "t").Select(t => (string)t));
-                    if (text.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    XElement rPr = run.Element(W + "rPr");
-                    bool bold = rPr?.Element(W + "b") != null
-                        && !string.Equals(TableMarkupCatalog.Val(rPr.Element(W + "b"), W), "0", StringComparison.Ordinal);
-                    bool italic = rPr?.Element(W + "i") != null
-                        && !string.Equals(TableMarkupCatalog.Val(rPr.Element(W + "i"), W), "0", StringComparison.Ordinal);
-                    string color = TableMarkupCatalog.FormatColor(TableMarkupCatalog.Val(rPr?.Element(W + "color"), W));
-                    if (bold || italic || color != null)
-                    {
-                        para.Append("<span style=\"");
-                        if (color != null)
-                        {
-                            para.Append("color:").Append(color).Append(';');
-                        }
-
-                        if (bold)
-                        {
-                            para.Append("font-weight:bold;");
-                        }
-
-                        if (italic)
-                        {
-                            para.Append("font-style:italic;");
-                        }
-
-                        para.Append("\">").Append(WebUtility.HtmlEncode(text)).Append("</span>");
-                    }
-                    else
-                    {
-                        para.Append(WebUtility.HtmlEncode(text));
-                    }
-                }
-
-                if (para.Length == 0)
+                string html = ReadParagraphHtml(p);
+                if (html.Length == 0)
                 {
                     continue;
                 }
@@ -347,7 +404,7 @@ namespace WordAddIn1
                     sb.Append('\n');
                 }
 
-                sb.Append(para);
+                sb.Append(html);
                 anyPara = true;
             }
 
@@ -646,7 +703,7 @@ namespace WordAddIn1
                     }
 
                     WriteAttrs(sb, cell.Attrs);
-                    bool empty = string.IsNullOrEmpty(cell.Text)
+                    bool empty = HostEmpty(cell)
                         && cell.Nested.Count == 0
                         && cell.NestedIds.Count == 0;
                     if (empty)
@@ -656,25 +713,7 @@ namespace WordAddIn1
                     }
 
                     sb.Append(">");
-                    sb.Append(cell.Text);
-                    foreach (string nestedId in cell.NestedIds)
-                    {
-                        sb.Append("<table");
-                        if (!string.IsNullOrEmpty(nestedId))
-                        {
-                            sb.Append(" id=\"").Append(WebUtility.HtmlEncode(nestedId)).Append('"');
-                        }
-
-                        sb.Append("/>");
-                    }
-
-                    foreach (TableMarkupTable nested in cell.Nested)
-                    {
-                        sb.Append("\n");
-                        WriteTable(sb, nested, indent + 6);
-                        sb.Append(pad).Append("    ");
-                    }
-
+                    WriteCellInner(sb, cell, indent, pad);
                     sb.Append("</td>\n");
                 }
 
@@ -682,6 +721,67 @@ namespace WordAddIn1
             }
 
             sb.Append(pad).Append("</table>\n");
+        }
+
+        private static bool HostEmpty(TableMarkupCell cell)
+        {
+            if (!string.IsNullOrEmpty(cell.Text))
+            {
+                return false;
+            }
+
+            foreach (string part in cell.HostParts)
+            {
+                if (!string.IsNullOrEmpty(part))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void WriteCellInner(StringBuilder sb, TableMarkupCell cell, int indent, string pad)
+        {
+            if (cell.NestedIds.Count > 0)
+            {
+                var parts = new List<string>();
+                if (cell.HostParts.Count > 0)
+                {
+                    parts.AddRange(cell.HostParts);
+                }
+                else
+                {
+                    parts.Add(cell.Text ?? "");
+                }
+                while (parts.Count < cell.NestedIds.Count + 1)
+                {
+                    parts.Add("");
+                }
+
+                for (int i = 0; i < cell.NestedIds.Count; i++)
+                {
+                    sb.Append(parts[i]);
+                    sb.Append("<table");
+                    if (!string.IsNullOrEmpty(cell.NestedIds[i]))
+                    {
+                        sb.Append(" id=\"").Append(WebUtility.HtmlEncode(cell.NestedIds[i])).Append('"');
+                    }
+
+                    sb.Append("/>");
+                }
+
+                sb.Append(parts[cell.NestedIds.Count]);
+                return;
+            }
+
+            sb.Append(cell.Text);
+            foreach (TableMarkupTable nested in cell.Nested)
+            {
+                sb.Append("\n");
+                WriteTable(sb, nested, indent + 6);
+                sb.Append(pad).Append("    ");
+            }
         }
 
         private static void WriteAttrs(StringBuilder sb, Dictionary<string, string> attrs)

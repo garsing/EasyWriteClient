@@ -68,33 +68,41 @@ namespace WordAddIn1
                     cell.RowSpan = IntAttr(td, "rowspan", 1);
                     cell.Attrs.Remove("colspan");
                     cell.Attrs.Remove("rowspan");
-                    cell.Text = string.Concat(td.Nodes().Select(node =>
+                    cell.HostParts.Add("");
+                    foreach (XNode node in td.Nodes())
                     {
-                        XElement child = node as XElement;
-                        if (child != null && child.Name.LocalName == "table")
+                        XElement nested = node as XElement;
+                        if (nested != null && nested.Name.LocalName == "table")
                         {
-                            return "";
+                            bool stub = !nested.Elements().Any(e => e.Name.LocalName == "tr");
+                            string nestedId = Attr(nested, "id");
+                            if (stub)
+                            {
+                                if (!string.IsNullOrEmpty(nestedId))
+                                {
+                                    cell.NestedIds.Add(nestedId);
+                                }
+                            }
+                            else
+                            {
+                                cell.Nested.Add(ReadTable(nested));
+                            }
+
+                            cell.HostParts.Add("");
+                            continue;
                         }
 
                         XText text = node as XText;
-                        return text != null ? text.Value : node.ToString(SaveOptions.DisableFormatting);
-                    }));
+                        string chunk = text != null
+                            ? text.Value
+                            : node.ToString(SaveOptions.DisableFormatting);
+                        cell.HostParts[cell.HostParts.Count - 1] += chunk ?? "";
+                    }
 
-                    foreach (XElement nested in td.Elements().Where(e => e.Name.LocalName == "table"))
+                    cell.Text = cell.HostParts[0];
+                    if (cell.NestedIds.Count == 0 && cell.Nested.Count == 0)
                     {
-                        bool stub = !nested.Elements().Any(e => e.Name.LocalName == "tr");
-                        string nestedId = Attr(nested, "id");
-                        if (stub)
-                        {
-                            if (!string.IsNullOrEmpty(nestedId))
-                            {
-                                cell.NestedIds.Add(nestedId);
-                            }
-                        }
-                        else
-                        {
-                            cell.Nested.Add(ReadTable(nested));
-                        }
+                        cell.HostParts.Clear();
                     }
 
                     row.Cells.Add(cell);
