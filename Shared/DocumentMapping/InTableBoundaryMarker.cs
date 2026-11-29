@@ -5,8 +5,8 @@ using System.Text.RegularExpressions;
 namespace WordAddIn1.DocumentMapping
 {
     /// <summary>
-    /// 每张表 display 顺序的最后一个 S_/P_，在 [*-start] 后标 [in_table=T_xxx]。
-    /// 不改编码括号；定位仍抄 S_/P_。
+    /// 每张表 display 顺序的第一段和最后一段，在 [*-start] 后标 [in_table=T_xxx]。
+    /// 只一段时只标一次。不改编码括号；定位仍抄 S_/P_。
     /// </summary>
     public static class InTableBoundaryMarker
     {
@@ -77,22 +77,16 @@ namespace WordAddIn1.DocumentMapping
                     continue;
                 }
 
-                int lastStartEnd = FindLastOuterCodeStartEnd(
-                    display,
-                    startMatch.Index + startMatch.Length,
-                    blockEnd,
-                    codeStartRegex);
-                if (lastStartEnd < 0)
+                int contentFrom = startMatch.Index + startMatch.Length;
+                int firstStartEnd = FindOuterCodeStartEnd(
+                    display, contentFrom, blockEnd, codeStartRegex, true);
+                int lastStartEnd = FindOuterCodeStartEnd(
+                    display, contentFrom, blockEnd, codeStartRegex, false);
+                AddInsert(inserts, display, firstStartEnd, tableId);
+                if (lastStartEnd != firstStartEnd)
                 {
-                    continue;
+                    AddInsert(inserts, display, lastStartEnd, tableId);
                 }
-
-                if (HasInTableMarkerAt(display, lastStartEnd))
-                {
-                    continue;
-                }
-
-                inserts.Add(Tuple.Create(lastStartEnd, MarkerPrefix + tableId + "]"));
             }
 
             if (inserts.Count == 0)
@@ -127,11 +121,26 @@ namespace WordAddIn1.DocumentMapping
                 StringComparison.Ordinal) == 0;
         }
 
-        private static int FindLastOuterCodeStartEnd(
+        private static void AddInsert(
+            List<Tuple<int, string>> inserts,
+            string display,
+            int at,
+            string tableId)
+        {
+            if (at < 0 || HasInTableMarkerAt(display, at))
+            {
+                return;
+            }
+
+            inserts.Add(Tuple.Create(at, MarkerPrefix + tableId + "]"));
+        }
+
+        private static int FindOuterCodeStartEnd(
             string text,
             int contentStart,
             int blockEnd,
-            Regex codeStartRegex)
+            Regex codeStartRegex,
+            bool firstOnly)
         {
             int lastEnd = -1;
             int nestedDepth = 0;
@@ -164,6 +173,11 @@ namespace WordAddIn1.DocumentMapping
                     if (codeMatch.Success && codeMatch.Index == i)
                     {
                         lastEnd = codeMatch.Index + codeMatch.Length;
+                        if (firstOnly)
+                        {
+                            return lastEnd;
+                        }
+
                         i = lastEnd;
                         continue;
                     }
