@@ -65,7 +65,7 @@ namespace WordAddIn1
                 return result;
             }
 
-            TableMarkupWriteResult written = TableMarkupWriter.ApplyExisting(table, parsed.Table);
+            TableMarkupWriteResult written = TableMarkupWriter.ApplyExisting(table, parsed.Table, tableId);
             if (written.Warnings.Count > 0)
             {
                 result.Warnings.AddRange(written.Warnings);

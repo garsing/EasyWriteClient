@@ -19,7 +19,18 @@ namespace WordAddIn1
     /// <summary>把 &lt;table&gt; 稿写进 Word。没写的属性不动。结构对不上则整次失败。</summary>
     public static class TableMarkupWriter
     {
+        public const string NestedStubMismatch =
+            "套现表写了格子时，格内已有内表必须写 <table id=\"T_内表\"/> 且编号与现表一致，否则整次失败、表不动。删内表请用 F_delete_table。";
+
+        public const string NestedFullTableOnApply =
+            "套现表不能在格子里写完整内层表。保留内表只写 <table id=\"T_内表\"/>；完整内层表只用于新建。要改内表请对内表编号套用。";
+
         public static TableMarkupWriteResult ApplyExisting(Word.Table table, TableMarkupTable markup)
+        {
+            return ApplyExisting(table, markup, tableId: null);
+        }
+
+        public static TableMarkupWriteResult ApplyExisting(Word.Table table, TableMarkupTable markup, string tableId)
         {
             var result = new TableMarkupWriteResult { Table = table };
             if (table == null || markup == null)
@@ -28,15 +39,159 @@ namespace WordAddIn1
                 return result;
             }
 
-            if (markup.Rows.Count > 0 && !StructureMatches(table, markup, out string mismatch))
+            if (markup.Rows.Count > 0)
             {
-                result.Error = mismatch;
-                return result;
+                if (HasFullNestedTable(markup))
+                {
+                    result.Error = NestedFullTableOnApply;
+                    return result;
+                }
+
+                if (!StructureMatches(table, markup, out string mismatch))
+                {
+                    result.Error = mismatch;
+                    return result;
+                }
+
+                string display = DocumentState.GetNumberedTableMarkup();
+                if (string.IsNullOrEmpty(display))
+                {
+                    try
+                    {
+                        display = TableMarkupSkeleton.FromDocument(table.Range.Document);
+                    }
+                    catch (Exception)
+                    {
+                        display = "";
+                    }
+                }
+
+                if (!NestedStubsMatch(markup, tableId, display, out string stubError))
+                {
+                    result.Error = stubError;
+                    return result;
+                }
             }
 
             WriteProperties(table, markup, result.Warnings, writeText: markup.Rows.Count > 0, afterRows: null);
             result.Success = true;
             return result;
+        }
+
+        public static bool HasFullNestedTable(TableMarkupTable markup)
+        {
+            if (markup == null)
+            {
+                return false;
+            }
+
+            foreach (TableMarkupRow row in markup.Rows)
+            {
+                foreach (TableMarkupCell cell in row.Cells)
+                {
+                    if (cell.Nested.Count > 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        public static bool NestedStubsMatch(
+            TableMarkupTable markup,
+            string tableId,
+            string display,
+            out string error)
+        {
+            error = null;
+            if (markup == null || markup.Rows.Count == 0)
+            {
+                return true;
+            }
+
+            var liveByCell = new Dictionary<string, List<string>>();
+            foreach (string id in NestedTableParentFinder.ListDirectChildIds(display, tableId))
+            {
+                NestedTableParentFinder.Result loc = NestedTableParentFinder.Find(display, id);
+                if (loc.Kind != NestedTableParentFinder.Kind.Nested)
+                {
+                    error = NestedStubMismatch;
+                    return false;
+                }
+
+                string key = loc.Row + "," + loc.Col;
+                if (!liveByCell.TryGetValue(key, out List<string> ids))
+                {
+                    ids = new List<string>();
+                    liveByCell[key] = ids;
+                }
+
+                ids.Add(id);
+            }
+
+            var markupByCell = new Dictionary<string, List<string>>();
+            bool[,] cover = Cover(markup, out int cols);
+            for (int r = 0; r < markup.Rows.Count; r++)
+            {
+                int c = 0;
+                foreach (TableMarkupCell cell in markup.Rows[r].Cells)
+                {
+                    while (c < cols && cover[r, c])
+                    {
+                        c++;
+                    }
+
+                    string key = (r + 1) + "," + (c + 1);
+                    if (cell.NestedIds.Count > 0)
+                    {
+                        markupByCell[key] = new List<string>(cell.NestedIds);
+                    }
+
+                    c += Math.Max(1, cell.ColSpan);
+                }
+            }
+
+            foreach (KeyValuePair<string, List<string>> pair in liveByCell)
+            {
+                if (!markupByCell.TryGetValue(pair.Key, out List<string> written)
+                    || !SameIds(written, pair.Value))
+                {
+                    error = NestedStubMismatch;
+                    return false;
+                }
+            }
+
+            foreach (KeyValuePair<string, List<string>> pair in markupByCell)
+            {
+                if (!liveByCell.TryGetValue(pair.Key, out List<string> live)
+                    || !SameIds(pair.Value, live))
+                {
+                    error = NestedStubMismatch;
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool SameIds(List<string> a, List<string> b)
+        {
+            if (a == null || b == null || a.Count != b.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         public static TableMarkupWriteResult Create(Word.Document document, Word.Range insertRange, TableMarkupTable markup)
