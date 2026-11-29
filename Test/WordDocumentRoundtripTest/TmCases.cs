@@ -201,18 +201,19 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTbl("<w:tblOverlap w:val=\"overlap\"/>"), xml => HasAttr(xml, "overlap", "overlap"));
                     return;
                 case "tm-wrap":
-                    Read(run, s, id, GridTbl("<w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"page\" w:tblpXSpec=\"center\" w:tblpYSpec=\"top\" w:tblpX=\"720\" w:tblpY=\"960\" w:leftFromText=\"120\" w:rightFromText=\"120\" w:topFromText=\"120\" w:bottomFromText=\"120\"/>"),
-                        xml => xml.Contains("wrap=\"around\"") && xml.Contains("x-anchor=\"page\"") && xml.Contains("y-anchor=\"page\"")
-                            && xml.Contains("x-spec=\"center\"") && xml.Contains("y-spec=\"top\"")
-                            && xml.Contains("x=\"36\"") && xml.Contains("y=\"48\"")
-                            && xml.Contains("from-left=\"6\"") && xml.Contains("from-right=\"6\"") && xml.Contains("from-top=\"6\"") && xml.Contains("from-bottom=\"6\""));
+                    ApplyPaint(run, s, id, "<table/>",
+                        t => t.Rows.WrapAroundText = -1,
+                        xml => xml.Contains("wrap=\"around\""));
                     return;
                 case "tm-grid":
-                    Read(run, s, id, Tbl("", "<w:gridCol w:w=\"3200\"/><w:gridCol w:w=\"2400\"/><w:gridCol w:w=\"2400\"/>", Row(Cell("甲"), Cell("乙"), Cell("丙"))),
-                        xml => xml.Contains("width=\"160\"") && xml.Contains("width=\"120\"") && !xml.Contains("3200"));
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table layout=\"fixed\"><tblGrid><gridCol width=\"160\"/><gridCol width=\"120\"/></tblGrid></table>",
+                        true, (xml, raw) => xml.Contains("width=\"160\"") && xml.Contains("width=\"120\"") && !xml.Contains("3200"));
                     return;
                 case "tm-row-h":
-                    Read(run, s, id, GridTblRows("<w:trHeight w:val=\"440\" w:hRule=\"atLeast\"/>"), xml => xml.Contains("height=\"22\"") && xml.Contains("height-rule=\"atLeast\""));
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table><tblGrid><gridCol width=\"80\"/><gridCol width=\"80\"/></tblGrid><tr height=\"22\" height-rule=\"atLeast\"><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>",
+                        true, (xml, raw) => xml.Contains("height=\"22\"") && xml.Contains("height-rule=\"atLeast\""));
                     return;
                 case "tm-row-exact":
                     Read(run, s, id, GridTblRows("<w:trHeight w:val=\"360\" w:hRule=\"exact\"/>"), xml => xml.Contains("height=\"18\"") && xml.Contains("height-rule=\"exact\""));

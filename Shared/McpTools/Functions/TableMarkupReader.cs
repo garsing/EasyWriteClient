@@ -195,7 +195,12 @@ namespace WordAddIn1
             if (height != null)
             {
                 string rule = TableMarkupCatalog.Attr(height, W, "hRule");
-                if (!string.IsNullOrEmpty(rule) && !string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(rule))
+                {
+                    rule = "atLeast";
+                }
+
+                if (!string.Equals(rule, "auto", StringComparison.OrdinalIgnoreCase))
                 {
                     attrs["height-rule"] = rule;
                     string raw = TableMarkupCatalog.Attr(height, W, "val");
