@@ -451,12 +451,12 @@ namespace ExcelWorkbookRoundtripTest
         private static string Blank(XlSession session, string id, string sheet)
         {
             Dictionary<string, object> font = Child(CellFormat(session, id, sheet, "A1"), "font");
-            if (font.ContainsKey("name") || font.ContainsKey("sz"))
+            if (string.IsNullOrWhiteSpace(Str(font, "name")))
             {
-                return "空白格不该写出 " + Str(font, "name") + " " + Str(font, "sz");
+                return "空白格应写出字体名";
             }
 
-            return null;
+            return Num(font, "sz") > 0 ? null : "空白格应写出字号";
         }
 
         private static string Cells(XlSession session, string id, string sheet)

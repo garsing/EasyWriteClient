@@ -9,15 +9,6 @@ namespace WordAddIn1.SpreadsheetHost
     /// </summary>
     internal static class SpreadsheetFormatCatalog
     {
-        public const string ExcelDefaultFontName = "Calibri";
-
-        public const double ExcelDefaultFontSize = 11;
-
-        /// <summary>WPS 新建空工作簿空白格。编码时按常见中文表格正文字体先记下，A13 再核对。</summary>
-        public const string WpsDefaultFontName = "宋体";
-
-        public const double WpsDefaultFontSize = 11;
-
         public const double SizeTol = 0.05;
 
         public const int XlColorIndexAutomatic = -4105;

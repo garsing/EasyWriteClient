@@ -1843,8 +1843,6 @@ namespace WordAddIn1.SpreadsheetHost
             var items = new List<SpreadsheetFormatItem>();
             var readContext = new SpreadsheetFormatReadContext
             {
-                DefaultFontName = SpreadsheetFormatCatalog.ExcelDefaultFontName,
-                DefaultFontSize = SpreadsheetFormatCatalog.ExcelDefaultFontSize,
                 StandardWidth = sheet.StandardWidth,
                 StandardHeight = sheet.StandardHeight
             };

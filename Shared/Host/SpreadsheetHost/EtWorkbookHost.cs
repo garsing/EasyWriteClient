@@ -1776,8 +1776,6 @@ namespace WordAddIn1.SpreadsheetHost
             var items = new List<SpreadsheetFormatItem>();
             var readContext = new SpreadsheetFormatReadContext
             {
-                DefaultFontName = SpreadsheetFormatCatalog.WpsDefaultFontName,
-                DefaultFontSize = SpreadsheetFormatCatalog.WpsDefaultFontSize,
                 StandardWidth = ReadSheetDouble(sheet, "StandardWidth"),
                 StandardHeight = ReadSheetDouble(sheet, "StandardHeight")
             };

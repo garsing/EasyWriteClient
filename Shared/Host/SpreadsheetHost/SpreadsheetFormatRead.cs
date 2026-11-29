@@ -8,10 +8,6 @@ namespace WordAddIn1.SpreadsheetHost
 {
     internal sealed class SpreadsheetFormatReadContext
     {
-        public string DefaultFontName { get; set; }
-
-        public double DefaultFontSize { get; set; }
-
         public double StandardWidth { get; set; }
 
         public double StandardHeight { get; set; }
@@ -32,7 +28,6 @@ namespace WordAddIn1.SpreadsheetHost
                 Excel.Font font = cell.Font;
                 AssignFont(
                     patch,
-                    context,
                     ReadString(() => font.Name),
                     ReadDouble(() => font.Size),
                     ReadBool(() => font.Bold),
@@ -169,7 +164,6 @@ namespace WordAddIn1.SpreadsheetHost
             object font = EtCom.GetProperty(cell, "Font");
             AssignFont(
                 patch,
-                context,
                 ReadString(() => EtCom.GetProperty(font, "Name")),
                 ReadDouble(() => EtCom.GetProperty(font, "Size")),
                 ReadBool(() => EtCom.GetProperty(font, "Bold")),
@@ -449,7 +443,6 @@ namespace WordAddIn1.SpreadsheetHost
 
         private static void AssignFont(
             SpreadsheetFormatPatch patch,
-            SpreadsheetFormatReadContext context,
             string name,
             double? size,
             bool? bold,
@@ -462,14 +455,12 @@ namespace WordAddIn1.SpreadsheetHost
             bool? shadow,
             SpreadsheetColorValue color)
         {
-            if (!string.IsNullOrEmpty(name)
-                && (context == null
-                    || !string.Equals(name, context.DefaultFontName, StringComparison.OrdinalIgnoreCase)))
+            if (!string.IsNullOrEmpty(name))
             {
                 patch.FontName = name;
             }
 
-            if (size.HasValue && (context == null || !SpreadsheetFormatCatalog.SameNumber(size.Value, context.DefaultFontSize)))
+            if (size.HasValue && size.Value > 0)
             {
                 patch.FontSize = size.Value;
             }
