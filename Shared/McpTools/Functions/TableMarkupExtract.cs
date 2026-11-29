@@ -59,7 +59,7 @@ namespace WordAddIn1
                     return null;
                 }
 
-                Word.Font font = style.Table.Condition((Word.WdConditionCode)12).Font;
+                Word.Font font = style.Font;
                 return new TableMarkupFont
                 {
                     Name = FirstName(font),

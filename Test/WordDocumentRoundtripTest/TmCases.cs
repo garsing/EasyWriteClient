@@ -131,13 +131,17 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTbl("<w:tblBorders>" + Edge("top", "nil", "0") + Edge("left", "nil", "0") + Edge("bottom", "nil", "0") + Edge("right", "nil", "0") + Edge("insideH", "nil", "0") + Edge("insideV", "nil", "0") + "</w:tblBorders>"), xml => !Has(xml, "border-"));
                     return;
                 case "tm-font-name":
-                    ReadStyled(run, s, id, "黑体", "21", "000000", xml => HasAttr(xml, "font-name", "黑体") && !xml.Contains("w:rFonts"));
+                    ReadStyleFont(run, s, id, font =>
+                    {
+                        font.NameFarEast = "黑体";
+                        font.Name = "黑体";
+                    }, xml => HasAttr(xml, "font-name", "黑体"));
                     return;
                 case "tm-font-size":
-                    ReadStyled(run, s, id, "宋体", "28", "000000", xml => HasAttr(xml, "font-size", "14"));
+                    ReadStyleFont(run, s, id, font => font.Size = 14f, xml => HasAttr(xml, "font-size", "14"));
                     return;
                 case "tm-font-color":
-                    ReadStyled(run, s, id, "宋体", "21", "FF0000", xml => HasAttr(xml, "font-color", "#FF0000"));
+                    ReadStyleFont(run, s, id, font => font.Color = Microsoft.Office.Interop.Word.WdColor.wdColorRed, xml => HasAttr(xml, "font-color", "#FF0000"));
                     return;
                 case "tm-style":
                     ReadStyled(run, s, id, "宋体", "21", "000000", xml => HasAttr(xml, "style", "EwFont"));
@@ -466,6 +470,36 @@ namespace WordDocumentRoundtripTest
                 }
 
                 TryDelete(path);
+            }
+        }
+
+        private static void ReadStyleFont(TestRun run, WdSession s, string id, Action<Microsoft.Office.Interop.Word.Font> paint, Func<string, bool> ok)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                bool painted = s.EditFirstTable(path, table =>
+                {
+                    Microsoft.Office.Interop.Word.Style style = table.get_Style() as Microsoft.Office.Interop.Word.Style;
+                    if (style == null)
+                    {
+                        throw new InvalidOperationException("表格没有样式");
+                    }
+
+                    paint(style.Font);
+                }, null);
+                string xml = Extract(s, channel, tableId);
+                run.CaseOkFail(id, painted && ok(xml ?? ""), painted ? Trim(xml) : "COM 设样式字体失败");
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
             }
         }
 

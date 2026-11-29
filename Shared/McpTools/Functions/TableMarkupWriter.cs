@@ -214,6 +214,7 @@ namespace WordAddIn1
         {
             Try(warnings, "table", () => WriteTableAttrs(table, markup.Attrs));
             Try(warnings, "tblGrid", () => WriteGrid(table, markup));
+            Try(warnings, "font", () => WriteFont(table, markup.Attrs));
             if (!writeText)
             {
                 return;
@@ -240,8 +241,6 @@ namespace WordAddIn1
                     c += Math.Max(1, cell.ColSpan);
                 }
             }
-
-            Try(warnings, "font", () => WriteFont(table, markup.Attrs));
         }
 
         private static void WriteTableAttrs(Word.Table table, Dictionary<string, string> attrs)
@@ -511,21 +510,21 @@ namespace WordAddIn1
                 throw new InvalidOperationException("表格没有样式，无法写入整表字体");
             }
 
-            Word.ConditionalStyle cond = style.Table.Condition((Word.WdConditionCode)12);
+            Word.Font font = style.Font;
             if (hasName)
             {
-                cond.Font.NameFarEast = name;
-                cond.Font.Name = name;
+                font.NameFarEast = name;
+                font.Name = name;
             }
 
             if (hasSize && TableMarkupCatalog.TryParsePoints(sizeText, out float points))
             {
-                cond.Font.Size = points;
+                font.Size = points;
             }
 
             if (hasColor)
             {
-                cond.Font.Color = TableFormatExtractor.ConvertRgbHexToWdColor(color);
+                font.Color = TableFormatExtractor.ConvertRgbHexToWdColor(color);
             }
         }
 
