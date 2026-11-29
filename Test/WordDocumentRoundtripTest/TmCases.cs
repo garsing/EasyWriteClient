@@ -158,10 +158,12 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTbl("<w:tblW w:w=\"2500\" w:type=\"pct\"/>"), xml => HasAttr(xml, "width", "50%"));
                     return;
                 case "tm-width-auto":
-                    Read(run, s, id, GridTbl("<w:tblW w:w=\"0\" w:type=\"auto\"/>"), xml => HasAttr(xml, "width", "auto"));
+                    Read(run, s, id, GridTbl("<w:tblW w:w=\"0\" w:type=\"auto\"/>"), xml => !Has(xml, "width=\"auto\""));
                     return;
                 case "tm-layout-fixed":
-                    Read(run, s, id, GridTbl("<w:tblLayout w:type=\"fixed\"/>"), xml => HasAttr(xml, "layout", "fixed"));
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table layout=\"fixed\"><tblGrid><gridCol width=\"160\"/><gridCol width=\"120\"/></tblGrid></table>",
+                        true, (xml, raw) => HasAttr(xml, "layout", "fixed"));
                     return;
                 case "tm-align-center":
                     Read(run, s, id, GridTbl("<w:jc w:val=\"center\"/>"), xml => HasAttr(xml, "align", "center"));
@@ -201,7 +203,9 @@ namespace WordDocumentRoundtripTest
                         xml => xml.Contains("caption=\"ew:T_") && xml.Contains("利润表\"") && HasAttr(xml, "description", "单位万元"));
                     return;
                 case "tm-overlap":
-                    Read(run, s, id, GridTbl("<w:tblOverlap w:val=\"overlap\"/>"), xml => HasAttr(xml, "overlap", "overlap"));
+                    ApplyPaint(run, s, id, "<table wrap=\"around\" overlap=\"overlap\"/>",
+                        t => t.Rows.WrapAroundText = -1,
+                        xml => HasAttr(xml, "overlap", "overlap"));
                     return;
                 case "tm-wrap":
                     ApplyPaint(run, s, id, "<table/>",

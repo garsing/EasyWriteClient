@@ -466,6 +466,22 @@ namespace WordAddIn1
                 table.AllowAutoFit = !string.Equals(attrs["layout"], "fixed", StringComparison.OrdinalIgnoreCase);
             }
 
+            if (attrs.TryGetValue("wrap", out string wrap))
+            {
+                table.Rows.WrapAroundText = string.Equals(wrap, "around", StringComparison.OrdinalIgnoreCase) ? -1 : 0;
+            }
+
+            if (attrs.TryGetValue("overlap", out string overlap))
+            {
+                bool allow = string.Equals(overlap, "overlap", StringComparison.OrdinalIgnoreCase);
+                if (allow && table.Rows.WrapAroundText == 0)
+                {
+                    table.Rows.WrapAroundText = -1;
+                }
+
+                SetAllowOverlap(table, allow);
+            }
+
             WritePadding(attrs, "margin-top", v => table.TopPadding = v);
             WritePadding(attrs, "margin-bottom", v => table.BottomPadding = v);
             WritePadding(attrs, "margin-left", v => table.LeftPadding = v);
@@ -897,6 +913,26 @@ namespace WordAddIn1
             }
 
             return false;
+        }
+
+        private static void SetAllowOverlap(Word.Table table, bool allow)
+        {
+            try
+            {
+                ((dynamic)table).AllowOverlap = allow;
+                return;
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                ((dynamic)table.Rows).AllowOverlap = allow;
+            }
+            catch (Exception)
+            {
+            }
         }
 
         private static void Try(List<string> warnings, string name, Action action)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
 using Word = Microsoft.Office.Interop.Word;
@@ -44,9 +45,59 @@ namespace WordAddIn1
                 WholeFont(table),
                 DocumentFont(document),
                 nestedIds);
+            FillLiveLayout(model, table);
+            FillLiveOverlap(model, table);
             rows = model.Rows.Count;
             cols = model.ColumnCount;
             return TableMarkupReader.Serialize(model);
+        }
+
+        private static void FillLiveOverlap(TableMarkupTable model, Word.Table table)
+        {
+            if (model == null || model.Attrs.ContainsKey("overlap") || table == null)
+            {
+                return;
+            }
+
+            try
+            {
+                object live;
+                try
+                {
+                    live = ((dynamic)table).AllowOverlap;
+                }
+                catch (Exception)
+                {
+                    live = ((dynamic)table.Rows).AllowOverlap;
+                }
+
+                if (live != null && Convert.ToInt32(live, CultureInfo.InvariantCulture) != 0)
+                {
+                    model.Attrs["overlap"] = "overlap";
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void FillLiveLayout(TableMarkupTable model, Word.Table table)
+        {
+            if (model == null || model.Attrs.ContainsKey("layout") || table == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!table.AllowAutoFit)
+                {
+                    model.Attrs["layout"] = "fixed";
+                }
+            }
+            catch (Exception)
+            {
+            }
         }
 
         private static Queue<string> DirectNestedIds(Word.Document document, string tableId)
