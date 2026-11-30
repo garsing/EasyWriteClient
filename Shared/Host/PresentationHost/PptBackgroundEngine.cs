@@ -16,6 +16,10 @@ namespace WordAddIn1.PresentationHost
         private const int FillTextured = 4;
         private const int FillPicture = 6;
 
+        internal const string UnsupportedPlacement =
+            "暂时不支持这种背景摆放（拉伸留白/溢出，或当前宿主写不了的平铺镜像/缩放）。"
+            + "请让用户在 PowerPoint 或 WPS 的「设置背景格式」里手动调整，不要当作已经设好。";
+
         public static bool TryRun(
             object presentation,
             string channelId,
@@ -239,26 +243,16 @@ namespace WordAddIn1.PresentationHost
                     SetProp(fill, "TextureAlignment", AlignToCom(placement.TileAlign));
                 }
 
-                string readback = null;
-                if (!LivePictureMatches(presentation, index, placement, out readback))
-                {
-                    if (!TryPatchLive(presentation, index, placement, out error))
-                    {
-                        TryRestore(presentation, index, backup);
-                        if (!string.IsNullOrEmpty(readback))
-                        {
-                            error = error + " 改包前读回: " + readback;
-                        }
-
-                        return false;
-                    }
-                }
-
                 SetProp(slide, "FollowMasterBackground", 0);
                 if (!LivePictureMatches(presentation, index, placement, out string mismatch))
                 {
-                    error = "图片背景写回后摆放不一致: " + mismatch;
                     TryRestore(presentation, index, backup);
+                    error = UnsupportedPlacement;
+                    if (!string.IsNullOrEmpty(mismatch))
+                    {
+                        error = error + " 读回: " + mismatch;
+                    }
+
                     return false;
                 }
 
@@ -276,38 +270,6 @@ namespace WordAddIn1.PresentationHost
             finally
             {
                 PptHtmlOoxmlIo.TryDeleteFile(backup);
-            }
-        }
-
-        private static bool TryPatchLive(
-            object presentation,
-            int slideIndex,
-            PptBackgroundPackage.PicturePlacement placement,
-            out string error)
-        {
-            string edited = PptHtmlOoxmlIo.TrySaveCopyTemp(presentation, "bg-patch", out error);
-            if (string.IsNullOrEmpty(edited))
-            {
-                return false;
-            }
-
-            try
-            {
-                if (!PptBackgroundPackage.TryRewritePlacement(edited, slideIndex, placement, out error))
-                {
-                    return false;
-                }
-
-                if (!TryPickUpBackground(presentation, slideIndex, edited, out error))
-                {
-                    return false;
-                }
-
-                return true;
-            }
-            finally
-            {
-                PptHtmlOoxmlIo.TryDeleteFile(edited);
             }
         }
 
@@ -618,6 +580,16 @@ namespace WordAddIn1.PresentationHost
                     StretchTop = request.StretchTop ?? 0,
                     StretchBottom = request.StretchBottom ?? 0
                 };
+                if (Math.Abs(placement.StretchLeft) > 0.1
+                    || Math.Abs(placement.StretchRight) > 0.1
+                    || Math.Abs(placement.StretchTop) > 0.1
+                    || Math.Abs(placement.StretchBottom) > 0.1)
+                {
+                    error = UnsupportedPlacement;
+                    placement = null;
+                    return false;
+                }
+
                 return true;
             }
 

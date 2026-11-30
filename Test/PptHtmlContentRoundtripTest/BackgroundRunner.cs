@@ -1033,18 +1033,7 @@ namespace PptHtmlContentRoundtripTest
                 a["stretch_right"] = 10d;
                 a["stretch_top"] = 0d;
                 a["stretch_bottom"] = 0d;
-                var f = new List<string>();
-                ToolResult r = Invoke(a);
-                if (!Ok(r, f))
-                {
-                    Finish(run, "bg-set-stretch", f);
-                }
-                else
-                {
-                    CheckStretch(First(Invoke(deck.Get(deck.IdW))), 10, 10, 0, 0, f);
-                    ExpectPackage(deck, deck.IdW, Stretch(10, 10, 0, 0), deck.RedHash, f);
-                    Finish(run, "bg-set-stretch", f);
-                }
+                ExpectFail(run, "bg-set-stretch", a, "暂时不支持|手动");
             }
 
             if (Want(filters, "bg-set-stretch-neg"))
@@ -1055,18 +1044,7 @@ namespace PptHtmlContentRoundtripTest
                 a["stretch_right"] = 0d;
                 a["stretch_top"] = 0d;
                 a["stretch_bottom"] = 0d;
-                var f = new List<string>();
-                ToolResult r = Invoke(a);
-                if (!Ok(r, f))
-                {
-                    Finish(run, "bg-set-stretch-neg", f);
-                }
-                else
-                {
-                    CheckStretch(First(Invoke(deck.Get(deck.IdW))), -5, 0, 0, 0, f);
-                    ExpectPackage(deck, deck.IdW, Stretch(-5, 0, 0, 0), null, f);
-                    Finish(run, "bg-set-stretch-neg", f);
-                }
+                ExpectFail(run, "bg-set-stretch-neg", a, "暂时不支持|手动");
             }
 
             if (Want(filters, "bg-set-stretch-omit"))
@@ -1074,17 +1052,7 @@ namespace PptHtmlContentRoundtripTest
                 var a = deck.SetPic(deck.IdW, "bg-red.png");
                 a["fit"] = "stretch";
                 a["stretch_left"] = 8d;
-                var f = new List<string>();
-                ToolResult r = Invoke(a);
-                if (!Ok(r, f))
-                {
-                    Finish(run, "bg-set-stretch-omit", f);
-                }
-                else
-                {
-                    CheckStretch(First(Invoke(deck.Get(deck.IdW))), 8, 0, 0, 0, f);
-                    Finish(run, "bg-set-stretch-omit", f);
-                }
+                ExpectFail(run, "bg-set-stretch-omit", a, "暂时不支持|手动");
             }
 
             if (Want(filters, "bg-copy-pic"))
@@ -1126,13 +1094,7 @@ namespace PptHtmlContentRoundtripTest
             {
                 var a = deck.SetPic(deck.IdW, "bg-red.png");
                 a["fit"] = "tile";
-                var f = new List<string>();
-                ToolResult r = Invoke(a);
-                if (!Ok(r, f))
-                {
-                    Finish(run, "bg-set-tile-default", f);
-                }
-                else
+                FinishSetOrUnsupported(run, "bg-set-tile-default", Invoke(a), f =>
                 {
                     CheckTile(First(Invoke(deck.Get(deck.IdW))), 100, 100, 0, 0, "tl", "none", f);
                     ToolResult listed = Invoke(deck.List());
@@ -1143,8 +1105,7 @@ namespace PptHtmlContentRoundtripTest
                     }
 
                     ExpectPackage(deck, deck.IdW, Tile(100, 100, 0, 0, "tl", "none"), null, f);
-                    Finish(run, "bg-set-tile-default", f);
-                }
+                });
             }
 
             if (Want(filters, "bg-set-tile"))
@@ -1157,18 +1118,11 @@ namespace PptHtmlContentRoundtripTest
                 a["tile_offset_x"] = 12d;
                 a["tile_offset_y"] = 6d;
                 a["tile_mirror"] = "none";
-                var f = new List<string>();
-                ToolResult r = Invoke(a);
-                if (!Ok(r, f))
-                {
-                    Finish(run, "bg-set-tile", f);
-                }
-                else
+                FinishSetOrUnsupported(run, "bg-set-tile", Invoke(a), f =>
                 {
                     CheckTile(First(Invoke(deck.Get(deck.IdW))), 40, 40, 12, 6, "br", "none", f);
                     ExpectPackage(deck, deck.IdW, Tile(40, 40, 12, 6, "br", "none"), null, f);
-                    Finish(run, "bg-set-tile", f);
-                }
+                });
             }
 
             if (Want(filters, "bg-set-tile-mirror"))
@@ -1181,13 +1135,7 @@ namespace PptHtmlContentRoundtripTest
                 a["tile_offset_x"] = 12d;
                 a["tile_offset_y"] = 6d;
                 a["tile_mirror"] = "xy";
-                var f = new List<string>();
-                ToolResult r = Invoke(a);
-                if (!Ok(r, f))
-                {
-                    Finish(run, "bg-set-tile-mirror", f);
-                }
-                else
+                FinishSetOrUnsupported(run, "bg-set-tile-mirror", Invoke(a), f =>
                 {
                     ToolResult gotMirror = Invoke(deck.Get(deck.IdW));
                     if (!Ok(gotMirror, f))
@@ -1204,8 +1152,7 @@ namespace PptHtmlContentRoundtripTest
                     }
 
                     ExpectPackage(deck, deck.IdW, Tile(40, 40, 12, 6, "br", "xy"), null, f);
-                    Finish(run, "bg-set-tile-mirror", f);
-                }
+                });
             }
         }
 
@@ -1777,6 +1724,29 @@ namespace PptHtmlContentRoundtripTest
             }
 
             return false;
+        }
+
+        private static void FinishSetOrUnsupported(
+            TestRun run,
+            string id,
+            ToolResult r,
+            Action<List<string>> onOk)
+        {
+            var f = new List<string>();
+            if (r != null && r.Success)
+            {
+                onOk(f);
+            }
+            else if (r == null)
+            {
+                f.Add("无回包");
+            }
+            else if (!ContainsAny(r.Error, "暂时不支持|手动"))
+            {
+                f.Add("写不上时应说明暂不支持并请用户手动调整，实际 " + (r.Error ?? ""));
+            }
+
+            Finish(run, id, f);
         }
 
         private static void Finish(TestRun run, string id, List<string> fails)

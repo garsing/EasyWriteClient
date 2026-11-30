@@ -8,7 +8,7 @@ using WordAddIn1.PresentationHost;
 
 namespace WordAddIn1
 {
-    /// <summary>封存：McpTools 不再 Register。测跑器可直接 Register。贴回未通前不要上线。</summary>
+    /// <summary>封存：McpTools 不再 Register。测跑器可直接 Register。COM 写不上的摆放会失败，不要上线前再改口径。</summary>
     public static class F_PptBackgroundTool
     {
         private static readonly string[] StretchKeys =
@@ -326,7 +326,7 @@ namespace WordAddIn1
             }
 
             sb.AppendLine();
-            sb.AppendLine("说明：幻灯片背景挂靠 slide_id。list 不带图片。get 才导出这一页自己的背景原图。铺满的图片形状不是背景。只传 path 会变成拉伸贴边。纯色再写回是固定色。");
+            sb.AppendLine("说明：幻灯片背景挂靠 slide_id。list 不带图片。get 才导出这一页自己的背景原图。铺满的图片形状不是背景。只传 path 会变成拉伸贴边。纯色再写回是固定色。拉伸留白/溢出，以及当前宿主写不了的平铺镜像或缩放，会失败并请用户在设置背景格式里手动调，不要当作已经设好。");
             return sb.ToString();
         }
 
