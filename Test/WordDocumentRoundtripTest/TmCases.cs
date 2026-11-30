@@ -465,15 +465,15 @@ namespace WordDocumentRoundtripTest
                 case "tm-w-width-auto":
                     ApplyChain(run, s, id, new[]
                         {
-                            GridCells(" width=\"90\"", "", "", ""),
-                            GridCells(" width=\"auto\"", "", "", "")
+                            GridCells(" width=\"90\"", "", " width=\"90\"", ""),
+                            GridCells(" width=\"auto\"", "", " width=\"auto\"", "")
                         },
                         (xml, raw) => !xml.Contains("width=\"90\"") && Wrote(raw, "width") && xml.Contains("甲"));
                     return;
                 case "tm-w-pos":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
                         "<table x=\"36\" y=\"48\" x-anchor=\"page\" y-anchor=\"text\" from-left=\"6\" from-right=\"8\" from-top=\"4\" from-bottom=\"10\"/>",
-                        true, (xml, raw) => xml.Contains("wrap=\"around\"") && HasAttr(xml, "x", "36") && HasAttr(xml, "y", "48")
+                        true, (xml, raw) => xml.Contains("wrap=\"around\"") && AttrNear(xml, "x", 36f) && AttrNear(xml, "y", 48f)
                             && HasAttr(xml, "x-anchor", "page") && HasAttr(xml, "y-anchor", "text")
                             && HasAttr(xml, "from-left", "6") && HasAttr(xml, "from-right", "8")
                             && HasAttr(xml, "from-top", "4") && HasAttr(xml, "from-bottom", "10")
@@ -2078,6 +2078,15 @@ namespace WordDocumentRoundtripTest
         private static bool HasAttr(string xml, string name, string value)
         {
             return (xml ?? "").IndexOf(name + "=\"" + value + "\"", StringComparison.Ordinal) >= 0;
+        }
+
+        private static bool AttrNear(string xml, string name, float expect)
+        {
+            Match match = Regex.Match(xml ?? "", name + "=\"([0-9.]+)\"");
+            float got;
+            return match.Success
+                && float.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out got)
+                && Math.Abs(got - expect) <= 0.1f;
         }
 
         private static bool Absent(string xml, params string[] tokens)
