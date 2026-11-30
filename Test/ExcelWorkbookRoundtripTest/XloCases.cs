@@ -115,7 +115,9 @@ namespace ExcelWorkbookRoundtripTest
                 case "rgb":
                     return Rgb(session, id, sheet, spec);
                 case "theme":
-                    return Theme(session, id, sheet, spec);
+                    return session.Et
+                        ? EtFontTint(session, id, channel, sheet, spec)
+                        : Theme(session, id, sheet, spec);
                 case "indexed":
                     return Indexed(session, id, sheet, spec);
                 case "absent":
@@ -262,6 +264,26 @@ namespace ExcelWorkbookRoundtripTest
 
             string got = Str(Child(Child(format, spec.Group), spec.Key), "rgb");
             return HexEq(got, spec.Text) ? null : got;
+        }
+
+        private static string EtFontTint(XlSession session, string id, IOperationChannel channel, string sheet, Spec spec)
+        {
+            if (!session.SeedCell(channel, sheet, "A1", "甲"))
+            {
+                return "铺底失败";
+            }
+
+            ToolResult applied = session.ApplyFormat(id, sheet, "A1", spec.Format);
+            if (applied.Success
+                || !Has(applied.Error, "font.color.tint")
+                || !Has(applied.Error, "写不了")
+                || !Has(applied.Error, "已写入：（无）"))
+            {
+                return applied.Success ? "应失败" : applied.Error;
+            }
+
+            ToolResult read = session.Read(id, sheet, "A1");
+            return read.Success && Has(Str(read, "table"), "甲") ? null : (read.Error ?? "表被改了");
         }
 
         private static string Theme(XlSession session, string id, string sheet, Spec spec)

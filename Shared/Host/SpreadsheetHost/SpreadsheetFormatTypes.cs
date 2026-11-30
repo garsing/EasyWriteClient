@@ -219,6 +219,8 @@ namespace WordAddIn1.SpreadsheetHost
 
         public string FailedReason { get; private set; }
 
+        private bool UnwrittenIsEntirePlan { get; set; }
+
         public bool Success
         {
             get { return FailedKey == null; }
@@ -235,23 +237,36 @@ namespace WordAddIn1.SpreadsheetHost
             FailedReason = reason ?? "";
         }
 
+        public void FailUnwritten(string key, string reason)
+        {
+            Fail(key, reason);
+            UnwrittenIsEntirePlan = true;
+        }
+
         public string FormatError()
         {
             var pending = new List<string>();
-            bool seenFailed = false;
-            foreach (string key in Plan)
+            if (UnwrittenIsEntirePlan)
             {
-                if (!seenFailed)
+                pending.AddRange(Plan);
+            }
+            else
+            {
+                bool seenFailed = false;
+                foreach (string key in Plan)
                 {
-                    if (string.Equals(key, FailedKey, StringComparison.Ordinal))
+                    if (!seenFailed)
                     {
-                        seenFailed = true;
+                        if (string.Equals(key, FailedKey, StringComparison.Ordinal))
+                        {
+                            seenFailed = true;
+                        }
+
+                        continue;
                     }
 
-                    continue;
+                    pending.Add(key);
                 }
-
-                pending.Add(key);
             }
 
             var sb = new StringBuilder();

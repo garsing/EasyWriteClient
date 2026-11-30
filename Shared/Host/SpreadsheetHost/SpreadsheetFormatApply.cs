@@ -45,6 +45,12 @@ namespace WordAddIn1.SpreadsheetHost
                 return progress;
             }
 
+            if (EtFontTintUnsupported(patch))
+            {
+                progress.FailUnwritten("font.color.tint", SpreadsheetFormatCatalog.HostRejectMessage("font.color.tint"));
+                return progress;
+            }
+
             foreach (string key in plan)
             {
                 try
@@ -60,6 +66,12 @@ namespace WordAddIn1.SpreadsheetHost
             }
 
             return progress;
+        }
+
+        private static bool EtFontTintUnsupported(SpreadsheetFormatPatch patch)
+        {
+            SpreadsheetColorValue color = patch.FontColor;
+            return color != null && color.Tint.HasValue && Math.Abs(color.Tint.Value) > 1e-9;
         }
 
         private static void ApplyExcelKey(Excel.Range target, SpreadsheetFormatPatch patch, string key)
