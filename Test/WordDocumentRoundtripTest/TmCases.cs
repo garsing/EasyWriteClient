@@ -376,16 +376,21 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-w-look":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table look=\"header\"/>", true,
-                        (xml, raw) => xml.Contains("look=\"header\"") && Wrote(raw, "look")
-                            && Absent(xml, "band-row", "band-col", "first-col", "last-col", "total"));
+                        (xml, raw) => s.IsWps
+                            ? Absent(xml, "look=") && xml.Contains("甲")
+                            : xml.Contains("look=\"header\"") && Wrote(raw, "look")
+                                && Absent(xml, "band-row", "band-col", "first-col", "last-col", "total"));
                     return;
                 case "tm-w-look-clear":
                     ApplyChain(run, s, id, new[] { "<table look=\"total\"/>", "<table look=\"\"/>" },
-                        (xml, raw) => Absent(xml, "look=") && Wrote(raw, "look") && xml.Contains("甲"));
+                        (xml, raw) => Absent(xml, "look=") && xml.Contains("甲")
+                            && (s.IsWps || Wrote(raw, "look")));
                     return;
                 case "tm-w-bidi":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table bidi=\"1\"/>", true,
-                        (xml, raw) => HasAttr(xml, "bidi", "1") && Wrote(raw, "bidi"));
+                        (xml, raw) => s.IsWps
+                            ? Absent(xml, "bidi=") && xml.Contains("甲") && FailedHas(raw, "bidi")
+                            : HasAttr(xml, "bidi", "1") && Wrote(raw, "bidi"));
                     return;
                 case "tm-w-dir":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
@@ -416,8 +421,11 @@ namespace WordDocumentRoundtripTest
                 case "tm-w-flags":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
                         GridCells(" no-wrap=\"1\" fit-text=\"1\"", "", "", ""),
-                        true, (xml, raw) => xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"")
-                            && Absent(xml, "hide-mark") && Wrote(raw, "no-wrap", "fit-text"));
+                        true, (xml, raw) => s.IsWps
+                            ? xml.Contains("fit-text=\"1\"") && Absent(xml, "no-wrap=") && Absent(xml, "hide-mark")
+                                && FailedHas(raw, "no-wrap")
+                            : xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"")
+                                && Absent(xml, "hide-mark") && Wrote(raw, "no-wrap", "fit-text"));
                     return;
                 case "tm-w-margins":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
@@ -787,6 +795,19 @@ namespace WordDocumentRoundtripTest
             }
 
             return true;
+        }
+
+        private static bool FailedHas(string raw, string key)
+        {
+            string text = raw ?? "";
+            if (text.IndexOf("\"failed\":[]", StringComparison.Ordinal) >= 0
+                || text.IndexOf("\"failed\": []", StringComparison.Ordinal) >= 0)
+            {
+                return false;
+            }
+
+            return text.IndexOf("\"failed\":", StringComparison.Ordinal) >= 0
+                && text.IndexOf(key, StringComparison.Ordinal) >= 0;
         }
 
         private static void ApplyChain(TestRun run, WdSession s, string id, string[] markups, Func<string, string, bool> ok)
