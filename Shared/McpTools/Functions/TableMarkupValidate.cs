@@ -139,6 +139,16 @@ namespace WordAddIn1
                 }
             }
 
+            if (attrs.ContainsKey("x") && attrs.ContainsKey("x-spec"))
+            {
+                errors.Add(place + " x 与 x-spec 不能一起写。没有这种写法");
+            }
+
+            if (attrs.ContainsKey("y") && attrs.ContainsKey("y-spec"))
+            {
+                errors.Add(place + " y 与 y-spec 不能一起写。没有这种写法");
+            }
+
             if (positioned
                 && attrs.TryGetValue("wrap", out string wrap)
                 && string.Equals(wrap, "none", StringComparison.OrdinalIgnoreCase))

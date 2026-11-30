@@ -690,8 +690,15 @@ namespace WordAddIn1
             Copy(attrs, "y-anchor", TableMarkupCatalog.Attr(pPr, W, "vertAnchor"));
             Copy(attrs, "x-spec", TableMarkupCatalog.Attr(pPr, W, "tblpXSpec"));
             Copy(attrs, "y-spec", TableMarkupCatalog.Attr(pPr, W, "tblpYSpec"));
-            CopyTwips(attrs, "x", TableMarkupCatalog.Attr(pPr, W, "tblpX"));
-            CopyTwips(attrs, "y", TableMarkupCatalog.Attr(pPr, W, "tblpY"));
+            if (!attrs.ContainsKey("x-spec"))
+            {
+                CopyTwips(attrs, "x", TableMarkupCatalog.Attr(pPr, W, "tblpX"));
+            }
+
+            if (!attrs.ContainsKey("y-spec"))
+            {
+                CopyTwips(attrs, "y", TableMarkupCatalog.Attr(pPr, W, "tblpY"));
+            }
             CopyTwips(attrs, "from-left", TableMarkupCatalog.Attr(pPr, W, "leftFromText"), omitWrapFrom: true);
             CopyTwips(attrs, "from-right", TableMarkupCatalog.Attr(pPr, W, "rightFromText"), omitWrapFrom: true);
             CopyTwips(attrs, "from-top", TableMarkupCatalog.Attr(pPr, W, "topFromText"), omitWrapFrom: true);

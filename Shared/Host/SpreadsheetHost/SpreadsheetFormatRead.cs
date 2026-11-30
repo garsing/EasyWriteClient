@@ -39,23 +39,23 @@ namespace WordAddIn1.SpreadsheetHost
                     ReadBool(() => font.OutlineFont),
                     ReadBool(() => font.Shadow),
                     ReadColor(() => font.ThemeColor, () => font.TintAndShade, () => font.ColorIndex, () => font.Color));
-            }
-            catch (Exception)
-            {
-            }
+                }
+                catch (Exception)
+                {
+                }
 
-            try
-            {
+                try
+                {
                 Excel.Interior interior = cell.Interior;
                 AssignFill(
                     patch,
                     ReadInt(() => interior.Pattern),
                     ReadColor(() => interior.ThemeColor, () => interior.TintAndShade, () => interior.ColorIndex, () => interior.Color),
                     ReadColor(() => null, () => null, () => interior.PatternColorIndex, () => interior.PatternColor));
-            }
-            catch (Exception)
-            {
-            }
+                }
+                catch (Exception)
+                {
+                }
 
             AssignEdge(edge => patch.BorderTop = edge, ReadExcelEdge(cell, Excel.XlBordersIndex.xlEdgeTop));
             AssignEdge(edge => patch.BorderBottom = edge, ReadExcelEdge(cell, Excel.XlBordersIndex.xlEdgeBottom));
@@ -97,24 +97,24 @@ namespace WordAddIn1.SpreadsheetHost
             try
             {
                 AssignFormatCode(patch, Convert.ToString(cell.NumberFormat));
-            }
-            catch (Exception)
-            {
-            }
+                }
+                catch (Exception)
+                {
+                }
 
             try
             {
                 AssignProtection(patch, ReadBool(() => cell.Locked), ReadBool(() => cell.FormulaHidden));
-            }
-            catch (Exception)
-            {
-            }
+                    }
+                    catch (Exception)
+                    {
+                }
 
             try
-            {
+                {
                 string prefix = Convert.ToString(cell.PrefixCharacter);
                 if (prefix == "'")
-                {
+                    {
                     patch.QuotePrefix = "1";
                 }
             }
@@ -145,10 +145,10 @@ namespace WordAddIn1.SpreadsheetHost
                     ReadBool(() => cell.EntireRow.Hidden),
                     ReadInt(() => cell.EntireRow.OutlineLevel),
                     ReadBool(() => cell.EntireRow.ShowDetail));
-            }
-            catch (Exception)
-            {
-            }
+                }
+                catch (Exception)
+                {
+                }
 
             return patch;
         }
@@ -782,20 +782,20 @@ namespace WordAddIn1.SpreadsheetHost
                 }
 
                 return new SpreadsheetColorValue { Rgb = SpreadsheetFormatParse.BgrToHex(raw) };
-            }
-            catch (Exception)
-            {
+                }
+                catch (Exception)
+                {
                 return null;
-            }
-        }
+                }
+                }
 
         private static void Put(Dictionary<string, object> dict, string key, string value)
-        {
+                {
             if (value != null)
             {
                 dict[key] = value;
+                }
             }
-        }
 
         private static void PutColor(Dictionary<string, object> dict, string key, SpreadsheetColorValue color)
         {
@@ -815,7 +815,7 @@ namespace WordAddIn1.SpreadsheetHost
                 if (color.Tint.HasValue)
                 {
                     wire["tint"] = color.Tint.Value;
-                }
+            }
             }
             else if (color.Indexed.HasValue)
             {
@@ -936,10 +936,10 @@ namespace WordAddIn1.SpreadsheetHost
             try
             {
                 object raw = read();
-                if (raw == null || raw is DBNull)
-                {
+            if (raw == null || raw is DBNull)
+            {
                     return null;
-                }
+            }
 
                 return Convert.ToDouble(raw, CultureInfo.InvariantCulture);
             }
@@ -977,14 +977,14 @@ namespace WordAddIn1.SpreadsheetHost
 
                 int number = Convert.ToInt32(raw, CultureInfo.InvariantCulture);
                 if (number == 0)
-                {
-                    return false;
-                }
+            {
+                return false;
+            }
 
                 if (number == 1)
-                {
-                    return true;
-                }
+            {
+                return true;
+            }
 
                 return null;
             }

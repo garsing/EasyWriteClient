@@ -482,15 +482,15 @@ namespace WordDocumentRoundtripTest
                 case "tm-w-axis":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
                         "<table x=\"36\" x-spec=\"left\" y=\"48\" y-spec=\"inline\"/>",
-                        true, (xml, raw) => xml.Contains("wrap=\"around\"")
-                            && HasAttr(xml, "x", "36") && HasAttr(xml, "x-spec", "left")
-                            && HasAttr(xml, "y", "48") && HasAttr(xml, "y-spec", "inline")
-                            && Wrote(raw, "position", "ooxml"));
+                        false, (xml, raw) => xml.Contains("甲") && !HasAttr(xml, "x-spec", "left")
+                            && !HasAttr(xml, "y-spec", "inline")
+                            && raw.Contains("不能一起写") && raw.Contains("没有这种写法"));
                     return;
                 case "tm-w-space":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
                         "<table border-top=\"single 1 #000000 4\"/>",
-                        true, (xml, raw) => xml.Contains("border-top=\"single 1 #000000 4\"") && Wrote(raw, "border-top"));
+                        false, (xml, raw) => xml.Contains("甲") && !xml.Contains("border-top=\"single 1")
+                            && raw.Contains("无法解析"));
                     return;
                 case "tm-w-dash":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },

@@ -175,11 +175,6 @@ namespace WordAddIn1
                 text += " auto";
             }
 
-            if (int.TryParse(space, NumberStyles.Integer, CultureInfo.InvariantCulture, out int gap) && gap > 0)
-            {
-                text += " " + FormatPoints(gap);
-            }
-
             return text;
         }
 
@@ -233,9 +228,9 @@ namespace WordAddIn1
             }
 
             int spaceAt = valueAt + 2;
-            if (parts.Length > spaceAt && TryParsePoints(parts[spaceAt], out float gap))
+            if (parts.Length > spaceAt)
             {
-                space = (int)Math.Round(gap, MidpointRounding.AwayFromZero);
+                return false;
             }
 
             return true;

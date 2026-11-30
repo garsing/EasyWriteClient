@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
-using System.Xml.Linq;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace WordAddIn1
@@ -416,13 +414,11 @@ namespace WordAddIn1
             bool writeText,
             Action afterRows)
         {
-            var patch = new XmlPatch();
-            WriteTableAttrs(table, markup.Attrs, result, patch);
+            WriteTableAttrs(table, markup.Attrs, result);
             Step(result, "tblGrid", () => WriteGrid(table, markup));
             Step(result, "font", () => WriteFont(table, markup.Attrs));
             if (!writeText)
             {
-                ApplyXmlPatch(table, patch, result);
                 return;
             }
 
@@ -454,15 +450,13 @@ namespace WordAddIn1
                     int colIndex = c + 1;
                     int capturedCol = colIndex;
                     TableMarkupCell captured = cell;
-                    WriteCell(table, rowIndex, capturedCol, captured, result, patch);
+                    WriteCell(table, rowIndex, capturedCol, captured, result);
                     c += Math.Max(1, cell.ColSpan);
                 }
             }
-
-            ApplyXmlPatch(table, patch, result);
         }
 
-        private static void WriteTableAttrs(Word.Table table, Dictionary<string, string> attrs, TableMarkupWriteResult result, XmlPatch patch)
+        private static void WriteTableAttrs(Word.Table table, Dictionary<string, string> attrs, TableMarkupWriteResult result)
         {
             if (attrs.ContainsKey("width"))
             {
@@ -533,7 +527,7 @@ namespace WordAddIn1
 
             WriteLook(table, attrs, result);
             WriteBidi(table, attrs, result);
-            WritePosition(table, attrs, result, patch);
+            WritePosition(table, attrs, result);
 
             if (attrs.ContainsKey("overlap"))
             {
@@ -573,7 +567,7 @@ namespace WordAddIn1
             }
 
             WriteShading(result, attrs, table.Shading, "");
-            WriteBorders(table.Borders, attrs, tableLevel: true, 0, 0, result, patch);
+            WriteBorders(table.Borders, attrs, tableLevel: true, result);
             if (attrs.ContainsKey("caption"))
             {
                 Step(result, "caption", () => table.Title = attrs["caption"]);
@@ -672,7 +666,7 @@ namespace WordAddIn1
             }
         }
 
-        private static void WriteCell(Word.Table table, int row, int col, TableMarkupCell cell, TableMarkupWriteResult result, XmlPatch patch)
+        private static void WriteCell(Word.Table table, int row, int col, TableMarkupCell cell, TableMarkupWriteResult result)
         {
             string place = "第" + row.ToString(CultureInfo.InvariantCulture) + "行第" + col.ToString(CultureInfo.InvariantCulture) + "格 ";
             Word.Cell wordCell = table.Cell(row, col);
@@ -746,7 +740,7 @@ namespace WordAddIn1
                 Step(result, place + "fit-text", () => wordCell.FitText = cell.Attrs["fit-text"] == "1");
             }
 
-            WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false, row, col, result, patch, place);
+            WriteBorders(wordCell.Borders, cell.Attrs, tableLevel: false, result, place);
             if (cell.NestedIds.Count > 0)
             {
                 WriteHostTextKeepingNested(wordCell, cell);
@@ -920,22 +914,19 @@ namespace WordAddIn1
             Word.Borders borders,
             Dictionary<string, string> attrs,
             bool tableLevel,
-            int row,
-            int col,
             TableMarkupWriteResult result,
-            XmlPatch patch,
             string place = "")
         {
-            TryBorder(borders, attrs, "border-top", "top", Word.WdBorderType.wdBorderTop, tableLevel, row, col, result, patch, place);
-            TryBorder(borders, attrs, "border-left", "left", Word.WdBorderType.wdBorderLeft, tableLevel, row, col, result, patch, place);
-            TryBorder(borders, attrs, "border-bottom", "bottom", Word.WdBorderType.wdBorderBottom, tableLevel, row, col, result, patch, place);
-            TryBorder(borders, attrs, "border-right", "right", Word.WdBorderType.wdBorderRight, tableLevel, row, col, result, patch, place);
-            TryBorder(borders, attrs, "border-inside-h", "insideH", Word.WdBorderType.wdBorderHorizontal, tableLevel, row, col, result, patch, place);
-            TryBorder(borders, attrs, "border-inside-v", "insideV", Word.WdBorderType.wdBorderVertical, tableLevel, row, col, result, patch, place);
+            TryBorder(borders, attrs, "border-top", Word.WdBorderType.wdBorderTop, result, place);
+            TryBorder(borders, attrs, "border-left", Word.WdBorderType.wdBorderLeft, result, place);
+            TryBorder(borders, attrs, "border-bottom", Word.WdBorderType.wdBorderBottom, result, place);
+            TryBorder(borders, attrs, "border-right", Word.WdBorderType.wdBorderRight, result, place);
+            TryBorder(borders, attrs, "border-inside-h", Word.WdBorderType.wdBorderHorizontal, result, place);
+            TryBorder(borders, attrs, "border-inside-v", Word.WdBorderType.wdBorderVertical, result, place);
             if (!tableLevel)
             {
-                TryBorder(borders, attrs, "border-tl2br", "tl2br", Word.WdBorderType.wdBorderDiagonalDown, false, row, col, result, patch, place);
-                TryBorder(borders, attrs, "border-tr2bl", "tr2bl", Word.WdBorderType.wdBorderDiagonalUp, false, row, col, result, patch, place);
+                TryBorder(borders, attrs, "border-tl2br", Word.WdBorderType.wdBorderDiagonalDown, result, place);
+                TryBorder(borders, attrs, "border-tr2bl", Word.WdBorderType.wdBorderDiagonalUp, result, place);
             }
         }
 
@@ -943,13 +934,8 @@ namespace WordAddIn1
             Word.Borders borders,
             Dictionary<string, string> attrs,
             string key,
-            string edge,
             Word.WdBorderType type,
-            bool tableLevel,
-            int row,
-            int col,
             TableMarkupWriteResult result,
-            XmlPatch patch,
             string place)
         {
             if (!attrs.TryGetValue(key, out string text))
@@ -959,7 +945,7 @@ namespace WordAddIn1
 
             Step(result, place + key, () =>
             {
-                if (!TableMarkupCatalog.TryParseBorder(text, out string val, out int eighths, out string color, out int space))
+                if (!TableMarkupCatalog.TryParseBorder(text, out string val, out int eighths, out string color, out _))
                 {
                     throw new InvalidOperationException("边框无法解析: " + text);
                 }
@@ -989,18 +975,6 @@ namespace WordAddIn1
                 if (!string.IsNullOrEmpty(color))
                 {
                     border.Color = TableFormatExtractor.ConvertRgbHexToWdColor(color);
-                }
-
-                if (space > 0)
-                {
-                    patch.Gaps.Add(new BorderGap
-                    {
-                        Table = tableLevel,
-                        Row = row,
-                        Col = col,
-                        Edge = edge,
-                        Space = space
-                    });
                 }
             });
         }
@@ -1190,7 +1164,7 @@ namespace WordAddIn1
             });
         }
 
-        private static void WritePosition(Word.Table table, Dictionary<string, string> attrs, TableMarkupWriteResult result, XmlPatch patch)
+        private static void WritePosition(Word.Table table, Dictionary<string, string> attrs, TableMarkupWriteResult result)
         {
             if (!HasPosition(attrs))
             {
@@ -1218,15 +1192,7 @@ namespace WordAddIn1
                             : Word.WdRelativeVerticalPosition.wdRelativeVerticalPositionMargin;
                 }
 
-                bool dualX = attrs.ContainsKey("x") && attrs.ContainsKey("x-spec");
-                bool dualY = attrs.ContainsKey("y") && attrs.ContainsKey("y-spec");
-                if (dualX)
-                {
-                    patch.DualX = true;
-                    patch.X = attrs["x"];
-                    patch.XSpec = attrs["x-spec"];
-                }
-                else if (attrs.TryGetValue("x-spec", out string xSpec))
+                if (attrs.TryGetValue("x-spec", out string xSpec))
                 {
                     rows.HorizontalPosition = (float)MapXSpec(xSpec);
                 }
@@ -1235,13 +1201,7 @@ namespace WordAddIn1
                     rows.HorizontalPosition = xPt;
                 }
 
-                if (dualY)
-                {
-                    patch.DualY = true;
-                    patch.Y = attrs["y"];
-                    patch.YSpec = attrs["y-spec"];
-                }
-                else if (attrs.TryGetValue("y-spec", out string ySpec))
+                if (attrs.TryGetValue("y-spec", out string ySpec))
                 {
                     rows.VerticalPosition = (float)MapYSpec(ySpec);
                 }
@@ -1373,181 +1333,6 @@ namespace WordAddIn1
                     texture = Word.WdTextureIndex.wdTextureNone;
                     return false;
             }
-        }
-
-        private static void ApplyXmlPatch(Word.Table table, XmlPatch patch, TableMarkupWriteResult result)
-        {
-            if (patch == null || (!patch.DualX && !patch.DualY && patch.Gaps.Count == 0))
-            {
-                return;
-            }
-
-            Step(result, "ooxml", () =>
-            {
-                string raw = table.Range.WordOpenXML;
-                XDocument xml = XDocument.Parse(raw);
-                XNamespace w = TableMarkupCatalog.W;
-                XElement tbl = xml.Descendants(w + "tbl").FirstOrDefault();
-                if (tbl == null)
-                {
-                    throw new InvalidOperationException("无法找到表格元素");
-                }
-
-                if (patch.DualX || patch.DualY)
-                {
-                    XElement pr = tbl.Element(w + "tblPr") ?? tbl.AddFirstElement(w + "tblPr");
-                    XElement p = pr.Element(w + "tblpPr");
-                    if (p == null)
-                    {
-                        p = new XElement(w + "tblpPr");
-                        pr.Add(p);
-                    }
-
-                    if (patch.DualX)
-                    {
-                        SetTwips(p, w, "tblpX", patch.X);
-                        p.SetAttributeValue(w + "tblpXSpec", patch.XSpec);
-                    }
-
-                    if (patch.DualY)
-                    {
-                        SetTwips(p, w, "tblpY", patch.Y);
-                        p.SetAttributeValue(w + "tblpYSpec", patch.YSpec);
-                    }
-                }
-
-                foreach (BorderGap gap in patch.Gaps)
-                {
-                    XElement borders = gap.Table
-                        ? Ensure(tbl.Element(w + "tblPr") ?? tbl.AddFirstElement(w + "tblPr"), w, "tblBorders")
-                        : CellBorders(tbl, w, gap.Row, gap.Col);
-                    if (borders == null)
-                    {
-                        throw new InvalidOperationException("找不到边框 " + gap.Edge);
-                    }
-
-                    XElement edge = borders.Element(w + gap.Edge);
-                    if (edge == null)
-                    {
-                        edge = new XElement(w + gap.Edge);
-                        borders.Add(edge);
-                    }
-
-                    edge.SetAttributeValue(w + "space", gap.Space.ToString(CultureInfo.InvariantCulture));
-                }
-
-                table.Range.InsertXML(xml.ToString(SaveOptions.DisableFormatting));
-            });
-        }
-
-        private static XElement Ensure(XElement parent, XNamespace w, string name)
-        {
-            XElement child = parent.Element(w + name);
-            if (child == null)
-            {
-                child = new XElement(w + name);
-                parent.Add(child);
-            }
-
-            return child;
-        }
-
-        private static void SetTwips(XElement element, XNamespace w, string name, string pointsText)
-        {
-            if (!TableMarkupCatalog.TryParsePoints(pointsText, out float points))
-            {
-                return;
-            }
-
-            int twips = TableMarkupCatalog.PointsToTwips(points);
-            element.SetAttributeValue(w + name, twips.ToString(CultureInfo.InvariantCulture));
-        }
-
-        private static XElement CellBorders(XElement tbl, XNamespace w, int row, int col)
-        {
-            List<XElement> rows = tbl.Elements(w + "tr").ToList();
-            if (row < 1 || row > rows.Count)
-            {
-                return null;
-            }
-
-            XElement tr = rows[row - 1];
-            int at = GridBeforeOf(tr, w);
-            foreach (XElement tc in tr.Elements(w + "tc"))
-            {
-                XElement tcPr = tc.Element(w + "tcPr");
-                string merge = TableMarkupCatalog.Val(tcPr?.Element(w + "vMerge"), w);
-                bool cont = tcPr?.Element(w + "vMerge") != null
-                    && !string.Equals(merge, "restart", StringComparison.OrdinalIgnoreCase);
-                int span = 1;
-                string spanText = TableMarkupCatalog.Val(tcPr?.Element(w + "gridSpan"), w);
-                if (int.TryParse(spanText, out int parsed) && parsed > 0)
-                {
-                    span = parsed;
-                }
-
-                if (cont)
-                {
-                    at += span;
-                    continue;
-                }
-
-                if (col >= at + 1 && col < at + 1 + span)
-                {
-                    XElement pr = tcPr ?? tc.AddFirstElement(w + "tcPr");
-                    return Ensure(pr, w, "tcBorders");
-                }
-
-                at += span;
-            }
-
-            return null;
-        }
-
-        private static int GridBeforeOf(XElement tr, XNamespace w)
-        {
-            string val = TableMarkupCatalog.Val(tr.Element(w + "trPr")?.Element(w + "gridBefore"), w);
-            return int.TryParse(val, out int n) ? n : 0;
-        }
-    }
-
-    internal sealed class XmlPatch
-    {
-        public bool DualX { get; set; }
-
-        public bool DualY { get; set; }
-
-        public string X { get; set; }
-
-        public string XSpec { get; set; }
-
-        public string Y { get; set; }
-
-        public string YSpec { get; set; }
-
-        public List<BorderGap> Gaps { get; } = new List<BorderGap>();
-    }
-
-    internal sealed class BorderGap
-    {
-        public bool Table { get; set; }
-
-        public int Row { get; set; }
-
-        public int Col { get; set; }
-
-        public string Edge { get; set; }
-
-        public int Space { get; set; }
-    }
-
-    internal static class TableXml
-    {
-        public static XElement AddFirstElement(this XElement parent, XName name)
-        {
-            var child = new XElement(name);
-            parent.AddFirst(child);
-            return child;
         }
     }
 }
