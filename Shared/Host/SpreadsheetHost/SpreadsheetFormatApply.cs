@@ -425,7 +425,7 @@ namespace WordAddIn1.SpreadsheetHost
                 case "col.outlineLevel":
                     if (patch.ColumnCollapsed == null)
                     {
-                        SetEt(EtCom.GetProperty(target, "EntireColumn"), "OutlineLevel", patch.ColumnOutlineLevel.Value);
+                        SetEtColumnOutline(EtCom.GetProperty(target, "EntireColumn"), patch.ColumnOutlineLevel.Value);
                     }
 
                     return;
@@ -579,6 +579,32 @@ namespace WordAddIn1.SpreadsheetHost
             Excel.Range band = columns ? target.EntireColumn : target.EntireRow;
             band.Group();
             band.ShowDetail = !collapsed;
+        }
+
+        private static void SetEtColumnOutline(object column, int targetLevel)
+        {
+            int current = Convert.ToInt32(EtCom.GetProperty(column, "OutlineLevel"));
+            while (current < targetLevel)
+            {
+                InvokeEt(column, "Group");
+                current++;
+            }
+
+            while (current > targetLevel)
+            {
+                InvokeEt(column, "Ungroup");
+                current--;
+            }
+        }
+
+        private static void InvokeEt(object target, string name)
+        {
+            target.GetType().InvokeMember(
+                name,
+                System.Reflection.BindingFlags.InvokeMethod | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public,
+                null,
+                target,
+                null);
         }
 
         private static void SetEtCollapsed(object target, bool columns, bool collapsed)
