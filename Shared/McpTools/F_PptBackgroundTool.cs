@@ -8,7 +8,7 @@ using WordAddIn1.PresentationHost;
 
 namespace WordAddIn1
 {
-    /// <summary>封存：McpTools 不再 Register。测跑器可直接 Register。COM 写不上的摆放会失败，不要上线前再改口径。</summary>
+    /// <summary>幻灯片背景。COM 写不上的摆放会失败并请用户手动调。</summary>
     public static class F_PptBackgroundTool
     {
         private static readonly string[] StretchKeys =

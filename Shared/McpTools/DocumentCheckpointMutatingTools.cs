@@ -41,6 +41,7 @@ namespace WordAddIn1
             "F_manage_ppt_lib",
             "F_ppt_transition",
             "F_ppt_animation",
+            "F_ppt_background",
             "F_write_excel_range",
             "F_apply_excel_format",
             "F_apply_excel_conditional_format",
@@ -108,6 +109,23 @@ namespace WordAddIn1
 
                 action = action.Trim().ToLowerInvariant();
                 return action == "add" || action == "update" || action == "clear";
+            }
+
+            if (string.Equals(toolName, "F_ppt_background", StringComparison.Ordinal))
+            {
+                string action = null;
+                if (parameters != null && parameters.TryGetValue("action", out object raw) && raw != null)
+                {
+                    action = Convert.ToString(raw);
+                }
+
+                if (string.IsNullOrWhiteSpace(action))
+                {
+                    return false;
+                }
+
+                action = action.Trim().ToLowerInvariant();
+                return action == "set" || action == "clear";
             }
 
             return true;
@@ -198,6 +216,8 @@ namespace WordAddIn1
                     return F_PptTransitionTool.TryGetContractParseFailure(args, out failure);
                 case "F_ppt_animation":
                     return F_PptAnimationTool.TryGetContractParseFailure(args, out failure);
+                case "F_ppt_background":
+                    return F_PptBackgroundTool.TryGetContractParseFailure(args, out failure);
                 case "F_write_excel_range":
                     return F_WriteExcelRangeTool.TryGetContractParseFailure(args, out failure);
                 case "F_apply_excel_format":
