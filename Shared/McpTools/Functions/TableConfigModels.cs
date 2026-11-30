@@ -39,6 +39,8 @@ namespace WordAddIn1
         public bool Success { get; set; }
         public string Error { get; set; }
         public List<string> Warnings { get; set; } = new List<string>();
+        public List<string> Applied { get; set; } = new List<string>();
+        public List<string> Failed { get; set; } = new List<string>();
         /// <summary>来自 Range.Cells 锚点，兼容纵向合并表。</summary>
         public int? RowCount { get; set; }
         public int? ColumnCount { get; set; }

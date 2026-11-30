@@ -335,11 +335,6 @@ namespace WordAddIn1
 
             string align = TableMarkupCatalog.Val(trPr.Element(W + "jc"), W);
             TableMarkupCatalog.SetIf(attrs, "align", MapAlign(align), "left");
-            ReadWidth(attrs, "cell-spacing", trPr.Element(W + "tblCellSpacing"), wpsDefaults);
-            ReadCount(attrs, "grid-before", trPr.Element(W + "gridBefore"));
-            ReadCount(attrs, "grid-after", trPr.Element(W + "gridAfter"));
-            ReadWidth(attrs, "width-before", trPr.Element(W + "wBefore"), wpsDefaults);
-            ReadWidth(attrs, "width-after", trPr.Element(W + "wAfter"), wpsDefaults);
         }
 
         private static void ReadCellProperties(
@@ -368,11 +363,6 @@ namespace WordAddIn1
             if (tcPr.Element(W + "tcFitText") != null)
             {
                 attrs["fit-text"] = "1";
-            }
-
-            if (tcPr.Element(W + "hideMark") != null)
-            {
-                attrs["hide-mark"] = "1";
             }
 
             ReadBorders(attrs, tcPr.Element(W + "tcBorders"), CellBorders, omitDefaultGrid: false, rightToLeft);
@@ -735,15 +725,6 @@ namespace WordAddIn1
             }
 
             attrs[key] = formatted;
-        }
-
-        private static void ReadCount(Dictionary<string, string> attrs, string key, XElement element)
-        {
-            string val = TableMarkupCatalog.Val(element, W);
-            if (!string.IsNullOrEmpty(val) && val != "0")
-            {
-                attrs[key] = val;
-            }
         }
 
         private static int GridBefore(XElement trPr)

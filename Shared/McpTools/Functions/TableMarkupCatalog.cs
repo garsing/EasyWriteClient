@@ -26,9 +26,30 @@ namespace WordAddIn1
             return (int)Math.Round(points * 20f, MidpointRounding.AwayFromZero);
         }
 
+        private static readonly int[] LineWidthEighths = { 2, 4, 6, 8, 12, 18, 24, 36, 48 };
+
         public static int PointsToEighths(float points)
         {
             return (int)Math.Round(points * 8f, MidpointRounding.AwayFromZero);
+        }
+
+        public static int NearestLineEighths(int eighths, out bool exact)
+        {
+            int used = LineWidthEighths[0];
+            int best = Math.Abs(eighths - used);
+            for (int i = 1; i < LineWidthEighths.Length; i++)
+            {
+                int candidate = LineWidthEighths[i];
+                int delta = Math.Abs(eighths - candidate);
+                if (delta < best)
+                {
+                    used = candidate;
+                    best = delta;
+                }
+            }
+
+            exact = best == 0;
+            return used;
         }
 
         public static float EighthsToPoints(int eighths)

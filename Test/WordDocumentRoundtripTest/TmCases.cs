@@ -270,7 +270,7 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTblRows("<w:jc w:val=\"right\"/>"), xml => xml.Contains("<tr align=\"right\"") && !HasAttr(xml, "align", "center"));
                     return;
                 case "tm-row-spacing":
-                    Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"), xml => xml.Contains("cell-spacing=\"2\""));
+                    Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"), xml => !xml.Contains("cell-spacing="));
                     return;
                 case "tm-cell-width":
                     Read(run, s, id, GridTblCellPr("<w:tcW w:w=\"1800\" w:type=\"dxa\"/>"), xml => xml.Contains("width=\"90\""));
@@ -314,7 +314,7 @@ namespace WordDocumentRoundtripTest
                 case "tm-cell-flags":
                     Read(run, s, id, GridTblCellPr("<w:noWrap/><w:tcFitText w:val=\"1\"/><w:hideMark/>"),
                         xml => xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"")
-                            && (s.IsWps || xml.Contains("hide-mark=\"1\"")));
+                            && !xml.Contains("hide-mark"));
                     return;
                 case "tm-cell-borders":
                     Read(run, s, id, GridTblCellPr("<w:tcBorders>" + Edge("top", "double", "4", "000000") + Edge("tl2br", "single", "4", "FF0000") + Edge("tr2bl", "single", "4", "FF0000") + Edge("start", "nil", "0") + Edge("end", "single", "8", "000000") + Edge("insideH", "nil", "0") + "</w:tcBorders>"),

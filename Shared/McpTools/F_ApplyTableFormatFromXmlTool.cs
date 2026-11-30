@@ -60,6 +60,16 @@ namespace WordAddIn1
 
                     await Task.CompletedTask;
                     string message = "表格已按 <table> 稿套回";
+                    if (applyResult.Applied != null && applyResult.Applied.Count > 0)
+                    {
+                        message += "。成功：" + string.Join("、", applyResult.Applied);
+                    }
+
+                    if (applyResult.Failed != null && applyResult.Failed.Count > 0)
+                    {
+                        message += "。失败：" + string.Join("、", applyResult.Failed);
+                    }
+
                     if (applyResult.Warnings != null && applyResult.Warnings.Count > 0)
                     {
                         message += "，但存在以下警告: " + string.Join("; ", applyResult.Warnings);
@@ -75,6 +85,8 @@ namespace WordAddIn1
                             rows = applyResult.RowCount,
                             columns = applyResult.ColumnCount,
                             warnings = applyResult.Warnings,
+                            applied = applyResult.Applied,
+                            failed = applyResult.Failed,
                             message = message,
                         },
                     };

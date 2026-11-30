@@ -173,6 +173,7 @@ namespace WordAddIn1
                     string message = InsertTargetLocatorHelper.AppendDocumentStartMessage(
                         "表格创建成功",
                         locateSpec);
+                    message = created.AppendOutcome(message);
                     if (warnings.Count > 0)
                     {
                         message += $"，但存在以下警告: {string.Join("; ", warnings)}";
@@ -198,6 +199,8 @@ namespace WordAddIn1
                             rows = parsed.Table.Rows.Count,
                             columns = parsed.Table.ColumnCount,
                             xml_file = filename,
+                            applied = created.Applied,
+                            failed = created.Failed,
                             message = message
                         }
                     };

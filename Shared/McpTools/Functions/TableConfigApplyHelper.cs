@@ -71,6 +71,9 @@ namespace WordAddIn1
                 result.Warnings.AddRange(written.Warnings);
             }
 
+            result.Applied.AddRange(written.Applied);
+            result.Failed.AddRange(written.Failed);
+
             result.Success = written.Success;
             result.Error = written.Error;
             result.RowCount = parsed.Table.Rows.Count;
