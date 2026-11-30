@@ -654,14 +654,10 @@ namespace WordAddIn1
 
             if (attrs.ContainsKey("align"))
             {
+                bool wps = WpsChartExtract.IsWpsDocument(table.Range.Document);
                 Step(result, place + "align", () =>
                 {
-                    string align = attrs["align"];
-                    row.Alignment = align == "center"
-                        ? Word.WdRowAlignment.wdAlignRowCenter
-                        : align == "right"
-                            ? Word.WdRowAlignment.wdAlignRowRight
-                            : Word.WdRowAlignment.wdAlignRowLeft;
+                    row.Alignment = MapRowAlignment(attrs["align"], wps);
                 });
             }
         }
@@ -1248,6 +1244,36 @@ namespace WordAddIn1
                 case "inline": return Word.WdTablePosition.wdTableTop;
                 default: return Word.WdTablePosition.wdTableTop;
             }
+        }
+
+        private static Word.WdRowAlignment MapRowAlignment(string align, bool wpsRow)
+        {
+            if (wpsRow)
+            {
+                if (align == "center")
+                {
+                    return (Word.WdRowAlignment)2;
+                }
+
+                if (align == "right")
+                {
+                    return (Word.WdRowAlignment)3;
+                }
+
+                return Word.WdRowAlignment.wdAlignRowLeft;
+            }
+
+            if (align == "center")
+            {
+                return Word.WdRowAlignment.wdAlignRowCenter;
+            }
+
+            if (align == "right")
+            {
+                return Word.WdRowAlignment.wdAlignRowRight;
+            }
+
+            return Word.WdRowAlignment.wdAlignRowLeft;
         }
 
         private static Word.WdTextOrientation MapTextDirection(string value)
