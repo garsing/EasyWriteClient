@@ -19,11 +19,13 @@ namespace WordDocumentRoundtripTest
     /// </summary>
     internal static class TmCases
     {
-        public const int Target = 81;
+        public const int Target = 105;
 
         public const int DumpTarget = 14;
 
         private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+        private const string Grid2 = "<tblGrid><gridCol width=\"80\"/><gridCol width=\"80\"/></tblGrid>";
 
         private static readonly string[] Ids =
         {
@@ -39,7 +41,12 @@ namespace WordDocumentRoundtripTest
             "tm-nested-around",
             "tm-apply-font", "tm-apply-omit", "tm-apply-text", "tm-apply-clear", "tm-apply-rows", "tm-apply-merge", "tm-apply-warn", "tm-apply-share", "tm-apply-span", "tm-apply-theme",
             "tm-create-sample", "tm-create-nest",
-            "tm-apply-nest-font", "tm-apply-nest-host", "tm-apply-nest-around", "tm-apply-nest-miss", "tm-apply-nest-badid", "tm-apply-nest-full"
+            "tm-apply-nest-font", "tm-apply-nest-host", "tm-apply-nest-around", "tm-apply-nest-miss", "tm-apply-nest-badid", "tm-apply-nest-full",
+            "tm-w-look", "tm-w-look-clear", "tm-w-bidi", "tm-w-dir", "tm-w-dir-v", "tm-w-dir-lr",
+            "tm-w-flags", "tm-w-margins", "tm-w-diag", "tm-w-inside", "tm-w-fill", "tm-w-cell-fill",
+            "tm-w-row-align", "tm-w-width-pct", "tm-w-width-auto", "tm-w-pos", "tm-w-axis",
+            "tm-w-space", "tm-w-dash", "tm-w-dash-small", "tm-w-snap",
+            "tm-w-bad-line", "tm-w-bad-key", "tm-w-wrap-none"
         };
 
         public static int Count(string filter)
@@ -59,6 +66,12 @@ namespace WordDocumentRoundtripTest
         public static void Run(TestRun run, string host, string filter)
         {
             var s = new WdSession(host);
+            if (Ids.Length != Target)
+            {
+                run.CaseFail("tm-count", "Ids " + Ids.Length + " 与 Target " + Target + " 不一致");
+                return;
+            }
+
             if (string.Equals(filter, "tm-dump-defaults", StringComparison.OrdinalIgnoreCase))
             {
                 DumpAllInjected(run, s);
@@ -358,8 +371,159 @@ namespace WordDocumentRoundtripTest
                     ApplyFailUntouched(run, s, id, "<table><tr><td colspan=\"2\">并</td></tr><tr><td>丙</td><td>丁</td></tr></table>");
                     return;
                 case "tm-apply-warn":
-                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table align=\"center\" border-top=\"not-a-border\"/>", true,
-                        (xml, raw) => xml.Contains("align=\"center\"") && raw.IndexOf("border", StringComparison.OrdinalIgnoreCase) >= 0);
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table align=\"center\" border-top=\"not-a-border\"/>", false,
+                        (xml, raw) => xml.Contains("甲") && !xml.Contains("align=\"center\"") && raw.Contains("无法解析"));
+                    return;
+                case "tm-w-look":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table look=\"header\"/>", true,
+                        (xml, raw) => xml.Contains("look=\"header\"") && Wrote(raw, "look")
+                            && Absent(xml, "band-row", "band-col", "first-col", "last-col", "total"));
+                    return;
+                case "tm-w-look-clear":
+                    ApplyChain(run, s, id, new[] { "<table look=\"total\"/>", "<table look=\"\"/>" },
+                        (xml, raw) => Absent(xml, "look=") && Wrote(raw, "look") && xml.Contains("甲"));
+                    return;
+                case "tm-w-bidi":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" }, "<table bidi=\"1\"/>", true,
+                        (xml, raw) => HasAttr(xml, "bidi", "1") && Wrote(raw, "bidi"));
+                    return;
+                case "tm-w-dir":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" text-direction=\"tbRl\"", " text-direction=\"btLr\"", " text-direction=\"lrTbV\"", " text-direction=\"btLrV\""),
+                        true, (xml, raw) => xml.Contains("text-direction=\"tbRl\"") && xml.Contains("text-direction=\"btLr\"")
+                            && xml.Contains("text-direction=\"lrTbV\"") && xml.Contains("text-direction=\"btLrV\"")
+                            && Wrote(raw, "text-direction"));
+                    return;
+                case "tm-w-dir-v":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" text-direction=\"tbRlV\"", "", "", ""),
+                        true, (xml, raw) => xml.Contains("text-direction=\"tbRlV\"") && Wrote(raw, "text-direction"));
+                    return;
+                case "tm-w-dir-lr":
+                    ApplyChain(run, s, id, new[]
+                        {
+                            GridCells(" text-direction=\"tbRl\"", "", "", ""),
+                            GridCells(" text-direction=\"lrTb\"", "", "", "")
+                        },
+                        (xml, raw) => Absent(xml, "text-direction") && Wrote(raw, "text-direction") && xml.Contains("甲"));
+                    return;
+                case "tm-w-flags":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" no-wrap=\"1\" fit-text=\"1\"", "", "", ""),
+                        true, (xml, raw) => xml.Contains("no-wrap=\"1\"") && xml.Contains("fit-text=\"1\"")
+                            && Absent(xml, "hide-mark") && Wrote(raw, "no-wrap", "fit-text"));
+                    return;
+                case "tm-w-margins":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" margin-top=\"1\" margin-right=\"2\" margin-bottom=\"3\" margin-left=\"4\"", "", "", ""),
+                        true, (xml, raw) => xml.Contains("margin-top=\"1\"") && xml.Contains("margin-right=\"2\"")
+                            && xml.Contains("margin-bottom=\"3\"") && xml.Contains("margin-left=\"4\"")
+                            && Wrote(raw, "margin-top"));
+                    return;
+                case "tm-w-diag":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" border-tl2br=\"single 0.5 #FF0000\" border-tr2bl=\"single 0.5 #0000FF\" border-inside-h=\"dotted 0.5 #000000\" border-inside-v=\"dotted 0.5 #000000\"", "", "", ""),
+                        true, (xml, raw) => xml.Contains("border-tl2br=\"single 0.5 #FF0000\"")
+                            && xml.Contains("border-tr2bl=\"single 0.5 #0000FF\"")
+                            && xml.Contains("border-inside-h=\"dotted 0.5")
+                            && xml.Contains("border-inside-v=\"dotted 0.5")
+                            && Wrote(raw, "border-tl2br", "border-inside-h"));
+                    return;
+                case "tm-w-inside":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table border-inside-h=\"dotted 0.75 #0000FF\" border-inside-v=\"dashed 0.75 #0000FF\"/>",
+                        true, (xml, raw) => xml.Contains("border-inside-h=\"dotted 0.75 #0000FF\"")
+                            && xml.Contains("border-inside-v=\"dashed 0.75 #0000FF\"")
+                            && Wrote(raw, "border-inside-h", "border-inside-v"));
+                    return;
+                case "tm-w-fill":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table fill-style=\"pct50\" fill-color=\"#00FF00\"/>",
+                        true, (xml, raw) => HasAttr(xml, "fill-style", "pct50") && HasAttr(xml, "fill-color", "#00FF00")
+                            && Wrote(raw, "fill-style", "fill-color"));
+                    return;
+                case "tm-w-cell-fill":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" fill-style=\"horzStripe\" fill-color=\"#0000FF\"", "", "", ""),
+                        true, (xml, raw) => xml.Contains("fill-style=\"horzStripe\"") && xml.Contains("fill-color=\"#0000FF\"")
+                            && !xml.Contains("<table fill-style=") && Wrote(raw, "fill-style"));
+                    return;
+                case "tm-w-row-align":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table>" + Grid2 + "<tr align=\"right\"><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>",
+                        true, (xml, raw) => xml.Contains("<tr align=\"right\"") && !HasAttr(xml, "align", "center") && Wrote(raw, "align"));
+                    return;
+                case "tm-w-width-pct":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" width=\"50%\"", "", "", ""),
+                        true, (xml, raw) => xml.Contains("width=\"50%\"") && Wrote(raw, "width"));
+                    return;
+                case "tm-w-width-auto":
+                    ApplyChain(run, s, id, new[]
+                        {
+                            GridCells(" width=\"90\"", "", "", ""),
+                            GridCells(" width=\"auto\"", "", "", "")
+                        },
+                        (xml, raw) => !xml.Contains("width=\"90\"") && Wrote(raw, "width") && xml.Contains("甲"));
+                    return;
+                case "tm-w-pos":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table x=\"36\" y=\"48\" x-anchor=\"page\" y-anchor=\"text\" from-left=\"6\" from-right=\"8\" from-top=\"4\" from-bottom=\"10\"/>",
+                        true, (xml, raw) => xml.Contains("wrap=\"around\"") && HasAttr(xml, "x", "36") && HasAttr(xml, "y", "48")
+                            && HasAttr(xml, "x-anchor", "page") && HasAttr(xml, "y-anchor", "text")
+                            && HasAttr(xml, "from-left", "6") && HasAttr(xml, "from-right", "8")
+                            && HasAttr(xml, "from-top", "4") && HasAttr(xml, "from-bottom", "10")
+                            && Wrote(raw, "position"));
+                    return;
+                case "tm-w-axis":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table x=\"36\" x-spec=\"left\" y=\"48\" y-spec=\"inline\"/>",
+                        true, (xml, raw) => xml.Contains("wrap=\"around\"")
+                            && HasAttr(xml, "x", "36") && HasAttr(xml, "x-spec", "left")
+                            && HasAttr(xml, "y", "48") && HasAttr(xml, "y-spec", "inline")
+                            && Wrote(raw, "position", "ooxml"));
+                    return;
+                case "tm-w-space":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table border-top=\"single 1 #000000 4\"/>",
+                        true, (xml, raw) => xml.Contains("border-top=\"single 1 #000000 4\"") && Wrote(raw, "border-top"));
+                    return;
+                case "tm-w-dash":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table border-top=\"dashed 0.75 #000000\"/>",
+                        true, (xml, raw) => xml.Contains("border-top=\"dashed 0.75") && !xml.Contains("dashSmallGap") && Wrote(raw, "border-top"));
+                    return;
+                case "tm-w-dash-small":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table border-top=\"dashSmallGap 0.75 #000000\"/>",
+                        true, (xml, raw) => xml.Contains("border-top=\"dashSmallGap 0.75") && Wrote(raw, "border-top"));
+                    return;
+                case "tm-w-snap":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table border-top=\"single 1.2 #000000\"/>",
+                        true, (xml, raw) => xml.Contains("border-top=\"single 1 #000000\"") && !xml.Contains("1.2")
+                            && raw.Contains("1.2") && raw.Contains("最接近") && Wrote(raw, "border-top"));
+                    return;
+                case "tm-w-bad-line":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table align=\"center\" border-top=\"apples 1 #000000\"/>",
+                        false, (xml, raw) => xml.Contains("甲") && !xml.Contains("align=\"center\"")
+                            && raw.Contains("apples") && raw.Contains("不合法"));
+                    return;
+                case "tm-w-bad-key":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table>" + Grid2
+                            + "<tr grid-before=\"1\" grid-after=\"1\" width-before=\"20\" width-after=\"20\" cell-spacing=\"2\">"
+                            + "<td hide-mark=\"1\">甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>",
+                        false, (xml, raw) => xml.Contains("甲") && xml.Contains("丁") && Absent(xml, "hide-mark", "grid-before")
+                            && raw.Contains("grid-before") && raw.Contains("grid-after")
+                            && raw.Contains("width-before") && raw.Contains("width-after")
+                            && raw.Contains("cell-spacing") && raw.Contains("hide-mark") && raw.Contains("不支持"));
+                    return;
+                case "tm-w-wrap-none":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        "<table wrap=\"none\" x=\"36\"/>",
+                        false, (xml, raw) => xml.Contains("甲") && !HasAttr(xml, "x", "36") && raw.Contains("环绕"));
                     return;
                 case "tm-apply-share":
                     Share(run, s, id);
@@ -592,6 +756,65 @@ namespace WordDocumentRoundtripTest
                 + "<w:color w:val=\"" + color + "\"/>"
                 + "</w:rPr></w:tblStylePr></w:style></w:styles>";
             ReadDoc(run, s, id, GridTbl("<w:tblStyle w:val=\"EwFont\"/>"), styles, ok);
+        }
+
+        private static string GridCells(string a, string b, string c, string d)
+        {
+            return "<table>" + Grid2
+                + "<tr><td" + a + ">甲</td><td" + b + ">乙</td></tr>"
+                + "<tr><td" + c + ">丙</td><td" + d + ">丁</td></tr></table>";
+        }
+
+        private static bool Wrote(string raw, params string[] keys)
+        {
+            string text = raw ?? "";
+            if (text.IndexOf("\"failed\":[]", StringComparison.Ordinal) < 0
+                && text.IndexOf("\"failed\": []", StringComparison.Ordinal) < 0)
+            {
+                return false;
+            }
+
+            foreach (string key in keys)
+            {
+                if ((raw ?? "").IndexOf(key, StringComparison.Ordinal) < 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void ApplyChain(TestRun run, WdSession s, string id, string[] markups, Func<string, string, bool> ok)
+        {
+            string path, channel, tableId, err;
+            if (!OpenGrid(s, new[] { "甲", "乙", "丙", "丁" }, out path, out channel, out tableId, out err))
+            {
+                run.CaseFail(id, err);
+                return;
+            }
+
+            try
+            {
+                ToolResult last = null;
+                foreach (string markup in markups)
+                {
+                    last = s.ApplyTableFormatFromXml(ApplyArgs(channel, tableId, markup));
+                    if (last == null || !last.Success)
+                    {
+                        run.CaseFail(id, last == null ? "没有结果" : (last.Error ?? "套回失败"));
+                        return;
+                    }
+                }
+
+                string xml = Extract(s, channel, tableId);
+                string raw = JsonConvert.SerializeObject(last.Data ?? last.Error);
+                run.CaseOkFail(id, ok(xml ?? "", raw ?? ""), (last.Error ?? "") + " " + Trim(xml));
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
         }
 
         private static void ApplyThen(TestRun run, WdSession s, string id, string[] cells, string markup, bool expectOk, Func<string, string, bool> ok)
