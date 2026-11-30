@@ -283,7 +283,11 @@ namespace WordDocumentRoundtripTest
                     Read(run, s, id, GridTblRows("<w:jc w:val=\"right\"/>"), xml => xml.Contains("<tr align=\"right\"") && !HasAttr(xml, "align", "center"));
                     return;
                 case "tm-row-spacing":
-                    Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"), xml => !xml.Contains("cell-spacing="));
+                    Read(run, s, id, GridTblRows("<w:tblCellSpacing w:w=\"40\" w:type=\"dxa\"/>"),
+                        xml => HasAttr(xml, "cell-spacing", "2") && xml.Contains("甲") && xml.Contains("乙")
+                            && (s.IsWps
+                                ? HasAttr(xml, "layout", "autofit") && !xml.Contains("丙") && !xml.Contains("丁")
+                                : AttrNear(xml, "indent", 4.5f) && xml.Contains("丙") && xml.Contains("丁")));
                     return;
                 case "tm-cell-width":
                     Read(run, s, id, GridTblCellPr("<w:tcW w:w=\"1800\" w:type=\"dxa\"/>"), xml => xml.Contains("width=\"90\""));
