@@ -45,9 +45,9 @@ namespace WordAddIn1.SpreadsheetHost
                 return progress;
             }
 
-            if (EtFontTintUnsupported(patch))
+            if (TryEtUnsupportedFont(patch, out string failKey, out string failReason))
             {
-                progress.FailUnwritten("font.color.tint", SpreadsheetFormatCatalog.HostRejectMessage("font.color.tint"));
+                progress.FailUnwritten(failKey, failReason);
                 return progress;
             }
 
@@ -66,6 +66,40 @@ namespace WordAddIn1.SpreadsheetHost
             }
 
             return progress;
+        }
+
+        private static bool TryEtUnsupportedFont(SpreadsheetFormatPatch patch, out string key, out string reason)
+        {
+            var lines = new List<string>();
+            key = null;
+            if (EtFontTintUnsupported(patch))
+            {
+                key = "font.color.tint";
+                lines.Add(SpreadsheetFormatCatalog.HostRejectMessage(key));
+            }
+
+            if (patch.Outline != null)
+            {
+                if (key == null)
+                {
+                    key = "font.outline";
+                }
+
+                lines.Add(SpreadsheetFormatCatalog.HostRejectMessage("font.outline"));
+            }
+
+            if (patch.Shadow != null)
+            {
+                if (key == null)
+                {
+                    key = "font.shadow";
+                }
+
+                lines.Add(SpreadsheetFormatCatalog.HostRejectMessage("font.shadow"));
+            }
+
+            reason = lines.Count == 0 ? null : string.Join("；", lines.ToArray());
+            return lines.Count > 0;
         }
 
         private static bool EtFontTintUnsupported(SpreadsheetFormatPatch patch)

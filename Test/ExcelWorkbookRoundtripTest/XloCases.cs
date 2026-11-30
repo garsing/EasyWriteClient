@@ -105,6 +105,11 @@ namespace ExcelWorkbookRoundtripTest
                 case "reject":
                     return Reject(session, id, channel, sheet, spec);
                 case "flag":
+                    if (session.Et && (spec.Applied == "font.outline" || spec.Applied == "font.shadow"))
+                    {
+                        return EtHostGap(session, id, channel, sheet, spec.Format, spec.Applied);
+                    }
+
                     return Flag(session, id, sheet, spec);
                 case "contains":
                     return ContainsText(session, id, sheet, spec);
@@ -268,14 +273,19 @@ namespace ExcelWorkbookRoundtripTest
 
         private static string EtFontTint(XlSession session, string id, IOperationChannel channel, string sheet, Spec spec)
         {
+            return EtHostGap(session, id, channel, sheet, spec.Format, "font.color.tint");
+        }
+
+        private static string EtHostGap(XlSession session, string id, IOperationChannel channel, string sheet, Dictionary<string, object> format, string token)
+        {
             if (!session.SeedCell(channel, sheet, "A1", "甲"))
             {
                 return "铺底失败";
             }
 
-            ToolResult applied = session.ApplyFormat(id, sheet, "A1", spec.Format);
+            ToolResult applied = session.ApplyFormat(id, sheet, "A1", format);
             if (applied.Success
-                || !Has(applied.Error, "font.color.tint")
+                || !Has(applied.Error, token)
                 || !Has(applied.Error, "写不了")
                 || !Has(applied.Error, "已写入：（无）"))
             {
