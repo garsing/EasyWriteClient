@@ -428,12 +428,10 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-w-diag":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
-                        GridCells(" border-tl2br=\"single 0.5 #FF0000\" border-tr2bl=\"single 0.5 #0000FF\" border-inside-h=\"dotted 0.5 #000000\" border-inside-v=\"dotted 0.5 #000000\"", "", "", ""),
+                        GridCells(" border-tl2br=\"single 0.5 #FF0000\" border-tr2bl=\"single 0.5 #0000FF\"", "", "", ""),
                         true, (xml, raw) => xml.Contains("border-tl2br=\"single 0.5 #FF0000\"")
                             && xml.Contains("border-tr2bl=\"single 0.5 #0000FF\"")
-                            && xml.Contains("border-inside-h=\"dotted 0.5")
-                            && xml.Contains("border-inside-v=\"dotted 0.5")
-                            && Wrote(raw, "border-tl2br", "border-inside-h"));
+                            && Wrote(raw, "border-tl2br", "border-tr2bl"));
                     return;
                 case "tm-w-inside":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
