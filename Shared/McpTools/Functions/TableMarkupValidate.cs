@@ -15,7 +15,7 @@ namespace WordAddIn1
         private static readonly HashSet<string> LineStyleSet = Split(LineStyles);
         private static readonly HashSet<string> FillStyleSet = Split(FillStyles);
         private static readonly HashSet<string> LookTokens = Split("header、total、first-col、last-col、band-row、band-col");
-        private static readonly HashSet<string> Directions = Split("lrTb、tbRl、btLr、lrTbV、tbRlV、btLrV");
+        private static readonly HashSet<string> Directions = Split("lrTb、tbRl、btLr、lrTbV、tbRlV");
         private static readonly string[] PositionKeys =
         {
             "x", "y", "x-spec", "y-spec", "x-anchor", "y-anchor",
@@ -112,7 +112,7 @@ namespace WordAddIn1
 
             if (attrs.TryGetValue("text-direction", out string direction) && !Directions.Contains(direction))
             {
-                errors.Add(place + " text-direction 的值 " + direction + " 不合法。合法值：lrTb、tbRl、btLr、lrTbV、tbRlV、btLrV");
+                errors.Add(place + " text-direction 的值 " + direction + " 不合法。合法值：lrTb、tbRl、btLr、lrTbV、tbRlV");
             }
 
             if (attrs.TryGetValue("fill-style", out string fillStyle) && !IsFillStyle(fillStyle))

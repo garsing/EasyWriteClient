@@ -1294,12 +1294,12 @@ namespace WordAddIn1
         {
             switch (value)
             {
-                case "tbRl": return Word.WdTextOrientation.wdTextOrientationVerticalFarEast;
+                case "lrTb": return Word.WdTextOrientation.wdTextOrientationHorizontal;
+                case "tbRl": return Word.WdTextOrientation.wdTextOrientationDownward;
                 case "btLr": return Word.WdTextOrientation.wdTextOrientationUpward;
                 case "lrTbV": return Word.WdTextOrientation.wdTextOrientationHorizontalRotatedFarEast;
-                case "tbRlV": return Word.WdTextOrientation.wdTextOrientationVertical;
-                case "btLrV": return Word.WdTextOrientation.wdTextOrientationDownward;
-                default: return Word.WdTextOrientation.wdTextOrientationHorizontal;
+                case "tbRlV": return Word.WdTextOrientation.wdTextOrientationVerticalFarEast;
+                default: throw new InvalidOperationException("text-direction 的值 " + value + " 不合法");
             }
         }
 

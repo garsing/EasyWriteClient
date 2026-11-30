@@ -19,7 +19,7 @@ namespace WordDocumentRoundtripTest
     /// </summary>
     internal static class TmCases
     {
-        public const int Target = 105;
+        public const int Target = 106;
 
         public const int DumpTarget = 14;
 
@@ -42,7 +42,7 @@ namespace WordDocumentRoundtripTest
             "tm-apply-font", "tm-apply-omit", "tm-apply-text", "tm-apply-clear", "tm-apply-rows", "tm-apply-merge", "tm-apply-warn", "tm-apply-share", "tm-apply-span", "tm-apply-theme",
             "tm-create-sample", "tm-create-nest",
             "tm-apply-nest-font", "tm-apply-nest-host", "tm-apply-nest-around", "tm-apply-nest-miss", "tm-apply-nest-badid", "tm-apply-nest-full",
-            "tm-w-look", "tm-w-look-clear", "tm-w-bidi", "tm-w-dir", "tm-w-dir-v", "tm-w-dir-lr",
+            "tm-w-look", "tm-w-look-clear", "tm-w-bidi", "tm-w-dir", "tm-w-dir-v", "tm-w-dir-lr", "tm-w-dir-btlrv",
             "tm-w-flags", "tm-w-margins", "tm-w-diag", "tm-w-inside", "tm-w-fill", "tm-w-cell-fill",
             "tm-w-row-align", "tm-w-width-pct", "tm-w-width-auto", "tm-w-pos", "tm-w-axis",
             "tm-w-space", "tm-w-dash", "tm-w-dash-small", "tm-w-snap",
@@ -389,9 +389,9 @@ namespace WordDocumentRoundtripTest
                     return;
                 case "tm-w-dir":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
-                        GridCells(" text-direction=\"tbRl\"", " text-direction=\"btLr\"", " text-direction=\"lrTbV\"", " text-direction=\"btLrV\""),
+                        GridCells(" text-direction=\"tbRl\"", " text-direction=\"btLr\"", " text-direction=\"lrTbV\"", ""),
                         true, (xml, raw) => xml.Contains("text-direction=\"tbRl\"") && xml.Contains("text-direction=\"btLr\"")
-                            && xml.Contains("text-direction=\"lrTbV\"") && xml.Contains("text-direction=\"btLrV\"")
+                            && xml.Contains("text-direction=\"lrTbV\"") && !xml.Contains("text-direction=\"btLrV\"")
                             && Wrote(raw, "text-direction"));
                     return;
                 case "tm-w-dir-v":
@@ -406,6 +406,12 @@ namespace WordDocumentRoundtripTest
                             GridCells(" text-direction=\"lrTb\"", "", "", "")
                         },
                         (xml, raw) => Absent(xml, "text-direction") && Wrote(raw, "text-direction") && xml.Contains("甲"));
+                    return;
+                case "tm-w-dir-btlrv":
+                    ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
+                        GridCells(" text-direction=\"btLrV\"", "", "", ""),
+                        false, (xml, raw) => xml.Contains("甲") && Absent(xml, "text-direction")
+                            && raw.Contains("btLrV") && raw.Contains("不合法"));
                     return;
                 case "tm-w-flags":
                     ApplyThen(run, s, id, new[] { "甲", "乙", "丙", "丁" },
