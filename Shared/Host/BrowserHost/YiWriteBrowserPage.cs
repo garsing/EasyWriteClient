@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -23,6 +24,8 @@ namespace WordAddIn1.BrowserHost
         private BrowserScriptDialogSession _pendingScriptDialog;
         private readonly object _scriptDialogGate = new object();
         private TaskCompletionSource<bool> _scriptDialogSignal;
+        private Image _favicon;
+        private byte[] _faviconPng;
 
         public YiWriteBrowserPage(string tabUuid)
         {
@@ -77,6 +80,16 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        public Image Favicon
+        {
+            get { return _favicon; }
+        }
+
+        public byte[] FaviconPng
+        {
+            get { return _faviconPng; }
+        }
+
         public string AddressBarText
         {
             get
@@ -125,6 +138,10 @@ namespace WordAddIn1.BrowserHost
         }
 
         public event EventHandler TitleOrUrlChanged;
+
+        public event EventHandler VisitRecorded;
+
+        public event EventHandler FaviconChanged;
 
         public event EventHandler CloseRequested;
 
@@ -194,6 +211,8 @@ namespace WordAddIn1.BrowserHost
             core.SourceChanged += OnSourceChanged;
             core.DocumentTitleChanged += OnDocumentTitleChanged;
             core.HistoryChanged += OnHistoryChanged;
+            core.NavigationCompleted += OnNavigationCompleted;
+            core.FaviconChanged += OnFaviconChanged;
             core.NewWindowRequested += OnNewWindowRequested;
             core.WindowCloseRequested += OnWindowCloseRequested;
 
@@ -373,6 +392,8 @@ namespace WordAddIn1.BrowserHost
                     core.SourceChanged -= OnSourceChanged;
                     core.DocumentTitleChanged -= OnDocumentTitleChanged;
                     core.HistoryChanged -= OnHistoryChanged;
+                    core.NavigationCompleted -= OnNavigationCompleted;
+                    core.FaviconChanged -= OnFaviconChanged;
                     core.NewWindowRequested -= OnNewWindowRequested;
                     core.WindowCloseRequested -= OnWindowCloseRequested;
                     if (_downloadStartingHandler != null)
@@ -393,6 +414,20 @@ namespace WordAddIn1.BrowserHost
             }
             catch
             {
+            }
+
+            Image favicon = _favicon;
+            _favicon = null;
+            _faviconPng = null;
+            if (favicon != null)
+            {
+                try
+                {
+                    favicon.Dispose();
+                }
+                catch
+                {
+                }
             }
 
             try
@@ -438,7 +473,107 @@ namespace WordAddIn1.BrowserHost
 
         private void OnSourceChanged(object sender, CoreWebView2SourceChangedEventArgs e)
         {
+            ClearFavicon();
             RefreshUrlAndTitle();
+        }
+
+        private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            RefreshUrlAndTitle();
+            if (_disposed || e == null || !e.IsSuccess)
+            {
+                return;
+            }
+
+            if (!YiWriteBrowserLibrary.IsHttp(CurrentUrl))
+            {
+                return;
+            }
+
+            EventHandler recorded = VisitRecorded;
+            if (recorded != null)
+            {
+                recorded(this, EventArgs.Empty);
+            }
+        }
+
+        private async void OnFaviconChanged(object sender, object e)
+        {
+            CoreWebView2 core = Core;
+            if (_disposed || core == null)
+            {
+                return;
+            }
+
+            try
+            {
+                using (Stream stream = await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png).ConfigureAwait(true))
+                {
+                    if (_disposed || stream == null)
+                    {
+                        return;
+                    }
+
+                    byte[] bytes;
+                    using (var ms = new MemoryStream())
+                    {
+                        stream.CopyTo(ms);
+                        bytes = ms.ToArray();
+                    }
+
+                    if (_disposed || bytes == null || bytes.Length == 0)
+                    {
+                        return;
+                    }
+
+                    Bitmap image;
+                    using (var copy = new MemoryStream(bytes, false))
+                    using (Image raw = Image.FromStream(copy))
+                    {
+                        image = new Bitmap(raw);
+                    }
+
+                    if (_disposed)
+                    {
+                        image.Dispose();
+                        return;
+                    }
+
+                    Image previous = _favicon;
+                    _favicon = image;
+                    _faviconPng = bytes.Length <= 64 * 1024 ? bytes : null;
+                    if (previous != null)
+                    {
+                        previous.Dispose();
+                    }
+                }
+
+                EventHandler favicon = FaviconChanged;
+                if (favicon != null)
+                {
+                    favicon(this, EventArgs.Empty);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void ClearFavicon()
+        {
+            Image previous = _favicon;
+            _favicon = null;
+            _faviconPng = null;
+            if (previous != null)
+            {
+                try
+                {
+                    previous.Dispose();
+                }
+                catch
+                {
+                }
+            }
         }
 
         private void OnHistoryChanged(object sender, object e)

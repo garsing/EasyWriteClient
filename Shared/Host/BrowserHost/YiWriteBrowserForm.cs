@@ -40,6 +40,9 @@ namespace WordAddIn1.BrowserHost
         private readonly YiWriteBrowserTabStrip _tabStrip;
         private readonly YiWriteBrowserAddressBar _addressBar;
         private readonly TextBox _addressBox;
+        private readonly YiWriteBrowserHomePanel _home;
+        private readonly YiWriteBrowserSuggestPopup _suggest;
+        private readonly YiWriteBrowserBookmarkController _bookmarks;
         private readonly float _dpiScale;
         private readonly int _resizeBorder;
         private readonly int _cornerRadius;
@@ -53,6 +56,8 @@ namespace WordAddIn1.BrowserHost
         private bool _agentVisible;
         private bool _addressDirty;
         private bool _syncingAddress;
+        private YiWriteBrowserLibrary _library;
+        private string _libraryFolder;
         private bool _customMaximized;
         private Rectangle _normalBounds;
         private bool _hasNormalBounds;
@@ -93,9 +98,13 @@ namespace WordAddIn1.BrowserHost
             _addressBox = _addressBar.Input;
             _addressBox.KeyDown += OnAddressKeyDown;
             _addressBox.TextChanged += OnAddressTextChanged;
+            _addressBox.GotFocus += (s, e) => RefreshSuggest();
             _addressBar.BackRequested += (s, e) => GoBackFront();
             _addressBar.ForwardRequested += (s, e) => GoForwardFront();
             _addressBar.ReloadRequested += (s, e) => ReloadFront();
+            _addressBar.StarRequested += (s, e) => ShowStarBubble();
+            _addressBar.BookmarksRequested += (s, e) => _bookmarks.ToggleMenu(_addressBar.BookmarksScreenBounds);
+            _addressBar.SetStarState(false, false);
             KeyPreview = true;
             KeyDown += OnBrowserKeyDown;
 
@@ -104,10 +113,32 @@ namespace WordAddIn1.BrowserHost
                 Dock = DockStyle.Fill,
                 BackColor = Color.White
             };
+            _home = new YiWriteBrowserHomePanel(_dpiScale);
+            _home.Dock = DockStyle.Fill;
+            _home.Visible = false;
+            _home.OpenRequested += (s, url) => BeginOpen(url, false);
+            _client.Controls.Add(_home);
+            _suggest = new YiWriteBrowserSuggestPopup(_dpiScale);
+            _suggest.OpenRequested += (s, url) =>
+            {
+                _suggest.HidePopup();
+                BeginOpen(url, false);
+            };
+            _suggest.DeleteRequested += (s, e) => DeleteSuggestedVisit();
+            _bookmarks = new YiWriteBrowserBookmarkController(this, _dpiScale, () => _library);
 
             Controls.Add(_client);
+            Controls.Add(_bookmarks.Sidebar);
+            Controls.Add(_bookmarks.UndoBar);
             Controls.Add(_addressBar);
             Controls.Add(_tabStrip);
+            Deactivate += (s, e) =>
+            {
+                _suggest.HidePopup();
+                _bookmarks.CloseMenu();
+            };
+            Move += (s, e) => _suggest.HidePopup();
+            Resize += (s, e) => _suggest.HidePopup();
 
             FormClosing += OnFormClosing;
             Activated += OnActivated;
@@ -213,6 +244,7 @@ namespace WordAddIn1.BrowserHost
                     "YiWriteBrowserWebView2");
             }
             Directory.CreateDirectory(userData);
+            BindLibrary(userData);
 
             try
             {
@@ -267,6 +299,8 @@ namespace WordAddIn1.BrowserHost
 
             _addressDirty = false;
             SyncAddressBar();
+            SyncHome();
+            SyncStar();
             UpdateWindowTitle();
             RebuildTabStrip();
             YiWriteBrowserHost.NotifyTabActivated(page.TabUuid);
@@ -534,6 +568,11 @@ namespace WordAddIn1.BrowserHost
         public void ApplyVisibility(bool visible)
         {
             _agentVisible = visible;
+            if (!visible)
+            {
+                _suggest.HidePopup();
+            }
+
             if (visible)
             {
                 RestoreOnScreen();
@@ -680,6 +719,8 @@ namespace WordAddIn1.BrowserHost
             _client.Controls.Add(page.WebView);
             await page.EnsureCoreAsync(_env).ConfigureAwait(true);
             page.TitleOrUrlChanged += OnPageTitleOrUrlChanged;
+            page.VisitRecorded += OnPageVisitRecorded;
+            page.FaviconChanged += OnPageFaviconChanged;
             page.CloseRequested += OnPageCloseRequested;
             page.NewWindowRequested += OnPageNewWindowRequested;
             page.DownloadStarting += OnDownloadStarting;
@@ -836,13 +877,82 @@ namespace WordAddIn1.BrowserHost
                 SyncAddressBar();
             }
 
+            if (_library != null && YiWriteBrowserLibrary.IsHttp(page.CurrentUrl))
+            {
+                _library.UpdateMeta(page.CurrentUrl, page.CurrentTitle, page.FaviconPng);
+            }
+
             UpdateWindowTitle();
             UpdateTabChip(page);
+            SyncHome();
+            SyncStar();
             YiWriteBrowserHost.NotifyTabPageChanged(page.TabUuid, page.CurrentUrl, page.DisplayTitle);
+        }
+
+        private void OnPageVisitRecorded(object sender, EventArgs e)
+        {
+            var page = sender as YiWriteBrowserPage;
+            if (page == null || _library == null || _closing)
+            {
+                return;
+            }
+
+            _library.CommitVisit(page.CurrentUrl, page.CurrentTitle, page.FaviconPng);
+        }
+
+        private void OnPageFaviconChanged(object sender, EventArgs e)
+        {
+            var page = sender as YiWriteBrowserPage;
+            if (page == null || _closing)
+            {
+                return;
+            }
+
+            if (_library != null)
+            {
+                _library.UpdateMeta(page.CurrentUrl, page.CurrentTitle, page.FaviconPng);
+            }
+
+            UpdateTabChip(page);
         }
 
         private void OnAddressKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.KeyCode == Keys.Down)
+            {
+                _suggest.MoveSelection(1);
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+
+            if (e.KeyCode == Keys.Up)
+            {
+                _suggest.MoveSelection(-1);
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+
+            if (e.KeyCode == Keys.Escape)
+            {
+                _suggest.HidePopup();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+
+            if (e.KeyCode == Keys.Delete && e.Shift)
+            {
+                if (_suggest.DeleteSelection())
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                }
+
+                return;
+            }
+
             if (e.KeyCode != Keys.Enter)
             {
                 return;
@@ -850,15 +960,27 @@ namespace WordAddIn1.BrowserHost
 
             e.SuppressKeyPress = true;
             e.Handled = true;
+            if (_suggest.HasSelection)
+            {
+                string url = _suggest.SelectedUrl;
+                _suggest.HidePopup();
+                BeginOpen(url, false);
+                return;
+            }
+
+            _suggest.HidePopup();
             _ = SubmitAddressAsync();
         }
 
         private void OnAddressTextChanged(object sender, EventArgs e)
         {
-            if (!_syncingAddress)
+            if (_syncingAddress)
             {
-                _addressDirty = true;
+                return;
             }
+
+            _addressDirty = true;
+            RefreshSuggest();
         }
 
         private async Task SubmitAddressAsync()
@@ -992,7 +1114,233 @@ namespace WordAddIn1.BrowserHost
                 GoForwardFront();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
+                return;
             }
+
+            if (e.Control && e.KeyCode == Keys.D)
+            {
+                ShowStarBubble();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            }
+        }
+
+        internal void BeginOpen(string url, bool newTab)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => BeginOpen(url, newTab)));
+                return;
+            }
+
+            _ = OpenInFrontAsync(url, newTab);
+        }
+
+        internal void BeginOpenAll(IList<string> urls)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => BeginOpenAll(urls)));
+                return;
+            }
+
+            _ = OpenAllAsync(urls);
+        }
+
+        internal Rectangle StarAnchor()
+        {
+            return _addressBar.StarScreenBounds;
+        }
+
+        private async Task OpenInFrontAsync(string url, bool newTab)
+        {
+            if (_closing || IsDisposed || string.IsNullOrWhiteSpace(url))
+            {
+                return;
+            }
+
+            _suggest.HidePopup();
+            _bookmarks.CloseMenu();
+            try
+            {
+                await EnsureCoreAsync().ConfigureAwait(true);
+                if (newTab)
+                {
+                    if (_pages.Count >= MaxTabCount)
+                    {
+                        MessageBox.Show(this, "标签已满", "易写浏览器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+
+                    YiWriteBrowserPage page = await AddTabCoreAsync(Guid.NewGuid().ToString("N"), true)
+                        .ConfigureAwait(true);
+                    ActivateTab(page.TabUuid);
+                }
+
+                if (_front == null)
+                {
+                    return;
+                }
+
+                _addressDirty = false;
+                SetAddressText(url);
+                await _front.NavigateAsync(url).ConfigureAwait(true);
+                YiWriteBrowserHost.NotifyTabNavigated(_front.TabUuid, _front.CurrentUrl, _front.DisplayTitle);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    MessageBox.Show(this, "打开失败: " + ex.Message, "易写浏览器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private async Task OpenAllAsync(IList<string> urls)
+        {
+            if (_closing || IsDisposed || urls == null)
+            {
+                return;
+            }
+
+            YiWriteBrowserPage last = null;
+            try
+            {
+                await EnsureCoreAsync().ConfigureAwait(true);
+                for (int i = 0; i < urls.Count; i++)
+                {
+                    if (_pages.Count >= MaxTabCount)
+                    {
+                        MessageBox.Show(this, "标签已满", "易写浏览器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        break;
+                    }
+
+                    string url = urls[i];
+                    if (!YiWriteBrowserLibrary.IsHttp(url))
+                    {
+                        continue;
+                    }
+
+                    YiWriteBrowserPage page = await AddTabCoreAsync(Guid.NewGuid().ToString("N"), true)
+                        .ConfigureAwait(true);
+                    await page.NavigateAsync(url).ConfigureAwait(true);
+                    last = page;
+                }
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    MessageBox.Show(this, "打开失败: " + ex.Message, "易写浏览器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                catch
+                {
+                }
+            }
+
+            if (last != null)
+            {
+                ActivateTab(last.TabUuid);
+            }
+        }
+
+        private void ShowStarBubble()
+        {
+            if (_front == null || _library == null || !YiWriteBrowserLibrary.IsHttp(_front.CurrentUrl))
+            {
+                return;
+            }
+
+            _bookmarks.ShowStar(_front.CurrentUrl, _front.CurrentTitle, _front.FaviconPng, _addressBar.StarScreenBounds);
+        }
+
+        private void BindLibrary(string folder)
+        {
+            if (_library != null && string.Equals(_libraryFolder, folder, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (_library != null)
+            {
+                _library.Changed -= OnLibraryChanged;
+            }
+
+            _libraryFolder = folder;
+            _library = new YiWriteBrowserLibrary(folder);
+            _library.Changed += OnLibraryChanged;
+            OnLibraryChanged(null, EventArgs.Empty);
+        }
+
+        private void OnLibraryChanged(object sender, EventArgs e)
+        {
+            if (_closing || IsDisposed)
+            {
+                return;
+            }
+
+            _bookmarks.OnLibraryChanged();
+            SyncHome();
+            SyncStar();
+            if (_suggest.Visible)
+            {
+                RefreshSuggest();
+            }
+        }
+
+        private void SyncHome()
+        {
+            bool blank = _front == null || string.IsNullOrEmpty(_front.AddressBarText);
+            _home.Visible = blank;
+            if (!blank)
+            {
+                return;
+            }
+
+            _home.SetEntries(_library != null ? _library.RecentBySite(24) : null);
+            _home.BringToFront();
+        }
+
+        private void SyncStar()
+        {
+            bool http = _front != null && YiWriteBrowserLibrary.IsHttp(_front.CurrentUrl);
+            bool filled = http && _library != null && _library.IsBookmarked(_front.CurrentUrl);
+            _addressBar.SetStarState(http, filled);
+        }
+
+        private bool SuggestAllowed()
+        {
+            return _agentVisible
+                && !_syncingAddress
+                && !_closing
+                && !IsDisposed
+                && Left > -1000
+                && _addressBox.Focused;
+        }
+
+        private void RefreshSuggest()
+        {
+            if (!SuggestAllowed() || _library == null)
+            {
+                _suggest.HidePopup();
+                return;
+            }
+
+            _suggest.ShowItems(this, _addressBar.OmniboxScreenBounds, _library.Match(_addressBox.Text, 12));
+        }
+
+        private void DeleteSuggestedVisit()
+        {
+            if (_library == null || string.IsNullOrEmpty(_suggest.SelectedUrl))
+            {
+                return;
+            }
+
+            _library.DeleteVisit(_suggest.SelectedUrl);
+            RefreshSuggest();
         }
 
         private void SetAddressText(string text)
@@ -1597,6 +1945,14 @@ namespace WordAddIn1.BrowserHost
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             _closing = true;
+            try
+            {
+                _suggest.HidePopup();
+                _bookmarks.CloseMenu();
+            }
+            catch
+            {
+            }
             var uuids = new List<string>(_pages.Count);
             for (int i = 0; i < _pages.Count; i++)
             {

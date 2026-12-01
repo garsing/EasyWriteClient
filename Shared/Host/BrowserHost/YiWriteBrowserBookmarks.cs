@@ -1,0 +1,1349 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Windows.Forms;
+
+namespace WordAddIn1.BrowserHost
+{
+    internal sealed class YiWriteBrowserBookmarkController
+    {
+        private readonly YiWriteBrowserForm _form;
+        private readonly float _dpi;
+        private readonly Func<YiWriteBrowserLibrary> _library;
+        private readonly YiWriteBookmarkSidebar _sidebar;
+        private readonly Panel _undoBar;
+        private readonly Timer _undoTimer;
+        private readonly ContextMenuStrip _context;
+        private List<YiWriteBrowserBookmarkNode> _undoSnap;
+        private int _mute;
+        private string _contextNodeId;
+        private string _contextParentId;
+        private YiWriteStarBubble _bubble;
+        private YiWriteBookmarkMenu _menu;
+
+        public YiWriteBrowserBookmarkController(YiWriteBrowserForm form, float dpi, Func<YiWriteBrowserLibrary> library)
+        {
+            _form = form;
+            _dpi = dpi <= 0 ? 1f : dpi;
+            _library = library;
+            _sidebar = new YiWriteBookmarkSidebar(this, _dpi);
+            _undoBar = BuildUndoBar();
+            _undoTimer = new Timer { Interval = 6000 };
+            _undoTimer.Tick += (s, e) => ClearUndo();
+            _context = new ContextMenuStrip { Font = YiWriteBrowserGlyph.UiFont(9f) };
+            _context.Opening += (s, e) => FillContext();
+        }
+
+        public Control Sidebar
+        {
+            get { return _sidebar; }
+        }
+
+        public Control UndoBar
+        {
+            get { return _undoBar; }
+        }
+
+        public YiWriteBrowserLibrary Library
+        {
+            get { return _library != null ? _library() : null; }
+        }
+
+        public void OnLibraryChanged()
+        {
+            _sidebar.Reload(Library);
+            if (_menu != null && _menu.Visible)
+            {
+                _menu.Reload();
+            }
+
+            if (_mute == 0)
+            {
+                ClearUndo();
+            }
+        }
+
+        public void CloseMenu()
+        {
+            if (_menu != null)
+            {
+                _menu.CloseFromRoot();
+            }
+        }
+
+        public void ToggleMenu(Rectangle anchor)
+        {
+            if (_menu != null && _menu.Visible)
+            {
+                CloseMenu();
+                return;
+            }
+
+            _menu = YiWriteBookmarkMenu.ShowRoot(this, _form, anchor, _dpi);
+        }
+
+        public void ShowSidebar()
+        {
+            CloseMenu();
+            _sidebar.Visible = true;
+            _sidebar.Reload(Library);
+        }
+
+        public void ShowStar(string url, string title, byte[] png, Rectangle anchor)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null || !YiWriteBrowserLibrary.IsHttp(url))
+            {
+                return;
+            }
+
+            CloseMenu();
+            YiWriteBrowserBookmarkNode existing = library.FindFirstBookmark(url);
+            bool created = existing == null;
+            string id = created
+                ? library.AddBookmark(library.LastFolderId, string.IsNullOrWhiteSpace(title) ? url : title, url, png)
+                : existing.Id;
+            if (string.IsNullOrEmpty(id))
+            {
+                return;
+            }
+
+            ShowBubble(id, created, anchor);
+        }
+
+        private void ShowBubble(string id, bool created, Rectangle anchor)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            if (_bubble != null && !_bubble.IsDisposed)
+            {
+                _bubble.Close();
+            }
+
+            _bubble = new YiWriteStarBubble(library, id, created, _dpi);
+            _bubble.Committed += (s, removed) =>
+            {
+                YiWriteBrowserLibrary current = Library;
+                if (current == null)
+                {
+                    return;
+                }
+
+                if (removed)
+                {
+                    DeleteNode(id);
+                    return;
+                }
+
+                _mute++;
+                try
+                {
+                    current.UpdateBookmark(id, _bubble.NameText, _bubble.FolderId);
+                }
+                finally
+                {
+                    _mute--;
+                }
+            };
+            _bubble.ShowAt(_form, anchor);
+        }
+
+        public void Open(string url)
+        {
+            CloseMenu();
+            if (_form != null)
+            {
+                _form.BeginOpen(url, false);
+            }
+        }
+
+        public void OpenNew(string url)
+        {
+            CloseMenu();
+            if (_form != null)
+            {
+                _form.BeginOpen(url, true);
+            }
+        }
+
+        public void OpenAll(string folderId)
+        {
+            CloseMenu();
+            YiWriteBrowserLibrary library = Library;
+            if (library == null || _form == null)
+            {
+                return;
+            }
+
+            _form.BeginOpenAll(library.CollectLinks(folderId));
+        }
+
+        public void Edit(string id)
+        {
+            YiWriteBrowserLibrary library = Library;
+            YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(id) : null;
+            if (node == null || node.IsFolder || _form == null)
+            {
+                return;
+            }
+
+            CloseMenu();
+            ShowBubble(node.Id, false, _form.StarAnchor());
+        }
+
+        public void Rename(string id)
+        {
+            YiWriteBrowserLibrary library = Library;
+            YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(id) : null;
+            if (node == null)
+            {
+                return;
+            }
+
+            string name = YiWriteBrowserPrompt.Ask(_form, node.IsFolder ? "重命名文件夹" : "重命名", node.Title);
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            _mute++;
+            try
+            {
+                library.Rename(id, name);
+            }
+            finally
+            {
+                _mute--;
+            }
+        }
+
+        public void DeleteNode(string id)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null || string.IsNullOrEmpty(id))
+            {
+                return;
+            }
+
+            _mute++;
+            List<YiWriteBrowserBookmarkNode> snap;
+            try
+            {
+                snap = library.RemoveSubtree(id);
+            }
+            finally
+            {
+                _mute--;
+            }
+
+            if (snap == null || snap.Count == 0)
+            {
+                return;
+            }
+
+            _undoSnap = snap;
+            _undoBar.Visible = true;
+            _undoTimer.Stop();
+            _undoTimer.Start();
+        }
+
+        public void Cut(string id)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            library.Cut(new[] { id });
+        }
+
+        public void Copy(string id)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            library.Copy(new[] { id });
+        }
+
+        public void Paste(string parentId)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            _mute++;
+            try
+            {
+                library.Paste(parentId);
+            }
+            finally
+            {
+                _mute--;
+            }
+        }
+
+        public void AddBookmark(string parentId)
+        {
+            string name = YiWriteBrowserPrompt.Ask(_form, "添加书签", "");
+            if (name == null)
+            {
+                return;
+            }
+
+            string url = YiWriteBrowserPrompt.Ask(_form, "网址", "https://");
+            string normalized;
+            string error = null;
+            if (url == null || !YiWriteBrowserForm.TryNormalizeUserUrl(url, out normalized, out error))
+            {
+                if (!string.IsNullOrEmpty(error))
+                {
+                    MessageBox.Show(_form, error, "易写浏览器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+
+                return;
+            }
+
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            _mute++;
+            try
+            {
+                library.AddBookmark(parentId, name, normalized, null);
+            }
+            finally
+            {
+                _mute--;
+            }
+        }
+
+        public void AddFolder(string parentId)
+        {
+            string name = YiWriteBrowserPrompt.Ask(_form, "新建文件夹", "新建文件夹");
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            _mute++;
+            try
+            {
+                library.AddFolder(parentId, name);
+            }
+            finally
+            {
+                _mute--;
+            }
+        }
+
+        public void Move(string id, string parentId, int index, bool copy)
+        {
+            YiWriteBrowserLibrary library = Library;
+            if (library == null)
+            {
+                return;
+            }
+
+            _mute++;
+            try
+            {
+                if (copy)
+                {
+                    library.DuplicateInto(id, parentId);
+                }
+                else
+                {
+                    library.Move(id, parentId, index);
+                }
+            }
+            finally
+            {
+                _mute--;
+            }
+        }
+
+        public void ShowContext(Control owner, Point screen, string nodeId, string parentId)
+        {
+            _contextNodeId = nodeId;
+            _contextParentId = parentId;
+            _context.Show(owner, owner.PointToClient(screen));
+        }
+
+        private void FillContext()
+        {
+            _context.Items.Clear();
+            YiWriteBrowserLibrary library = Library;
+            YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(_contextNodeId) : null;
+            if (node != null && !node.IsFolder)
+            {
+                AddItem("打开", () => Open(node.Url));
+                AddItem("在新标签页中打开", () => OpenNew(node.Url));
+                AddItem("修改", () => Edit(node.Id));
+                AddItem("删除", () => DeleteNode(node.Id));
+                _context.Items.Add(new ToolStripSeparator());
+                AddItem("剪切", () => Cut(node.Id));
+                AddItem("复制", () => Copy(node.Id));
+                AddPaste(node.ParentId);
+                _context.Items.Add(new ToolStripSeparator());
+                AddItem("添加新书签", () => AddBookmark(node.ParentId));
+                AddItem("添加新文件夹", () => AddFolder(node.ParentId));
+                return;
+            }
+
+            if (node != null && node.IsFolder)
+            {
+                AddItem("打开全部", () => OpenAll(node.Id));
+                AddItem("重命名", () => Rename(node.Id));
+                AddItem("删除", () => DeleteNode(node.Id));
+                _context.Items.Add(new ToolStripSeparator());
+                AddItem("剪切", () => Cut(node.Id));
+                AddItem("复制", () => Copy(node.Id));
+                AddPaste(node.Id);
+                _context.Items.Add(new ToolStripSeparator());
+                AddItem("添加新书签", () => AddBookmark(node.Id));
+                AddItem("添加新文件夹", () => AddFolder(node.Id));
+                return;
+            }
+
+            AddItem("添加新书签", () => AddBookmark(_contextParentId));
+            AddItem("添加新文件夹", () => AddFolder(_contextParentId));
+            AddPaste(_contextParentId);
+        }
+
+        private void AddPaste(string parentId)
+        {
+            YiWriteBrowserLibrary library = Library;
+            ToolStripItem item = AddItem("粘贴", () => Paste(parentId));
+            item.Enabled = library != null && library.CanPaste;
+        }
+
+        private ToolStripItem AddItem(string text, Action action)
+        {
+            var item = new ToolStripMenuItem(text);
+            item.Click += (s, e) => action();
+            _context.Items.Add(item);
+            return item;
+        }
+
+        private Panel BuildUndoBar()
+        {
+            int h = Math.Max(32, (int)Math.Round(36 * _dpi));
+            var bar = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = h,
+                Visible = false,
+                BackColor = Color.FromArgb(0x32, 0x33, 0x36)
+            };
+            var label = new Label
+            {
+                Text = "已删除",
+                ForeColor = Color.White,
+                AutoSize = true,
+                Font = YiWriteBrowserGlyph.UiFont(9f),
+                Location = new Point((int)(16 * _dpi), (h - 16) / 2)
+            };
+            var button = new Button
+            {
+                Text = "撤消",
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.FromArgb(0x8A, 0xB4, 0xF8),
+                BackColor = Color.FromArgb(0x32, 0x33, 0x36),
+                Font = YiWriteBrowserGlyph.UiFont(9f),
+                Size = new Size((int)(72 * _dpi), h - 8),
+                Location = new Point(label.Right + (int)(16 * _dpi), 4)
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.Click += (s, e) => Undo();
+            bar.Controls.Add(label);
+            bar.Controls.Add(button);
+            bar.Resize += (s, e) =>
+            {
+                button.Left = label.Right + (int)(16 * _dpi);
+            };
+            return bar;
+        }
+
+        private void Undo()
+        {
+            YiWriteBrowserLibrary library = Library;
+            List<YiWriteBrowserBookmarkNode> snap = _undoSnap;
+            ClearUndo();
+            if (library == null || snap == null)
+            {
+                return;
+            }
+
+            _mute++;
+            try
+            {
+                library.Restore(snap);
+            }
+            finally
+            {
+                _mute--;
+            }
+        }
+
+        private void ClearUndo()
+        {
+            _undoTimer.Stop();
+            _undoSnap = null;
+            _undoBar.Visible = false;
+        }
+    }
+
+    internal static class YiWriteBrowserPrompt
+    {
+        public static string Ask(IWin32Window owner, string caption, string initial)
+        {
+            using (var form = new Form())
+            {
+                form.Text = caption;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.StartPosition = FormStartPosition.CenterParent;
+                form.MinimizeBox = false;
+                form.MaximizeBox = false;
+                form.ShowInTaskbar = false;
+                form.ClientSize = new Size(380, 120);
+                form.Font = YiWriteBrowserGlyph.UiFont(9f);
+                var box = new TextBox
+                {
+                    Left = 16,
+                    Top = 20,
+                    Width = 348,
+                    Text = initial ?? ""
+                };
+                var ok = new Button
+                {
+                    Text = "确定",
+                    DialogResult = DialogResult.OK,
+                    Left = 196,
+                    Top = 68,
+                    Width = 76
+                };
+                var cancel = new Button
+                {
+                    Text = "取消",
+                    DialogResult = DialogResult.Cancel,
+                    Left = 284,
+                    Top = 68,
+                    Width = 76
+                };
+                form.Controls.Add(box);
+                form.Controls.Add(ok);
+                form.Controls.Add(cancel);
+                form.AcceptButton = ok;
+                form.CancelButton = cancel;
+                form.Shown += (s, e) =>
+                {
+                    box.Focus();
+                    box.SelectAll();
+                };
+                if (form.ShowDialog(owner) != DialogResult.OK)
+                {
+                    return null;
+                }
+
+                return (box.Text ?? "").Trim();
+            }
+        }
+    }
+
+    internal sealed class YiWriteStarBubble : Form
+    {
+        private readonly TextBox _name;
+        private readonly ComboBox _folders;
+        private bool _done;
+
+        public YiWriteStarBubble(YiWriteBrowserLibrary library, string bookmarkId, bool justAdded, float dpi)
+        {
+            YiWriteBrowserBookmarkNode node = library.FindNode(bookmarkId);
+            Font = YiWriteBrowserGlyph.UiFont(9f);
+            Text = justAdded ? "已加入书签" : "修改书签";
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ClientSize = new Size((int)(320 * dpi), (int)(168 * dpi));
+            int pad = (int)(16 * dpi);
+            var nameLabel = new Label { Text = "名称", AutoSize = true, Location = new Point(pad, pad) };
+            _name = new TextBox
+            {
+                Left = pad,
+                Top = nameLabel.Bottom + 4,
+                Width = ClientSize.Width - pad * 2,
+                Text = node != null ? node.Title : ""
+            };
+            var folderLabel = new Label { Text = "文件夹", AutoSize = true, Location = new Point(pad, _name.Bottom + 10) };
+            _folders = new ComboBox
+            {
+                Left = pad,
+                Top = folderLabel.Bottom + 4,
+                Width = _name.Width,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _folders.Items.Add(new FolderItem(null, "书签"));
+            foreach (YiWriteBrowserBookmarkNode folder in library.AllFolders())
+            {
+                _folders.Items.Add(new FolderItem(folder.Id, library.FolderLabel(folder.Id)));
+            }
+
+            string parent = node != null ? node.ParentId : null;
+            int selected = 0;
+            for (int i = 0; i < _folders.Items.Count; i++)
+            {
+                FolderItem item = (FolderItem)_folders.Items[i];
+                if (string.Equals(item.Id ?? "", parent ?? "", StringComparison.Ordinal))
+                {
+                    selected = i;
+                    break;
+                }
+            }
+
+            _folders.SelectedIndex = selected;
+            var remove = new Button
+            {
+                Text = "移除",
+                Width = (int)(72 * dpi),
+                Height = (int)(28 * dpi),
+                Left = pad,
+                Top = _folders.Bottom + 16
+            };
+            var done = new Button
+            {
+                Text = "完成",
+                Width = remove.Width,
+                Height = remove.Height,
+                Left = ClientSize.Width - pad - remove.Width,
+                Top = remove.Top
+            };
+            remove.Click += (s, e) => Commit(true);
+            done.Click += (s, e) => Commit(false);
+            Controls.Add(nameLabel);
+            Controls.Add(_name);
+            Controls.Add(folderLabel);
+            Controls.Add(_folders);
+            Controls.Add(remove);
+            Controls.Add(done);
+            AcceptButton = done;
+            CancelButton = done;
+        }
+
+        public event YiWriteBrowserRemoveHandler Committed;
+
+        public string NameText
+        {
+            get { return (_name.Text ?? "").Trim(); }
+        }
+
+        public string FolderId
+        {
+            get
+            {
+                FolderItem item = _folders.SelectedItem as FolderItem;
+                return item != null ? item.Id : null;
+            }
+        }
+
+        public void ShowAt(Form owner, Rectangle anchor)
+        {
+            Rectangle screen = Screen.FromRectangle(anchor).WorkingArea;
+            int x = anchor.Left;
+            int y = anchor.Bottom + 6;
+            if (x + Width > screen.Right)
+            {
+                x = screen.Right - Width;
+            }
+
+            if (y + Height > screen.Bottom)
+            {
+                y = anchor.Top - Height - 6;
+            }
+
+            Location = new Point(Math.Max(screen.Left, x), Math.Max(screen.Top, y));
+            Show(owner);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (_folders.DroppedDown)
+            {
+                return;
+            }
+
+            Commit(false);
+        }
+
+        private void Commit(bool removed)
+        {
+            if (_done)
+            {
+                return;
+            }
+
+            _done = true;
+            YiWriteBrowserRemoveHandler handler = Committed;
+            if (handler != null)
+            {
+                handler(this, removed);
+            }
+
+            Close();
+        }
+
+        private sealed class FolderItem
+        {
+            public FolderItem(string id, string label)
+            {
+                Id = id;
+                Label = label;
+            }
+
+            public string Id { get; }
+
+            public string Label { get; }
+
+            public override string ToString()
+            {
+                return Label ?? "";
+            }
+        }
+    }
+
+    internal sealed class YiWriteBookmarkSidebar : Panel
+    {
+        private readonly YiWriteBrowserBookmarkController _controller;
+        private readonly TreeView _tree;
+        private readonly ImageList _images;
+
+        public YiWriteBookmarkSidebar(YiWriteBrowserBookmarkController controller, float dpi)
+        {
+            _controller = controller;
+            Width = Math.Max(220, (int)(280 * dpi));
+            Dock = DockStyle.Right;
+            Visible = false;
+            BackColor = Color.White;
+            int header = Math.Max(32, (int)(36 * dpi));
+            var bar = new Panel { Dock = DockStyle.Top, Height = header, BackColor = Color.White };
+            var title = new Label
+            {
+                Text = "书签",
+                Font = YiWriteBrowserGlyph.UiFont(10f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point((int)(12 * dpi), (header - 18) / 2)
+            };
+            var close = new Button
+            {
+                Text = "关闭",
+                FlatStyle = FlatStyle.Flat,
+                Size = new Size((int)(64 * dpi), header - 8),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            close.FlatAppearance.BorderSize = 0;
+            close.Location = new Point(Width - close.Width - 8, 4);
+            close.Click += (s, e) => Visible = false;
+            bar.Controls.Add(title);
+            bar.Controls.Add(close);
+            bar.Resize += (s, e) => { close.Left = bar.Width - close.Width - 8; };
+            _images = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
+            _tree = new TreeView
+            {
+                Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.None,
+                Font = YiWriteBrowserGlyph.UiFont(9f),
+                HideSelection = false,
+                ImageList = _images,
+                AllowDrop = true,
+                ItemHeight = Math.Max(20, (int)(22 * dpi))
+            };
+            _tree.NodeMouseClick += OnNodeMouseClick;
+            _tree.ItemDrag += OnItemDrag;
+            _tree.DragEnter += OnDragEnter;
+            _tree.DragOver += OnDragOver;
+            _tree.DragDrop += OnDragDrop;
+            _tree.MouseUp += OnTreeMouseUp;
+            Controls.Add(_tree);
+            Controls.Add(bar);
+        }
+
+        public void Reload(YiWriteBrowserLibrary library)
+        {
+            var expanded = new HashSet<string>(StringComparer.Ordinal);
+            CollectExpanded(_tree.Nodes, expanded);
+            _tree.BeginUpdate();
+            _tree.Nodes.Clear();
+            DisposeImages();
+            if (library != null)
+            {
+                AddChildren(library, null, _tree.Nodes);
+            }
+
+            RestoreExpanded(_tree.Nodes, expanded);
+            _tree.EndUpdate();
+        }
+
+        private void AddChildren(YiWriteBrowserLibrary library, string parentId, TreeNodeCollection nodes)
+        {
+            foreach (YiWriteBrowserBookmarkNode child in library.Children(parentId))
+            {
+                int image = ImageFor(child);
+                var node = new TreeNode(string.IsNullOrEmpty(child.Title) ? child.Url : child.Title)
+                {
+                    Tag = child.Id,
+                    ImageIndex = image,
+                    SelectedImageIndex = image
+                };
+                nodes.Add(node);
+                if (child.IsFolder)
+                {
+                    AddChildren(library, child.Id, node.Nodes);
+                }
+            }
+        }
+
+        private int ImageFor(YiWriteBrowserBookmarkNode node)
+        {
+            Bitmap bmp = node.IsFolder
+                ? YiWriteBrowserGlyph.LetterIcon("夹", Color.FromArgb(0xF9, 0xAB, 0x00), 16)
+                : YiWriteBrowserGlyph.BitmapFromBase64(node.FaviconPng, 16)
+                    ?? YiWriteBrowserGlyph.LetterIcon(YiWriteBrowserGlyph.Letter(node.Title, node.Url), YiWriteBrowserGlyph.ColorFor(node.Url), 16);
+            _images.Images.Add(bmp);
+            return _images.Images.Count - 1;
+        }
+
+        private void OnNodeMouseClick(object sender, TreeNodeMouseClickEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+            {
+                return;
+            }
+
+            YiWriteBrowserLibrary library = _controller.Library;
+            YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(e.Node.Tag as string) : null;
+            if (node != null && !node.IsFolder)
+            {
+                _controller.Open(node.Url);
+            }
+        }
+
+        private void OnTreeMouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right)
+            {
+                return;
+            }
+
+            TreeNode at = _tree.GetNodeAt(e.Location);
+            string id = at != null ? at.Tag as string : null;
+            _controller.ShowContext(_tree, _tree.PointToScreen(e.Location), id, null);
+        }
+
+        private void OnItemDrag(object sender, ItemDragEventArgs e)
+        {
+            TreeNode node = e.Item as TreeNode;
+            if (node == null)
+            {
+                return;
+            }
+
+            bool copy = (ModifierKeys & Keys.Control) == Keys.Control;
+            var data = new DataObject();
+            data.SetData(YiWriteBrowserDrag.Format, node.Tag as string);
+            data.SetData(YiWriteBrowserDrag.CopyFormat, copy ? "1" : "0");
+            _tree.DoDragDrop(data, copy ? DragDropEffects.Copy : DragDropEffects.Move);
+        }
+
+        private void OnDragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = e.Data.GetDataPresent(YiWriteBrowserDrag.Format) ? DragDropEffects.Move : DragDropEffects.None;
+        }
+
+        private void OnDragOver(object sender, DragEventArgs e)
+        {
+            e.Effect = e.Data.GetDataPresent(YiWriteBrowserDrag.Format)
+                ? (((e.KeyState & 8) == 8) ? DragDropEffects.Copy : DragDropEffects.Move)
+                : DragDropEffects.None;
+        }
+
+        private void OnDragDrop(object sender, DragEventArgs e)
+        {
+            string id = e.Data.GetData(YiWriteBrowserDrag.Format) as string;
+            if (string.IsNullOrEmpty(id))
+            {
+                return;
+            }
+
+            bool copy = string.Equals(e.Data.GetData(YiWriteBrowserDrag.CopyFormat) as string, "1", StringComparison.Ordinal);
+            Point point = _tree.PointToClient(new Point(e.X, e.Y));
+            TreeNode at = _tree.GetNodeAt(point);
+            YiWriteBrowserLibrary library = _controller.Library;
+            string parent = null;
+            int index = int.MaxValue;
+            if (at != null && library != null)
+            {
+                YiWriteBrowserBookmarkNode node = library.FindNode(at.Tag as string);
+                if (node != null && node.IsFolder)
+                {
+                    parent = node.Id;
+                }
+                else if (node != null)
+                {
+                    parent = node.ParentId;
+                    index = node.Index;
+                }
+            }
+
+            _controller.Move(id, parent, index, copy);
+        }
+
+        private static void CollectExpanded(TreeNodeCollection nodes, HashSet<string> ids)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (node.IsExpanded && node.Tag is string id)
+                {
+                    ids.Add(id);
+                }
+
+                CollectExpanded(node.Nodes, ids);
+            }
+        }
+
+        private static void RestoreExpanded(TreeNodeCollection nodes, HashSet<string> ids)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (node.Tag is string id && ids.Contains(id))
+                {
+                    node.Expand();
+                }
+
+                RestoreExpanded(node.Nodes, ids);
+            }
+        }
+
+        private void DisposeImages()
+        {
+            for (int i = 0; i < _images.Images.Count; i++)
+            {
+                Image image = _images.Images[i];
+                if (image != null)
+                {
+                    image.Dispose();
+                }
+            }
+
+            _images.Images.Clear();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                DisposeImages();
+                _images.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class YiWriteBookmarkMenu : Form
+    {
+        private readonly YiWriteBrowserBookmarkController _controller;
+        private readonly string _parentId;
+        private readonly bool _root;
+        private readonly float _dpi;
+        private readonly Font _font;
+        private readonly List<Row> _rows = new List<Row>();
+        private readonly Timer _hoverTimer;
+        private int _hot = -1;
+        private int _press = -1;
+        private Point _pressAt;
+        private bool _dragged;
+        private YiWriteBookmarkMenu _child;
+
+        private YiWriteBookmarkMenu(YiWriteBrowserBookmarkController controller, string parentId, bool root, float dpi)
+        {
+            _controller = controller;
+            _parentId = parentId;
+            _root = root;
+            _dpi = dpi <= 0 ? 1f : dpi;
+            _font = YiWriteBrowserGlyph.UiFont(9f);
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.White;
+            DoubleBuffered = true;
+            AllowDrop = true;
+            _hoverTimer = new Timer { Interval = 200 };
+            _hoverTimer.Tick += (s, e) => OpenHotFolder();
+            Reload();
+        }
+
+        public static YiWriteBookmarkMenu ShowRoot(YiWriteBrowserBookmarkController controller, Form owner, Rectangle anchor, float dpi)
+        {
+            var menu = new YiWriteBookmarkMenu(controller, null, true, dpi);
+            menu.Place(owner, anchor, true);
+            return menu;
+        }
+
+        public void CloseFromRoot()
+        {
+            if (_child != null)
+            {
+                _child.CloseFromRoot();
+                _child = null;
+            }
+
+            Close();
+        }
+
+        public void Reload()
+        {
+            _rows.Clear();
+            YiWriteBrowserLibrary library = _controller.Library;
+            if (_root)
+            {
+                _rows.Add(new Row { Kind = RowKind.Sidebar, Text = "打开侧边栏即可查看所有书签" });
+            }
+
+            if (library != null)
+            {
+                foreach (YiWriteBrowserBookmarkNode child in library.Children(_parentId))
+                {
+                    _rows.Add(new Row
+                    {
+                        Kind = child.IsFolder ? RowKind.Folder : RowKind.Link,
+                        Node = child,
+                        Text = string.IsNullOrEmpty(child.Title) ? child.Url : child.Title
+                    });
+                }
+            }
+
+            if (_rows.Count == (_root ? 1 : 0))
+            {
+                _rows.Add(new Row { Kind = RowKind.Empty, Text = "（空）" });
+            }
+
+            int row = RowHeight;
+            ClientSize = new Size(Scale(280), Math.Min(Scale(480), _rows.Count * row + Scale(8)));
+            Invalidate();
+        }
+
+        public void Place(Form owner, Rectangle anchor, bool below)
+        {
+            Rectangle screen = Screen.FromRectangle(anchor).WorkingArea;
+            int x = below ? anchor.Left : anchor.Right;
+            int y = below ? anchor.Bottom + Scale(4) : anchor.Top;
+            if (x + Width > screen.Right)
+            {
+                x = below ? screen.Right - Width : anchor.Left - Width;
+            }
+
+            if (y + Height > screen.Bottom)
+            {
+                y = Math.Max(screen.Top, screen.Bottom - Height);
+            }
+
+            Location = new Point(x, y);
+            if (owner != null)
+            {
+                Show(owner);
+            }
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (_child != null && _child.Visible)
+            {
+                return;
+            }
+
+            if (_root)
+            {
+                BeginInvoke(new Action(CloseIfStillInactive));
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int index = IndexAt(e.Y);
+            if (e.Button == MouseButtons.Left && _press >= 0 && !_dragged)
+            {
+                int dx = e.X - _pressAt.X;
+                int dy = e.Y - _pressAt.Y;
+                if (dx * dx + dy * dy > 16 && _rows[_press].Node != null)
+                {
+                    _dragged = true;
+                    string id = _rows[_press].Node.Id;
+                    bool copy = (ModifierKeys & Keys.Control) == Keys.Control;
+                    var data = new DataObject();
+                    data.SetData(YiWriteBrowserDrag.Format, id);
+                    data.SetData(YiWriteBrowserDrag.CopyFormat, copy ? "1" : "0");
+                    DoDragDrop(data, copy ? DragDropEffects.Copy : DragDropEffects.Move);
+                    return;
+                }
+            }
+
+            if (index == _hot)
+            {
+                return;
+            }
+
+            _hot = index;
+            _hoverTimer.Stop();
+            if (index >= 0 && _rows[index].Kind == RowKind.Folder)
+            {
+                _hoverTimer.Start();
+            }
+            else if (_child != null)
+            {
+                _child.CloseFromRoot();
+                _child = null;
+            }
+
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            _press = IndexAt(e.Y);
+            _pressAt = e.Location;
+            _dragged = false;
+            if (e.Button == MouseButtons.Right && _press >= 0)
+            {
+                Row row = _rows[_press];
+                string id = row.Node != null ? row.Node.Id : null;
+                _controller.ShowContext(this, PointToScreen(e.Location), id, _parentId);
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_dragged || e.Button != MouseButtons.Left || _press < 0 || _press >= _rows.Count)
+            {
+                _press = -1;
+                return;
+            }
+
+            Row row = _rows[_press];
+            _press = -1;
+            if (row.Kind == RowKind.Sidebar)
+            {
+                _controller.ShowSidebar();
+            }
+            else if (row.Kind == RowKind.Link && row.Node != null)
+            {
+                _controller.Open(row.Node.Url);
+            }
+            else if (row.Kind == RowKind.Folder)
+            {
+                OpenHotFolder();
+            }
+        }
+
+        protected override void OnDragEnter(DragEventArgs e)
+        {
+            base.OnDragEnter(e);
+            e.Effect = e.Data.GetDataPresent(YiWriteBrowserDrag.Format) ? DragDropEffects.Move : DragDropEffects.None;
+        }
+
+        protected override void OnDragOver(DragEventArgs e)
+        {
+            base.OnDragOver(e);
+            e.Effect = e.Data.GetDataPresent(YiWriteBrowserDrag.Format)
+                ? (((e.KeyState & 8) == 8) ? DragDropEffects.Copy : DragDropEffects.Move)
+                : DragDropEffects.None;
+        }
+
+        protected override void OnDragDrop(DragEventArgs e)
+        {
+            base.OnDragDrop(e);
+            string id = e.Data.GetData(YiWriteBrowserDrag.Format) as string;
+            if (string.IsNullOrEmpty(id))
+            {
+                return;
+            }
+
+            bool copy = string.Equals(e.Data.GetData(YiWriteBrowserDrag.CopyFormat) as string, "1", StringComparison.Ordinal);
+            Point point = PointToClient(new Point(e.X, e.Y));
+            int index = IndexAt(point.Y);
+            string parent = _parentId;
+            int at = int.MaxValue;
+            if (index >= 0 && _rows[index].Node != null)
+            {
+                if (_rows[index].Kind == RowKind.Folder)
+                {
+                    parent = _rows[index].Node.Id;
+                }
+                else
+                {
+                    parent = _rows[index].Node.ParentId;
+                    at = _rows[index].Node.Index;
+                }
+            }
+
+            _controller.Move(id, parent, at, copy);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.White);
+            using (var pen = new Pen(YiWriteBrowserChromeTheme.OmniboxBorder))
+            {
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                Rectangle bounds = new Rectangle(Scale(4), Scale(4) + i * RowHeight, Width - Scale(8), RowHeight);
+                if (i == _hot && _rows[i].Kind != RowKind.Empty)
+                {
+                    using (var brush = new SolidBrush(Color.FromArgb(0xF1, 0xF3, 0xF4)))
+                    {
+                        g.FillRectangle(brush, bounds);
+                    }
+                }
+
+                Row row = _rows[i];
+                int icon = Scale(16);
+                var iconBox = new Rectangle(bounds.X + Scale(8), bounds.Y + (bounds.Height - icon) / 2, icon, icon);
+                if (row.Kind == RowKind.Link && row.Node != null)
+                {
+                    YiWriteBrowserGlyph.DrawImageOrLetter(g, iconBox, row.Node.FaviconPng, row.Node.Title, row.Node.Url);
+                }
+                else if (row.Kind == RowKind.Folder || row.Kind == RowKind.Sidebar)
+                {
+                    YiWriteBrowserGlyph.DrawLetter(g, iconBox, row.Kind == RowKind.Sidebar ? "签" : "夹", Color.FromArgb(0xF9, 0xAB, 0x00));
+                }
+
+                int textRight = bounds.Right - Scale(8);
+                if (row.Kind == RowKind.Folder)
+                {
+                    textRight -= Scale(16);
+                    using (var pen = new Pen(YiWriteBrowserChromeTheme.TextMuted, 1.4f))
+                    {
+                        int cx = bounds.Right - Scale(14);
+                        int cy = bounds.Y + bounds.Height / 2;
+                        g.DrawLine(pen, cx - Scale(3), cy - Scale(4), cx + Scale(2), cy);
+                        g.DrawLine(pen, cx + Scale(2), cy, cx - Scale(3), cy + Scale(4));
+                    }
+                }
+
+                var text = new Rectangle(iconBox.Right + Scale(8), bounds.Y, Math.Max(8, textRight - iconBox.Right - Scale(8)), bounds.Height);
+                TextRenderer.DrawText(
+                    g,
+                    row.Text ?? "",
+                    _font,
+                    text,
+                    row.Kind == RowKind.Empty ? YiWriteBrowserChromeTheme.TextMuted : YiWriteBrowserChromeTheme.Text,
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _hoverTimer.Dispose();
+                _font.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private void OpenHotFolder()
+        {
+            _hoverTimer.Stop();
+            if (_hot < 0 || _hot >= _rows.Count || _rows[_hot].Kind != RowKind.Folder)
+            {
+                return;
+            }
+
+            if (_child != null)
+            {
+                _child.CloseFromRoot();
+            }
+
+            Rectangle row = RectangleToScreen(new Rectangle(0, Scale(4) + _hot * RowHeight, Width, RowHeight));
+            _child = new YiWriteBookmarkMenu(_controller, _rows[_hot].Node.Id, false, _dpi);
+            _child.Place(this, row, false);
+        }
+
+        private void CloseIfStillInactive()
+        {
+            if (!ContainsFocus && (_child == null || !_child.Visible))
+            {
+                CloseFromRoot();
+            }
+        }
+
+        private int IndexAt(int y)
+        {
+            int index = (y - Scale(4)) / RowHeight;
+            if (index < 0 || index >= _rows.Count)
+            {
+                return -1;
+            }
+
+            return index;
+        }
+
+        private int RowHeight
+        {
+            get { return Scale(32); }
+        }
+
+        private int Scale(int value)
+        {
+            return (int)Math.Round(value * _dpi);
+        }
+
+        private enum RowKind
+        {
+            Sidebar,
+            Folder,
+            Link,
+            Empty
+        }
+
+        private sealed class Row
+        {
+            public RowKind Kind;
+            public string Text;
+            public YiWriteBrowserBookmarkNode Node;
+        }
+    }
+}

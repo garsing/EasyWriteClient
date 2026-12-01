@@ -406,10 +406,44 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
+            int textLeft = bounds.X + Scale(10);
+            bool showIcon = page != null && !string.IsNullOrEmpty(page.AddressBarText);
+            if (showIcon)
+            {
+                int icon = Scale(16);
+                var iconBox = new Rectangle(textLeft, bounds.Y + (bounds.Height - icon) / 2, icon, icon);
+                Image favicon = page.Favicon;
+                bool drawn = false;
+                if (favicon != null)
+                {
+                    try
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(favicon, iconBox);
+                        drawn = true;
+                    }
+                    catch
+                    {
+                        drawn = false;
+                    }
+                }
+
+                if (!drawn)
+                {
+                    YiWriteBrowserGlyph.DrawLetter(
+                        g,
+                        iconBox,
+                        YiWriteBrowserGlyph.Letter(page.DisplayTitle, page.CurrentUrl),
+                        YiWriteBrowserGlyph.ColorFor(page.CurrentUrl));
+                }
+
+                textLeft = iconBox.Right + Scale(6);
+            }
+
             var textRect = new Rectangle(
-                bounds.X + Scale(10),
+                textLeft,
                 bounds.Y,
-                Math.Max(8, (showClose ? close.Left : bounds.Right) - bounds.X - Scale(14)),
+                Math.Max(8, (showClose ? close.Left : bounds.Right) - textLeft - Scale(4)),
                 bounds.Height);
             TextRenderer.DrawText(
                 g,
@@ -548,6 +582,8 @@ namespace WordAddIn1.BrowserHost
         private readonly YiWriteBrowserNavButton _back;
         private readonly YiWriteBrowserNavButton _forward;
         private readonly YiWriteBrowserNavButton _reload;
+        private readonly YiWriteBrowserStarButton _star;
+        private readonly YiWriteBrowserFolderButton _bookmarks;
         private readonly TextBox _input;
         private bool _focused;
 
@@ -572,6 +608,10 @@ namespace WordAddIn1.BrowserHost
             _back.Click += (s, e) => Raise(BackRequested);
             _forward.Click += (s, e) => Raise(ForwardRequested);
             _reload.Click += (s, e) => Raise(ReloadRequested);
+            _star = new YiWriteBrowserStarButton(_dpi);
+            _star.Click += (s, e) => Raise(StarRequested);
+            _bookmarks = new YiWriteBrowserFolderButton(_dpi);
+            _bookmarks.Click += (s, e) => Raise(BookmarksRequested);
 
             _input = new TextBox
             {
@@ -585,24 +625,31 @@ namespace WordAddIn1.BrowserHost
             {
                 _focused = true;
                 _input.BackColor = YiWriteBrowserChromeTheme.OmniboxFocus;
+                _star.BackColor = YiWriteBrowserChromeTheme.OmniboxFocus;
                 Invalidate();
             };
             _input.LostFocus += (s, e) =>
             {
                 _focused = false;
                 _input.BackColor = YiWriteBrowserChromeTheme.Omnibox;
+                _star.BackColor = YiWriteBrowserChromeTheme.Omnibox;
                 Invalidate();
             };
 
             Controls.Add(_back);
             Controls.Add(_forward);
             Controls.Add(_reload);
+            Controls.Add(_bookmarks);
+            Controls.Add(_star);
             Controls.Add(_input);
             Dock = DockStyle.Top;
             Height = Scale(40);
             BackColor = YiWriteBrowserChromeTheme.Toolbar;
             Padding = new Padding(Scale(8), Scale(4), Scale(12), Scale(4));
             SetNavState(false, false, false);
+            var tip = new ToolTip();
+            tip.SetToolTip(_star, "收藏此页");
+            tip.SetToolTip(_bookmarks, "书签");
         }
 
         public TextBox Input
@@ -615,6 +662,37 @@ namespace WordAddIn1.BrowserHost
         public event EventHandler ForwardRequested;
 
         public event EventHandler ReloadRequested;
+
+        public event EventHandler StarRequested;
+
+        public event EventHandler BookmarksRequested;
+
+        public void SetStarState(bool visible, bool bookmarked)
+        {
+            if (_star == null)
+            {
+                return;
+            }
+
+            _star.Visible = visible;
+            _star.Bookmarked = bookmarked;
+            PerformLayout();
+        }
+
+        public Rectangle OmniboxScreenBounds
+        {
+            get { return RectangleToScreen(FieldBounds); }
+        }
+
+        public Rectangle StarScreenBounds
+        {
+            get { return _star.RectangleToScreen(_star.ClientRectangle); }
+        }
+
+        public Rectangle BookmarksScreenBounds
+        {
+            get { return _bookmarks.RectangleToScreen(_bookmarks.ClientRectangle); }
+        }
 
         public void SetNavState(bool canGoBack, bool canGoForward, bool canReload)
         {
@@ -650,13 +728,27 @@ namespace WordAddIn1.BrowserHost
             LayoutNavButtons();
             Rectangle field = FieldBounds;
             int icon = Scale(18);
+            int star = _star != null && _star.Visible ? Scale(28) : 0;
             int textLeft = field.X + Scale(10) + icon + Scale(8);
             int textTop = field.Y + Math.Max(0, (field.Height - _input.PreferredHeight) / 2);
+            int textRight = field.Right - Scale(8) - star;
             _input.SetBounds(
                 textLeft,
                 textTop,
-                Math.Max(20, field.Right - Scale(10) - textLeft),
+                Math.Max(20, textRight - textLeft),
                 _input.PreferredHeight);
+            if (_star != null)
+            {
+                int size = Scale(28);
+                _star.SetBounds(field.Right - Scale(4) - size, field.Y + (field.Height - size) / 2, size, size);
+                _star.BackColor = _focused ? YiWriteBrowserChromeTheme.OmniboxFocus : YiWriteBrowserChromeTheme.Omnibox;
+            }
+
+            if (_bookmarks != null)
+            {
+                int size = Scale(32);
+                _bookmarks.SetBounds(Width - Padding.Right - size, Math.Max(0, (Height - size) / 2), size, size);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -715,10 +807,11 @@ namespace WordAddIn1.BrowserHost
             get
             {
                 int left = Padding.Left + NavClusterWidth;
+                int rightGap = Padding.Right + Scale(36);
                 return new Rectangle(
                     left,
                     Padding.Top,
-                    Math.Max(8, Width - left - Padding.Right),
+                    Math.Max(8, Width - left - rightGap),
                     Math.Max(8, Height - Padding.Vertical));
             }
         }
@@ -995,6 +1088,133 @@ namespace WordAddIn1.BrowserHost
                         g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
                         break;
                 }
+            }
+        }
+    }
+
+    internal sealed class YiWriteBrowserStarButton : Control
+    {
+        private readonly float _dpi;
+        private bool _hover;
+
+        public YiWriteBrowserStarButton(float dpi)
+        {
+            _dpi = dpi <= 0 ? 1f : dpi;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            TabStop = false;
+            BackColor = YiWriteBrowserChromeTheme.Omnibox;
+        }
+
+        public bool Bookmarked { get; set; }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hover = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hover = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            if (_hover)
+            {
+                using (var brush = new SolidBrush(YiWriteBrowserChromeTheme.CaptionHover))
+                {
+                    g.FillEllipse(brush, 2, 2, Width - 4, Height - 4);
+                }
+            }
+
+            Color color = Bookmarked ? Color.FromArgb(0x1A, 0x73, 0xE8) : YiWriteBrowserChromeTheme.TextMuted;
+            PointF[] star = StarPoints(Width / 2f, Height / 2f, Math.Min(Width, Height) * 0.28f);
+            if (Bookmarked)
+            {
+                using (var brush = new SolidBrush(color))
+                {
+                    g.FillPolygon(brush, star);
+                }
+            }
+            else
+            {
+                using (var pen = new Pen(color, Math.Max(1.2f, 1.3f * _dpi)))
+                {
+                    g.DrawPolygon(pen, star);
+                }
+            }
+        }
+
+        private static PointF[] StarPoints(float cx, float cy, float outer)
+        {
+            float inner = outer * 0.45f;
+            var points = new PointF[10];
+            for (int i = 0; i < 10; i++)
+            {
+                double angle = -Math.PI / 2 + i * Math.PI / 5;
+                float radius = i % 2 == 0 ? outer : inner;
+                points[i] = new PointF(cx + radius * (float)Math.Cos(angle), cy + radius * (float)Math.Sin(angle));
+            }
+
+            return points;
+        }
+    }
+
+    internal sealed class YiWriteBrowserFolderButton : Control
+    {
+        private readonly float _dpi;
+        private bool _hover;
+
+        public YiWriteBrowserFolderButton(float dpi)
+        {
+            _dpi = dpi <= 0 ? 1f : dpi;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            TabStop = false;
+            BackColor = YiWriteBrowserChromeTheme.Toolbar;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hover = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hover = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(YiWriteBrowserChromeTheme.Toolbar);
+            if (_hover)
+            {
+                using (var brush = new SolidBrush(YiWriteBrowserChromeTheme.CaptionHover))
+                {
+                    g.FillEllipse(brush, 2, 2, Width - 4, Height - 4);
+                }
+            }
+
+            float s = Math.Min(Width, Height) * 0.22f;
+            float x = Width / 2f - s;
+            float y = Height / 2f - s * 0.7f;
+            using (var pen = new Pen(YiWriteBrowserChromeTheme.TextMuted, Math.Max(1.2f, 1.3f * _dpi)))
+            {
+                g.DrawLine(pen, x, y + s * 0.35f, x + s * 0.55f, y + s * 0.35f);
+                g.DrawLine(pen, x + s * 0.7f, y + s * 0.15f, x + s * 2f, y + s * 0.15f);
+                g.DrawRectangle(pen, x, y + s * 0.35f, s * 2f, s * 1.35f);
             }
         }
     }
