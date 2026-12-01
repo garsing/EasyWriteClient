@@ -585,6 +585,7 @@ namespace WordAddIn1.BrowserHost
         private readonly YiWriteBrowserFolderButton _bookmarks;
         private readonly TextBox _input;
         private bool _focused;
+        private bool _suggestOpen;
 
         public YiWriteBrowserAddressBar(float dpiScale)
         {
@@ -693,6 +694,17 @@ namespace WordAddIn1.BrowserHost
             get { return _bookmarks.RectangleToScreen(_bookmarks.ClientRectangle); }
         }
 
+        public void SetSuggestOpen(bool open)
+        {
+            if (_suggestOpen == open)
+            {
+                return;
+            }
+
+            _suggestOpen = open;
+            Invalidate();
+        }
+
         public void SetNavState(bool canGoBack, bool canGoForward, bool canReload)
         {
             if (_back != null)
@@ -761,7 +773,8 @@ namespace WordAddIn1.BrowserHost
 
             Rectangle field = FieldBounds;
             int radius = Scale(16);
-            using (GraphicsPath path = RoundedRect(field, radius))
+            bool joined = _suggestOpen && _focused;
+            using (GraphicsPath path = joined ? RoundedTop(field, radius) : RoundedRect(field, radius))
             using (var fill = new SolidBrush(
                 _focused ? YiWriteBrowserChromeTheme.OmniboxFocus : YiWriteBrowserChromeTheme.Omnibox))
             {
@@ -769,8 +782,9 @@ namespace WordAddIn1.BrowserHost
                 if (_focused)
                 {
                     using (var pen = new Pen(YiWriteBrowserChromeTheme.OmniboxBorder, 1f))
+                    using (GraphicsPath stroke = joined ? OpenBottomStroke(field, radius) : RoundedRect(field, radius))
                     {
-                        g.DrawPath(pen, path);
+                        g.DrawPath(pen, stroke);
                     }
                 }
             }
@@ -855,6 +869,38 @@ namespace WordAddIn1.BrowserHost
             path.AddArc(bounds.Right - r * 2, bounds.Bottom - r * 2, r * 2, r * 2, 0, 90);
             path.AddArc(bounds.X, bounds.Bottom - r * 2, r * 2, r * 2, 90, 90);
             path.CloseFigure();
+            return path;
+        }
+
+        private static GraphicsPath RoundedTop(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            if (bounds.Width < 2 || bounds.Height < 2)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddLine(bounds.Right, bounds.Y + r, bounds.Right, bounds.Bottom);
+            path.AddLine(bounds.Right, bounds.Bottom, bounds.X, bounds.Bottom);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static GraphicsPath OpenBottomStroke(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddLine(bounds.Right, bounds.Y + r, bounds.Right, bounds.Bottom + 1);
+            path.StartFigure();
+            path.AddLine(bounds.X, bounds.Bottom + 1, bounds.X, bounds.Y + r);
             return path;
         }
 

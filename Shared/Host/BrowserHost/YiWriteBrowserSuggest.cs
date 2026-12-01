@@ -89,22 +89,20 @@ namespace WordAddIn1.BrowserHost
 
             int row = RowHeight;
             int visible = Math.Min(8, _items.Count);
-            int width = Math.Max(anchor.Width, Scale(360));
-            int height = visible * row + Scale(8);
+            int width = Math.Max(8, anchor.Width);
             Rectangle screen = Screen.FromRectangle(anchor).WorkingArea;
+            int below = screen.Bottom - anchor.Bottom;
+            int chrome = Scale(12);
+            while (visible > 1 && visible * row + chrome > below)
+            {
+                visible--;
+            }
+
+            int height = visible * row + chrome;
             int x = anchor.Left;
-            int y = anchor.Bottom + Scale(4);
-            if (y + height > screen.Bottom)
-            {
-                y = anchor.Top - height - Scale(4);
-            }
-
-            if (x + width > screen.Right)
-            {
-                x = screen.Right - width;
-            }
-
+            int y = anchor.Bottom - 2;
             Bounds = new Rectangle(x, y, width, height);
+            ApplyShape();
             if (!Visible)
             {
                 Show(owner);
@@ -222,9 +220,11 @@ namespace WordAddIn1.BrowserHost
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.White);
-            using (var pen = new Pen(YiWriteBrowserChromeTheme.OmniboxBorder))
+            int radius = Scale(16);
+            using (var pen = new Pen(YiWriteBrowserChromeTheme.OmniboxBorder, 1f))
+            using (GraphicsPath stroke = BottomOpenStroke(new Rectangle(0, 0, Width - 1, Height - 1), radius))
             {
-                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                g.DrawPath(pen, stroke);
             }
 
             int row = RowHeight;
@@ -291,9 +291,49 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        private void ApplyShape()
+        {
+            int radius = Scale(16);
+            using (GraphicsPath path = BottomRounded(new Rectangle(0, 0, Width, Height), radius))
+            {
+                Region previous = Region;
+                Region = new Region(path);
+                if (previous != null)
+                {
+                    previous.Dispose();
+                }
+            }
+        }
+
+        private static GraphicsPath BottomRounded(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddLine(bounds.X, bounds.Y, bounds.Right, bounds.Y);
+            path.AddLine(bounds.Right, bounds.Y, bounds.Right, bounds.Bottom - r);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.AddLine(bounds.X, bounds.Bottom - r, bounds.X, bounds.Y);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static GraphicsPath BottomOpenStroke(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddLine(bounds.X, bounds.Y, bounds.X, bounds.Bottom - r);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 180, -90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 90, -90);
+            path.AddLine(bounds.Right, bounds.Bottom - r, bounds.Right, bounds.Y);
+            return path;
+        }
+
         private int VisibleRows()
         {
-            return Math.Max(1, (Height - Scale(8)) / RowHeight);
+            return Math.Max(1, (Height - Scale(12)) / RowHeight);
         }
 
         private int RowHeight
@@ -304,7 +344,7 @@ namespace WordAddIn1.BrowserHost
         private Rectangle RowBounds(int index)
         {
             int row = RowHeight;
-            return new Rectangle(Scale(4), Scale(4) + (index - _scroll) * row, Width - Scale(8), row);
+            return new Rectangle(Scale(6), (index - _scroll) * row, Width - Scale(12), row);
         }
 
         private Rectangle CloseBox(int index)

@@ -121,6 +121,7 @@ namespace WordAddIn1.BrowserHost
             _home.OpenRequested += (s, url) => BeginOpen(url, false);
             _client.Controls.Add(_home);
             _suggest = new YiWriteBrowserSuggestPopup(_dpiScale);
+            _suggest.VisibleChanged += (s, e) => _addressBar.SetSuggestOpen(_suggest.Visible);
             _suggest.OpenRequested += (s, url) =>
             {
                 _suggest.HidePopup();
