@@ -1303,28 +1303,18 @@ namespace WordAddIn1.BrowserHost
             {
                 try
                 {
-                    using (var clip = new GraphicsPath())
+                    using (var plate = new SolidBrush(Color.FromArgb(0xE8, 0xF0, 0xFE)))
                     {
-                        clip.AddEllipse(bubble);
-                        GraphicsState state = g.Save();
-                        g.SetClip(clip);
-                        float scale = Math.Max(bubble.Width / (float)icon.Width, bubble.Height / (float)icon.Height);
-                        int width = Math.Max(1, (int)Math.Ceiling(icon.Width * scale));
-                        int height = Math.Max(1, (int)Math.Ceiling(icon.Height * scale));
-                        var dest = new Rectangle(
-                            bubble.X + (bubble.Width - width) / 2,
-                            bubble.Y + (bubble.Height - height) / 2,
-                            width,
-                            height);
-                        InterpolationMode previousMode = g.InterpolationMode;
-                        PixelOffsetMode previousPixel = g.PixelOffsetMode;
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.DrawImage(icon, dest);
-                        g.InterpolationMode = previousMode;
-                        g.PixelOffsetMode = previousPixel;
-                        g.Restore(state);
+                        g.FillEllipse(plate, bubble);
                     }
+
+                    int glyph = Math.Max(1, (int)Math.Round(Math.Min(bubble.Width, bubble.Height) * 0.56));
+                    var box = new Rectangle(
+                        bubble.X + (bubble.Width - glyph) / 2,
+                        bubble.Y + (bubble.Height - glyph) / 2,
+                        glyph,
+                        glyph);
+                    DrawCrisp(g, box, icon);
                 }
                 finally
                 {

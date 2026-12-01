@@ -20,7 +20,7 @@ namespace WordAddIn1.BrowserHost
         public YiWriteBrowserHomePanel(float dpiScale)
         {
             _dpi = dpiScale <= 0 ? 1f : dpiScale;
-            _titleFont = YiWriteBrowserGlyph.UiFont(8.5f);
+            _titleFont = YiWriteBrowserGlyph.UiFont(9f);
             _emptyFont = YiWriteBrowserGlyph.UiFont(11f);
             Dock = DockStyle.Fill;
             BackColor = Color.White;
@@ -130,15 +130,15 @@ namespace WordAddIn1.BrowserHost
             }
 
             LayoutTiles(out List<Rectangle> tiles, out Rectangle expand);
-            int circle = Scale(48);
+            int circle = Scale(56);
             for (int i = 0; i < tiles.Count; i++)
             {
                 YiWriteBrowserHistoryEntry entry = _entries[i];
                 Rectangle tile = tiles[i];
-                var bubble = new Rectangle(tile.X + (tile.Width - circle) / 2, tile.Y + Scale(4), circle, circle);
+                var bubble = new Rectangle(tile.X + (tile.Width - circle) / 2, tile.Y + Scale(2), circle, circle);
                 if (i == _hot)
                 {
-                    using (var brush = new SolidBrush(Color.FromArgb(0xF1, 0xF3, 0xF4)))
+                    using (var brush = new SolidBrush(Color.FromArgb(0xD2, 0xE3, 0xFC)))
                     {
                         g.FillEllipse(brush, Rectangle.Inflate(bubble, Scale(4), Scale(4)));
                     }
@@ -146,17 +146,18 @@ namespace WordAddIn1.BrowserHost
 
                 YiWriteBrowserGlyph.DrawSiteTile(g, bubble, entry.FaviconPng, entry.Title, entry.Url);
 
-                var text = new Rectangle(tile.X + Scale(2), bubble.Bottom + Scale(6), tile.Width - Scale(4), Scale(32));
+                var text = new Rectangle(tile.X, bubble.Bottom + Scale(8), tile.Width, Scale(20));
                 TextRenderer.DrawText(
                     g,
                     string.IsNullOrEmpty(entry.Title) ? entry.Url : entry.Title,
                     _titleFont,
                     text,
-                    YiWriteBrowserChromeTheme.TextMuted,
+                    Color.FromArgb(0x3C, 0x40, 0x43),
                     TextFormatFlags.HorizontalCenter
-                    | TextFormatFlags.WordBreak
+                    | TextFormatFlags.VerticalCenter
                     | TextFormatFlags.EndEllipsis
-                    | TextFormatFlags.TextBoxControl);
+                    | TextFormatFlags.SingleLine
+                    | TextFormatFlags.NoPadding);
             }
 
             if (expand.Width > 0)
@@ -178,14 +179,14 @@ namespace WordAddIn1.BrowserHost
 
         private void DrawExpand(Graphics g, Rectangle tile)
         {
-            int circle = Scale(48);
-            var bubble = new Rectangle(tile.X + (tile.Width - circle) / 2, tile.Y + Scale(4), circle, circle);
-            using (var brush = new SolidBrush(_hotExpand ? Color.FromArgb(0xE8, 0xEA, 0xED) : Color.FromArgb(0xF1, 0xF3, 0xF4)))
+            int circle = Scale(56);
+            var bubble = new Rectangle(tile.X + (tile.Width - circle) / 2, tile.Y + Scale(2), circle, circle);
+            using (var brush = new SolidBrush(_hotExpand ? Color.FromArgb(0xD2, 0xE3, 0xFC) : Color.FromArgb(0xE8, 0xF0, 0xFE)))
             {
                 g.FillEllipse(brush, bubble);
             }
 
-            using (var pen = new Pen(YiWriteBrowserChromeTheme.TextMuted, 1.6f))
+            using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), Math.Max(1.6f, 1.4f * _dpi)))
             {
                 int cx = bubble.X + bubble.Width / 2;
                 int cy = bubble.Y + bubble.Height / 2;
@@ -202,23 +203,23 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
-            var text = new Rectangle(tile.X, bubble.Bottom + Scale(6), tile.Width, Scale(20));
+            var text = new Rectangle(tile.X, bubble.Bottom + Scale(8), tile.Width, Scale(20));
             TextRenderer.DrawText(
                 g,
                 _expanded ? "收起" : "展开",
                 _titleFont,
                 text,
-                YiWriteBrowserChromeTheme.TextMuted,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Color.FromArgb(0x3C, 0x40, 0x43),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         private void LayoutTiles(out List<Rectangle> tiles, out Rectangle expand)
         {
             tiles = new List<Rectangle>();
             expand = Rectangle.Empty;
-            int tileW = Scale(84);
-            int tileH = Scale(96);
-            int gap = Scale(8);
+            int tileW = Scale(104);
+            int tileH = Scale(92);
+            int gap = Scale(4);
             int perRow = Math.Max(1, (Width - Scale(32)) / (tileW + gap));
             bool more = _entries.Count > perRow;
             int count = _entries.Count;
