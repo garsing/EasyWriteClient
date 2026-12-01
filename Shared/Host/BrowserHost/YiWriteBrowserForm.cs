@@ -58,6 +58,8 @@ namespace WordAddIn1.BrowserHost
         private bool _syncingAddress;
         private YiWriteBrowserLibrary _library;
         private string _libraryFolder;
+        private readonly HashSet<string> _largeIconTried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _upgradingIcons;
         private bool _customMaximized;
         private Rectangle _normalBounds;
         private bool _hasNormalBounds;
@@ -1302,6 +1304,53 @@ namespace WordAddIn1.BrowserHost
 
             _home.SetEntries(_library != null ? _library.RecentBySite(24) : null);
             _home.BringToFront();
+            _ = UpgradeHomeIconsAsync();
+        }
+
+        private async Task UpgradeHomeIconsAsync()
+        {
+            if (_upgradingIcons || _library == null || _closing)
+            {
+                return;
+            }
+
+            _upgradingIcons = true;
+            try
+            {
+                IList<YiWriteBrowserHistoryEntry> entries = _library.RecentBySite(24);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (_closing || _library == null)
+                    {
+                        return;
+                    }
+
+                    YiWriteBrowserHistoryEntry entry = entries[i];
+                    if (entry == null || string.IsNullOrEmpty(entry.Url) || _largeIconTried.Contains(entry.Url))
+                    {
+                        continue;
+                    }
+
+                    if (YiWriteBrowserIcons.Edge(entry.FaviconPng) >= YiWriteBrowserIcons.MinTileEdge)
+                    {
+                        _largeIconTried.Add(entry.Url);
+                        continue;
+                    }
+
+                    _largeIconTried.Add(entry.Url);
+                    byte[] png = await YiWriteBrowserIcons.TryDownloadBestAsync(entry.Url, null).ConfigureAwait(true);
+                    if (_closing || _library == null || png == null)
+                    {
+                        continue;
+                    }
+
+                    _library.UpdateMeta(entry.Url, null, png);
+                }
+            }
+            finally
+            {
+                _upgradingIcons = false;
+            }
         }
 
         private void SyncStar()

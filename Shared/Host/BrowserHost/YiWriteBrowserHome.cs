@@ -144,14 +144,7 @@ namespace WordAddIn1.BrowserHost
                     }
                 }
 
-                using (GraphicsPath clip = new GraphicsPath())
-                {
-                    clip.AddEllipse(bubble);
-                    GraphicsState state = g.Save();
-                    g.SetClip(clip);
-                    YiWriteBrowserGlyph.DrawImageOrLetter(g, bubble, entry.FaviconPng, entry.Title, entry.Url);
-                    g.Restore(state);
-                }
+                YiWriteBrowserGlyph.DrawSiteTile(g, bubble, entry.FaviconPng, entry.Title, entry.Url);
 
                 var text = new Rectangle(tile.X + Scale(2), bubble.Bottom + Scale(6), tile.Width - Scale(4), Scale(32));
                 TextRenderer.DrawText(

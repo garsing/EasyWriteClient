@@ -26,6 +26,8 @@ namespace WordAddIn1.BrowserHost
         private TaskCompletionSource<bool> _scriptDialogSignal;
         private Image _favicon;
         private byte[] _faviconPng;
+        private int _faviconEdge;
+        private int _iconEpoch;
 
         public YiWriteBrowserPage(string tabUuid)
         {
@@ -473,6 +475,7 @@ namespace WordAddIn1.BrowserHost
 
         private void OnSourceChanged(object sender, CoreWebView2SourceChangedEventArgs e)
         {
+            _iconEpoch++;
             ClearFavicon();
             RefreshUrlAndTitle();
         }
@@ -495,7 +498,113 @@ namespace WordAddIn1.BrowserHost
             {
                 recorded(this, EventArgs.Empty);
             }
+
+            LoadLargeIcon();
         }
+
+        private async void LoadLargeIcon()
+        {
+            int epoch = _iconEpoch;
+            string pageUrl = CurrentUrl;
+            CoreWebView2 core = Core;
+            var hrefs = new System.Collections.Generic.List<string>();
+            try
+            {
+                if (core != null)
+                {
+                    string raw = await core.ExecuteScriptAsync(LargeIconScript).ConfigureAwait(true);
+                    string manifest;
+                    hrefs = ParseIconScript(raw, out manifest);
+                    if (!string.IsNullOrEmpty(manifest))
+                    {
+                        System.Collections.Generic.IList<string> fromManifest =
+                            await YiWriteBrowserIcons.ReadManifestIconsAsync(manifest).ConfigureAwait(true);
+                        if (fromManifest != null && fromManifest.Count > 0)
+                        {
+                            hrefs.InsertRange(0, fromManifest);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (_disposed || epoch != _iconEpoch)
+            {
+                return;
+            }
+
+            byte[] png = await YiWriteBrowserIcons.TryDownloadBestAsync(pageUrl, hrefs).ConfigureAwait(true);
+            if (_disposed || epoch != _iconEpoch || png == null)
+            {
+                return;
+            }
+
+            if (!string.Equals(CurrentUrl, pageUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            try
+            {
+                using (var ms = new MemoryStream(png, false))
+                using (Image raw = Image.FromStream(ms))
+                {
+                    AssignFavicon(new Bitmap(raw), png);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static System.Collections.Generic.List<string> ParseIconScript(string raw, out string manifest)
+        {
+            manifest = "";
+            var hrefs = new System.Collections.Generic.List<string>();
+            if (string.IsNullOrWhiteSpace(raw) || raw == "null")
+            {
+                return hrefs;
+            }
+
+            JToken token = JToken.Parse(raw);
+            if (token.Type == JTokenType.String)
+            {
+                token = JToken.Parse(token.Value<string>() ?? "");
+            }
+
+            manifest = (string)token["manifest"] ?? "";
+            JArray list = token["hrefs"] as JArray;
+            if (list == null)
+            {
+                return hrefs;
+            }
+
+            foreach (JToken item in list)
+            {
+                string href = item.Type == JTokenType.String ? item.Value<string>() : null;
+                if (!string.IsNullOrWhiteSpace(href))
+                {
+                    hrefs.Add(href);
+                }
+            }
+
+            return hrefs;
+        }
+
+        private const string LargeIconScript =
+            "(function(){"
+            + "function score(rel,sizes){var max=0;if(sizes){var parts=sizes.split(' ');for(var i=0;i<parts.length;i++){var p=parts[i].toLowerCase();if(p==='any'){max=Math.max(max,256);continue;}var bits=p.split('x');var n=parseInt(bits[0],10);if(!isNaN(n))max=Math.max(max,n);}}"
+            + "if(max>0)return max;if(rel.indexOf('apple-touch')>=0)return 180;if(rel.indexOf('shortcut')>=0)return 16;return 32;}"
+            + "var nodes=document.querySelectorAll('link[rel]');var icons=[];var manifest='';"
+            + "for(var i=0;i<nodes.length;i++){var rel=(nodes[i].rel||'').toLowerCase();"
+            + "if(rel.indexOf('manifest')>=0&&!manifest){manifest=nodes[i].href||'';continue;}"
+            + "if(rel.indexOf('icon')<0)continue;var sizes='';try{sizes=nodes[i].sizes?(nodes[i].sizes.value||''):'';}catch(e){}"
+            + "var href=nodes[i].href||'';if(!href||/\\.svg($|\\?)/i.test(href))continue;icons.push({href:href,score:score(rel,sizes)});}"
+            + "icons.sort(function(a,b){return b.score-a.score;});var hrefs=[];"
+            + "for(var j=0;j<icons.length&&hrefs.length<5;j++)hrefs.push(icons[j].href);"
+            + "return JSON.stringify({hrefs:hrefs,manifest:manifest});})()";
 
         private async void OnFaviconChanged(object sender, object e)
         {
@@ -539,19 +648,7 @@ namespace WordAddIn1.BrowserHost
                         return;
                     }
 
-                    Image previous = _favicon;
-                    _favicon = image;
-                    _faviconPng = bytes.Length <= 64 * 1024 ? bytes : null;
-                    if (previous != null)
-                    {
-                        previous.Dispose();
-                    }
-                }
-
-                EventHandler favicon = FaviconChanged;
-                if (favicon != null)
-                {
-                    favicon(this, EventArgs.Empty);
+                    AssignFavicon(image, bytes);
                 }
             }
             catch
@@ -559,8 +656,39 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        private void AssignFavicon(Bitmap image, byte[] png)
+        {
+            if (image == null)
+            {
+                return;
+            }
+
+            int edge = Math.Min(image.Width, image.Height);
+            if (edge <= 0 || edge < _faviconEdge)
+            {
+                image.Dispose();
+                return;
+            }
+
+            _faviconEdge = edge;
+            Image previous = _favicon;
+            _favicon = image;
+            _faviconPng = png != null && png.Length <= 64 * 1024 ? png : null;
+            if (previous != null)
+            {
+                previous.Dispose();
+            }
+
+            EventHandler favicon = FaviconChanged;
+            if (favicon != null)
+            {
+                favicon(this, EventArgs.Empty);
+            }
+        }
+
         private void ClearFavicon()
         {
+            _faviconEdge = 0;
             Image previous = _favicon;
             _favicon = null;
             _faviconPng = null;

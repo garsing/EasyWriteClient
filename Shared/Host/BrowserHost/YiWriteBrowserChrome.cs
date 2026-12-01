@@ -418,8 +418,7 @@ namespace WordAddIn1.BrowserHost
                 {
                     try
                     {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.DrawImage(favicon, iconBox);
+                        YiWriteBrowserGlyph.DrawCrisp(g, iconBox, favicon);
                         drawn = true;
                     }
                     catch

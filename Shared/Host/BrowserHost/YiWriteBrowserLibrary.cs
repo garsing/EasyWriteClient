@@ -142,7 +142,7 @@ namespace WordAddIn1.BrowserHost
                     existing.Title = cleaned;
                 }
 
-                if (b64 != null)
+                if (b64 != null && YiWriteBrowserIcons.Edge(png) >= YiWriteBrowserIcons.Edge(existing.FaviconPng))
                 {
                     existing.FaviconPng = b64;
                 }
@@ -175,7 +175,9 @@ namespace WordAddIn1.BrowserHost
             }
 
             string b64 = ToStoredPng(png);
-            if (b64 != null && !string.Equals(b64, existing.FaviconPng, StringComparison.Ordinal))
+            if (b64 != null
+                && YiWriteBrowserIcons.Edge(png) >= YiWriteBrowserIcons.Edge(existing.FaviconPng)
+                && !string.Equals(b64, existing.FaviconPng, StringComparison.Ordinal))
             {
                 existing.FaviconPng = b64;
                 changed = true;
@@ -1200,15 +1202,18 @@ namespace WordAddIn1.BrowserHost
 
             try
             {
-                using (var ms = new MemoryStream(png))
-                using (Image image = Image.FromStream(ms))
+                using (Bitmap source = DecodePng(png))
                 {
+                    if (source == null)
+                    {
+                        return null;
+                    }
+
                     var bmp = new Bitmap(size, size);
                     using (Graphics g = Graphics.FromImage(bmp))
                     {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.Clear(Color.Transparent);
-                        g.DrawImage(image, new Rectangle(0, 0, size, size));
+                        DrawCrisp(g, new Rectangle(0, 0, size, size), source);
                     }
 
                     return bmp;
@@ -1217,6 +1222,15 @@ namespace WordAddIn1.BrowserHost
             catch
             {
                 return null;
+            }
+        }
+
+        private static Bitmap DecodePng(byte[] png)
+        {
+            using (var ms = new MemoryStream(png))
+            using (Image image = Image.FromStream(ms))
+            {
+                return new Bitmap(image);
             }
         }
 
@@ -1270,15 +1284,84 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        public static void DrawSiteTile(Graphics g, Rectangle bubble, string pngBase64, string title, string url)
+        {
+            Bitmap icon = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(pngBase64))
+                {
+                    icon = DecodePng(Convert.FromBase64String(pngBase64));
+                }
+            }
+            catch
+            {
+                icon = null;
+            }
+
+            if (icon != null && Math.Min(icon.Width, icon.Height) >= YiWriteBrowserIcons.MinTileEdge)
+            {
+                try
+                {
+                    using (var clip = new GraphicsPath())
+                    {
+                        clip.AddEllipse(bubble);
+                        GraphicsState state = g.Save();
+                        g.SetClip(clip);
+                        float scale = Math.Max(bubble.Width / (float)icon.Width, bubble.Height / (float)icon.Height);
+                        int width = Math.Max(1, (int)Math.Ceiling(icon.Width * scale));
+                        int height = Math.Max(1, (int)Math.Ceiling(icon.Height * scale));
+                        var dest = new Rectangle(
+                            bubble.X + (bubble.Width - width) / 2,
+                            bubble.Y + (bubble.Height - height) / 2,
+                            width,
+                            height);
+                        InterpolationMode previousMode = g.InterpolationMode;
+                        PixelOffsetMode previousPixel = g.PixelOffsetMode;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(icon, dest);
+                        g.InterpolationMode = previousMode;
+                        g.PixelOffsetMode = previousPixel;
+                        g.Restore(state);
+                    }
+                }
+                finally
+                {
+                    icon.Dispose();
+                }
+
+                return;
+            }
+
+            if (icon != null)
+            {
+                icon.Dispose();
+            }
+
+            DrawLetter(g, bubble, Letter(title, url), ColorFor(url ?? title));
+        }
+
         public static void DrawImageOrLetter(Graphics g, Rectangle box, string pngBase64, string title, string url)
         {
-            Bitmap icon = BitmapFromBase64(pngBase64, Math.Max(box.Width, 1));
+            Bitmap icon = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(pngBase64))
+                {
+                    icon = DecodePng(Convert.FromBase64String(pngBase64));
+                }
+            }
+            catch
+            {
+                icon = null;
+            }
+
             if (icon != null)
             {
                 try
                 {
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(icon, box);
+                    DrawCrisp(g, box, icon);
                 }
                 finally
                 {
@@ -1289,6 +1372,55 @@ namespace WordAddIn1.BrowserHost
             }
 
             DrawLetter(g, box, Letter(title, url), ColorFor(url ?? title));
+        }
+
+        public static void DrawCrisp(Graphics g, Rectangle box, Image icon)
+        {
+            if (icon.Width <= 0 || icon.Height <= 0 || box.Width <= 0 || box.Height <= 0)
+            {
+                return;
+            }
+
+            int destW;
+            int destH;
+            InterpolationMode mode;
+            if (icon.Width <= box.Width && icon.Height <= box.Height)
+            {
+                int factor = Math.Min(box.Width / icon.Width, box.Height / icon.Height);
+                if (factor < 1)
+                {
+                    factor = 1;
+                }
+
+                destW = icon.Width * factor;
+                destH = icon.Height * factor;
+                mode = InterpolationMode.NearestNeighbor;
+            }
+            else
+            {
+                float scale = Math.Min(box.Width / (float)icon.Width, box.Height / (float)icon.Height);
+                destW = Math.Max(1, (int)Math.Round(icon.Width * scale));
+                destH = Math.Max(1, (int)Math.Round(icon.Height * scale));
+                mode = InterpolationMode.HighQualityBicubic;
+            }
+
+            var target = new Rectangle(
+                box.X + (box.Width - destW) / 2,
+                box.Y + (box.Height - destH) / 2,
+                destW,
+                destH);
+            InterpolationMode previousMode = g.InterpolationMode;
+            PixelOffsetMode previousPixel = g.PixelOffsetMode;
+            CompositingQuality previousQuality = g.CompositingQuality;
+            g.InterpolationMode = mode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingQuality = mode == InterpolationMode.NearestNeighbor
+                ? CompositingQuality.HighSpeed
+                : CompositingQuality.HighQuality;
+            g.DrawImage(icon, target);
+            g.InterpolationMode = previousMode;
+            g.PixelOffsetMode = previousPixel;
+            g.CompositingQuality = previousQuality;
         }
     }
 }
