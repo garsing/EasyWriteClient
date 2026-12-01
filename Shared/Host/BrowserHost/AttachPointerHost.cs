@@ -163,6 +163,9 @@ namespace WordAddIn1.BrowserHost
                     await BrowserDomClickableSupplement
                         .MergeAsync(cdp, built, stampFrame, sessionId)
                         .ConfigureAwait(true);
+                    await BrowserDomListenerSupplement
+                        .MergeAsync(cdp, built, stampFrame, sessionId)
+                        .ConfigureAwait(true);
                     await BrowserDomClickableSupplement
                         .PruneHiddenRowsAsync(cdp, built, sessionId)
                         .ConfigureAwait(true);
@@ -786,6 +789,9 @@ namespace WordAddIn1.BrowserHost
 
             BrowserFrameResolver.Stamp(built, frameId, frameMap, ax.SessionId);
             await BrowserDomClickableSupplement
+                .MergeAsync(cdp, built, frameId, ax.SessionId)
+                .ConfigureAwait(true);
+            await BrowserDomListenerSupplement
                 .MergeAsync(cdp, built, frameId, ax.SessionId)
                 .ConfigureAwait(true);
             await BrowserDomClickableSupplement

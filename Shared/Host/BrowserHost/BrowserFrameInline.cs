@@ -125,6 +125,9 @@ namespace WordAddIn1.BrowserHost
                 await BrowserDomClickableSupplement
                     .MergeAsync(cdp, child, childId, ax.SessionId)
                     .ConfigureAwait(true);
+                await BrowserDomListenerSupplement
+                    .MergeAsync(cdp, child, childId, ax.SessionId)
+                    .ConfigureAwait(true);
                 await BrowserDomClickableSupplement
                     .PruneHiddenRowsAsync(cdp, child, ax.SessionId)
                     .ConfigureAwait(true);
