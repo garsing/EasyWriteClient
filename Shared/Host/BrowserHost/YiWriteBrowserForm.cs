@@ -1378,7 +1378,7 @@ namespace WordAddIn1.BrowserHost
                 return;
             }
 
-            _suggest.ShowItems(this, _addressBar.OmniboxScreenBounds, _library.Match(_addressBox.Text, 12));
+            _suggest.ShowItems(this, _addressBar.OmniboxScreenBounds, _library.Match(_addressBox.Text, 12), _addressBox.Text);
         }
 
         private void DeleteSuggestedVisit()

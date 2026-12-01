@@ -19,7 +19,9 @@ namespace WordAddIn1.BrowserHost
         private readonly float _dpi;
         private readonly Font _titleFont;
         private readonly Font _urlFont;
+        private readonly Font _urlBoldFont;
         private readonly List<YiWriteBrowserHistoryEntry> _items = new List<YiWriteBrowserHistoryEntry>();
+        private string _query = "";
         private int _selected = -1;
         private int _hot = -1;
         private int _scroll;
@@ -27,8 +29,9 @@ namespace WordAddIn1.BrowserHost
         public YiWriteBrowserSuggestPopup(float dpiScale)
         {
             _dpi = dpiScale <= 0 ? 1f : dpiScale;
-            _titleFont = YiWriteBrowserGlyph.UiFont(9.5f);
-            _urlFont = YiWriteBrowserGlyph.UiFont(8f);
+            _titleFont = YiWriteBrowserGlyph.UiFont(10f);
+            _urlFont = YiWriteBrowserGlyph.UiFont(10f);
+            _urlBoldFont = YiWriteBrowserGlyph.UiFont(10f, FontStyle.Bold);
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -66,9 +69,10 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        public void ShowItems(Form owner, Rectangle anchor, IList<YiWriteBrowserHistoryEntry> items)
+        public void ShowItems(Form owner, Rectangle anchor, IList<YiWriteBrowserHistoryEntry> items, string query)
         {
             _items.Clear();
+            _query = query ?? "";
             if (items != null)
             {
                 _items.AddRange(items);
@@ -256,22 +260,10 @@ namespace WordAddIn1.BrowserHost
                     }
                 }
 
-                var titleRect = new Rectangle(textLeft, bounds.Y + Scale(4), Math.Max(8, textRight - textLeft), Scale(18));
-                var urlRect = new Rectangle(textLeft, titleRect.Bottom, titleRect.Width, Scale(16));
-                TextRenderer.DrawText(
+                DrawSuggestionLine(
                     g,
-                    string.IsNullOrEmpty(item.Title) ? item.Url : item.Title,
-                    _titleFont,
-                    titleRect,
-                    YiWriteBrowserChromeTheme.Text,
-                    TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                TextRenderer.DrawText(
-                    g,
-                    item.Url ?? "",
-                    _urlFont,
-                    urlRect,
-                    YiWriteBrowserChromeTheme.TextMuted,
-                    TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    new Rectangle(textLeft, bounds.Y, Math.Max(8, textRight - textLeft), bounds.Height),
+                    item);
             }
         }
 
@@ -281,6 +273,7 @@ namespace WordAddIn1.BrowserHost
             {
                 _titleFont.Dispose();
                 _urlFont.Dispose();
+                _urlBoldFont.Dispose();
             }
 
             base.Dispose(disposing);
@@ -305,7 +298,7 @@ namespace WordAddIn1.BrowserHost
 
         private int RowHeight
         {
-            get { return Scale(44); }
+            get { return Scale(34); }
         }
 
         private Rectangle RowBounds(int index)
@@ -334,6 +327,185 @@ namespace WordAddIn1.BrowserHost
             }
 
             return -1;
+        }
+
+        private void DrawSuggestionLine(Graphics g, Rectangle bounds, YiWriteBrowserHistoryEntry item)
+        {
+            string title = (item.Title ?? "").Trim();
+            string url = DisplayUrl(item.Url);
+            int match = -1;
+            int matchLen = 0;
+            string needle = MatchNeedle(_query);
+            if (needle.Length > 0 && url.Length > 0)
+            {
+                match = url.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+                if (match >= 0)
+                {
+                    matchLen = needle.Length;
+                }
+            }
+
+            if (title.Length == 0)
+            {
+                DrawUrl(g, bounds, url, match, matchLen);
+                return;
+            }
+
+            string separator = url.Length == 0 ? "" : " - ";
+            int sepWidth = separator.Length == 0 ? 0 : Measure(g, separator, _titleFont);
+            int urlWidth = MeasureUrl(g, url, match, matchLen);
+            int titleWidth = Measure(g, title, _titleFont);
+            int titleLimit = titleWidth;
+            int urlLimit = urlWidth;
+            int available = bounds.Width;
+            if (titleWidth + sepWidth + urlWidth > available)
+            {
+                int urlFloor = Math.Min(urlWidth, Math.Max(Scale(96), available / 2));
+                titleLimit = Math.Max(0, available - sepWidth - urlFloor);
+                urlLimit = Math.Max(0, available - sepWidth - Math.Min(titleWidth, titleLimit));
+                if (titleLimit < Scale(24) && titleWidth > 0)
+                {
+                    titleLimit = Math.Min(titleWidth, Math.Max(Scale(24), available / 3));
+                    urlLimit = Math.Max(0, available - sepWidth - titleLimit);
+                }
+            }
+
+            int x = bounds.X;
+            if (titleLimit > 0)
+            {
+                var titleRect = new Rectangle(x, bounds.Y, titleLimit, bounds.Height);
+                TextRenderer.DrawText(
+                    g,
+                    title,
+                    _titleFont,
+                    titleRect,
+                    YiWriteBrowserChromeTheme.Text,
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                x += Math.Min(titleLimit, titleWidth);
+            }
+
+            if (separator.Length > 0 && x < bounds.Right)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    separator,
+                    _titleFont,
+                    new Rectangle(x, bounds.Y, sepWidth, bounds.Height),
+                    YiWriteBrowserChromeTheme.Text,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                x += sepWidth;
+            }
+
+            if (url.Length > 0 && urlLimit > 0)
+            {
+                DrawUrl(g, new Rectangle(x, bounds.Y, urlLimit, bounds.Height), url, match, matchLen);
+            }
+        }
+
+        private void DrawUrl(Graphics g, Rectangle bounds, string url, int match, int matchLen)
+        {
+            string before = match > 0 ? url.Substring(0, match) : "";
+            string mid = match >= 0 ? url.Substring(match, matchLen) : "";
+            string after = match >= 0 ? url.Substring(match + matchLen) : url;
+            int x = bounds.X;
+            int right = bounds.Right;
+            x = DrawUrlPiece(g, before, _urlFont, x, bounds.Y, bounds.Height, right, false);
+            x = DrawUrlPiece(g, mid, _urlBoldFont, x, bounds.Y, bounds.Height, right, after.Length == 0);
+            DrawUrlPiece(g, after, _urlFont, x, bounds.Y, bounds.Height, right, true);
+        }
+
+        private static int DrawUrlPiece(Graphics g, string text, Font font, int x, int y, int height, int right, bool ellipsis)
+        {
+            if (string.IsNullOrEmpty(text) || x >= right)
+            {
+                return x;
+            }
+
+            int available = right - x;
+            int width = Measure(g, text, font);
+            var rect = new Rectangle(x, y, Math.Min(width, available), height);
+            TextFormatFlags flags = TextFormatFlags.VerticalCenter
+                | TextFormatFlags.NoPadding
+                | TextFormatFlags.NoPrefix
+                | TextFormatFlags.SingleLine;
+            if (width > available)
+            {
+                if (!ellipsis)
+                {
+                    return right;
+                }
+
+                flags |= TextFormatFlags.EndEllipsis;
+                rect.Width = available;
+            }
+
+            TextRenderer.DrawText(g, text, font, rect, Color.FromArgb(0x1A, 0x73, 0xE8), flags);
+            return x + Math.Min(width, available);
+        }
+
+        private int MeasureUrl(Graphics g, string url, int match, int matchLen)
+        {
+            if (string.IsNullOrEmpty(url))
+            {
+                return 0;
+            }
+
+            if (match < 0)
+            {
+                return Measure(g, url, _urlFont);
+            }
+
+            string before = match > 0 ? url.Substring(0, match) : "";
+            string mid = url.Substring(match, matchLen);
+            string after = url.Substring(match + matchLen);
+            return Measure(g, before, _urlFont) + Measure(g, mid, _urlBoldFont) + Measure(g, after, _urlFont);
+        }
+
+        private static int Measure(Graphics g, string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return 0;
+            }
+
+            return TextRenderer.MeasureText(
+                g,
+                text,
+                font,
+                new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+        }
+
+        private static string DisplayUrl(string url)
+        {
+            string text = StripScheme(url);
+            if (text.EndsWith("/"))
+            {
+                text = text.Substring(0, text.Length - 1);
+            }
+
+            return text;
+        }
+
+        private static string MatchNeedle(string query)
+        {
+            return DisplayUrl(query).Trim();
+        }
+
+        private static string StripScheme(string url)
+        {
+            string text = (url ?? "").Trim();
+            if (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return text.Substring("https://".Length);
+            }
+
+            if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                return text.Substring("http://".Length);
+            }
+
+            return text;
         }
 
         private int Scale(int value)
