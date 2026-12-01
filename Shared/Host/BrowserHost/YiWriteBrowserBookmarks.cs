@@ -584,35 +584,106 @@ namespace WordAddIn1.BrowserHost
     {
         private readonly TextBox _name;
         private readonly ComboBox _folders;
+        private readonly Panel _nameFrame;
+        private readonly Button _doneButton;
+        private readonly Button _removeButton;
+        private readonly Bitmap _icon;
+        private readonly string _letter;
+        private readonly Color _letterColor;
+        private readonly float _dpi;
         private bool _done;
+        private bool _nameFocused;
 
         public YiWriteStarBubble(YiWriteBrowserLibrary library, string bookmarkId, bool justAdded, float dpi)
         {
+            _dpi = dpi <= 0 ? 1f : dpi;
             YiWriteBrowserBookmarkNode node = library.FindNode(bookmarkId);
-            Font = YiWriteBrowserGlyph.UiFont(9f);
-            Text = justAdded ? "已加入书签" : "修改书签";
-            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            _letter = YiWriteBrowserGlyph.Letter(node != null ? node.Title : "", node != null ? node.Url : "");
+            _letterColor = YiWriteBrowserGlyph.ColorFor(node != null ? (node.Url ?? node.Title) : "");
+            _icon = DecodeIcon(node != null ? node.FaviconPng : null);
+
+            FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ClientSize = new Size((int)(320 * dpi), (int)(168 * dpi));
-            int pad = (int)(16 * dpi);
-            var nameLabel = new Label { Text = "名称", AutoSize = true, Location = new Point(pad, pad) };
+            ShowIcon = false;
+            BackColor = Color.White;
+            DoubleBuffered = true;
+            Font = YiWriteBrowserGlyph.UiFont(9.5f);
+            ClientSize = new Size(Scale(448), Scale(200));
+
+            var title = new Label
+            {
+                Text = justAdded ? "已添加书签" : "修改书签",
+                Font = YiWriteBrowserGlyph.UiFont(12f, FontStyle.Bold),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(0x1F, 0x1F, 0x1F),
+                BackColor = Color.White,
+                Location = new Point(Scale(132), Scale(18))
+            };
+            var close = new Button
+            {
+                Text = "×",
+                FlatStyle = FlatStyle.Flat,
+                Font = YiWriteBrowserGlyph.UiFont(12f),
+                Size = new Size(Scale(28), Scale(28)),
+                BackColor = Color.White,
+                TabStop = false
+            };
+            close.FlatAppearance.BorderSize = 0;
+            close.FlatAppearance.MouseOverBackColor = Color.FromArgb(0xF1, 0xF3, 0xF4);
+            close.Location = new Point(ClientSize.Width - Scale(36), Scale(12));
+            close.Click += (s, e) => Commit(false);
+
+            int fieldX = Scale(184);
+            int fieldW = ClientSize.Width - fieldX - Scale(20);
+            var nameLabel = new Label
+            {
+                Text = "名称",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(0x3C, 0x40, 0x43),
+                BackColor = Color.White,
+                Location = new Point(Scale(132), Scale(64))
+            };
+            _nameFrame = new Panel
+            {
+                Location = new Point(fieldX, Scale(54)),
+                Size = new Size(fieldW, Scale(36)),
+                BackColor = Color.White
+            };
+            _nameFrame.Paint += PaintNameFrame;
             _name = new TextBox
             {
-                Left = pad,
-                Top = nameLabel.Bottom + 4,
-                Width = ClientSize.Width - pad * 2,
-                Text = node != null ? node.Title : ""
+                BorderStyle = BorderStyle.None,
+                Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                Text = node != null ? node.Title : "",
+                BackColor = Color.White
             };
-            var folderLabel = new Label { Text = "文件夹", AutoSize = true, Location = new Point(pad, _name.Bottom + 10) };
+            _name.GotFocus += (s, e) => { _nameFocused = true; _nameFrame.Invalidate(); };
+            _name.LostFocus += (s, e) => { _nameFocused = false; _nameFrame.Invalidate(); };
+            _nameFrame.Resize += (s, e) =>
+            {
+                int pad = Scale(8);
+                _name.SetBounds(pad, Math.Max(0, (_nameFrame.Height - _name.PreferredHeight) / 2), Math.Max(8, _nameFrame.Width - pad * 2), _name.PreferredHeight);
+            };
+            _nameFrame.Controls.Add(_name);
+            _name.SetBounds(Scale(8), Math.Max(0, (_nameFrame.Height - _name.PreferredHeight) / 2), Math.Max(8, _nameFrame.Width - Scale(16)), _name.PreferredHeight);
+
+            var folderLabel = new Label
+            {
+                Text = "文件夹",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(0x3C, 0x40, 0x43),
+                BackColor = Color.White,
+                Location = new Point(Scale(132), Scale(108))
+            };
             _folders = new ComboBox
             {
-                Left = pad,
-                Top = folderLabel.Bottom + 4,
-                Width = _name.Width,
-                DropDownStyle = ComboBoxStyle.DropDownList
+                Location = new Point(fieldX, Scale(100)),
+                Size = new Size(fieldW, Scale(32)),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.White
             };
             _folders.Items.Add(new FolderItem(null, "书签"));
             foreach (YiWriteBrowserBookmarkNode folder in library.AllFolders())
@@ -633,32 +704,34 @@ namespace WordAddIn1.BrowserHost
             }
 
             _folders.SelectedIndex = selected;
-            var remove = new Button
-            {
-                Text = "移除",
-                Width = (int)(72 * dpi),
-                Height = (int)(28 * dpi),
-                Left = pad,
-                Top = _folders.Bottom + 16
-            };
-            var done = new Button
-            {
-                Text = "完成",
-                Width = remove.Width,
-                Height = remove.Height,
-                Left = ClientSize.Width - pad - remove.Width,
-                Top = remove.Top
-            };
-            remove.Click += (s, e) => Commit(true);
-            done.Click += (s, e) => Commit(false);
+
+            _doneButton = Pill("完成", Color.FromArgb(0x1A, 0x73, 0xE8), Color.White);
+            _removeButton = Pill("移除", Color.FromArgb(0xD3, 0xE3, 0xFD), Color.FromArgb(0x1A, 0x73, 0xE8));
+            int btnW = Scale(76);
+            int btnH = Scale(36);
+            int btnY = ClientSize.Height - Scale(20) - btnH;
+            _removeButton.SetBounds(ClientSize.Width - Scale(20) - btnW, btnY, btnW, btnH);
+            _doneButton.SetBounds(_removeButton.Left - Scale(8) - btnW, btnY, btnW, btnH);
+            _removeButton.Click += (s, e) => Commit(true);
+            _doneButton.Click += (s, e) => Commit(false);
+            RoundControl(_doneButton, btnH / 2);
+            RoundControl(_removeButton, btnH / 2);
+
+            Controls.Add(title);
+            Controls.Add(close);
             Controls.Add(nameLabel);
-            Controls.Add(_name);
+            Controls.Add(_nameFrame);
             Controls.Add(folderLabel);
             Controls.Add(_folders);
-            Controls.Add(remove);
-            Controls.Add(done);
-            AcceptButton = done;
-            CancelButton = done;
+            Controls.Add(_doneButton);
+            Controls.Add(_removeButton);
+            AcceptButton = _doneButton;
+            CancelButton = _doneButton;
+            Shown += (s, e) =>
+            {
+                _name.Focus();
+                _name.SelectAll();
+            };
         }
 
         public event YiWriteBrowserRemoveHandler Committed;
@@ -679,21 +752,60 @@ namespace WordAddIn1.BrowserHost
 
         public void ShowAt(Form owner, Rectangle anchor)
         {
+            ApplyShape();
             Rectangle screen = Screen.FromRectangle(anchor).WorkingArea;
-            int x = anchor.Left;
-            int y = anchor.Bottom + 6;
+            int x = anchor.Left - Scale(40);
+            int y = anchor.Bottom + Scale(8);
             if (x + Width > screen.Right)
             {
-                x = screen.Right - Width;
+                x = screen.Right - Width - Scale(8);
             }
 
             if (y + Height > screen.Bottom)
             {
-                y = anchor.Top - Height - 6;
+                y = anchor.Top - Height - Scale(8);
             }
 
             Location = new Point(Math.Max(screen.Left, x), Math.Max(screen.Top, y));
             Show(owner);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x00020000;
+                return cp;
+            }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.White);
+            var card = new Rectangle(Scale(20), Scale(52), Scale(96), Scale(96));
+            using (GraphicsPath path = Round(card, Scale(12)))
+            using (var pen = new Pen(Color.FromArgb(0xE0, 0xE0, 0xE0)))
+            {
+                g.DrawPath(pen, path);
+            }
+
+            int glyph = Scale(36);
+            var iconBox = new Rectangle(
+                card.X + (card.Width - glyph) / 2,
+                card.Y + (card.Height - glyph) / 2,
+                glyph,
+                glyph);
+            if (_icon != null)
+            {
+                YiWriteBrowserGlyph.DrawCrisp(g, iconBox, _icon);
+            }
+            else
+            {
+                YiWriteBrowserGlyph.DrawLetter(g, iconBox, _letter, _letterColor);
+            }
         }
 
         protected override void OnDeactivate(EventArgs e)
@@ -705,6 +817,29 @@ namespace WordAddIn1.BrowserHost
             }
 
             Commit(false);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _icon != null)
+            {
+                _icon.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private void PaintNameFrame(object sender, PaintEventArgs e)
+        {
+            var panel = (Control)sender;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
+            Color color = _nameFocused ? Color.FromArgb(0x1A, 0x73, 0xE8) : Color.FromArgb(0xDA, 0xDC, 0xE0);
+            using (GraphicsPath path = Round(bounds, Scale(8)))
+            using (var pen = new Pen(color, _nameFocused ? 2f : 1f))
+            {
+                e.Graphics.DrawPath(pen, path);
+            }
         }
 
         private void Commit(bool removed)
@@ -722,6 +857,88 @@ namespace WordAddIn1.BrowserHost
             }
 
             Close();
+        }
+
+        private void ApplyShape()
+        {
+            using (GraphicsPath path = Round(new Rectangle(0, 0, Width, Height), Scale(16)))
+            {
+                Region previous = Region;
+                Region = new Region(path);
+                if (previous != null)
+                {
+                    previous.Dispose();
+                }
+            }
+        }
+
+        private Button Pill(string text, Color back, Color fore)
+        {
+            var button = new Button
+            {
+                Text = text,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = back,
+                ForeColor = fore,
+                Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                TabStop = false
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = back;
+            return button;
+        }
+
+        private int Scale(int value)
+        {
+            return (int)Math.Round(value * _dpi);
+        }
+
+        private static void RoundControl(Control control, int radius)
+        {
+            using (GraphicsPath path = Round(new Rectangle(0, 0, control.Width, control.Height), radius))
+            {
+                control.Region = new Region(path);
+            }
+        }
+
+        private static GraphicsPath Round(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(Math.Max(1, bounds.Width), Math.Max(1, bounds.Height)) / 2));
+            int d = r * 2;
+            if (bounds.Width < 2 || bounds.Height < 2)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static Bitmap DecodeIcon(string pngBase64)
+        {
+            if (string.IsNullOrEmpty(pngBase64))
+            {
+                return null;
+            }
+
+            try
+            {
+                using (var ms = new System.IO.MemoryStream(Convert.FromBase64String(pngBase64)))
+                using (Image image = Image.FromStream(ms))
+                {
+                    return new Bitmap(image);
+                }
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private sealed class FolderItem
