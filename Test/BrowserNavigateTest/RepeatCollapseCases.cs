@@ -65,6 +65,8 @@ namespace BrowserNavigateTest
             BrowserAxBuildResult built = BrowserAxTreeBuilder.BuildOverview(json);
             string tree = MustOk(built);
             MustContain(tree, "共 10 项，当前 1-10");
+            MustContain(tree, "已折叠，只展开第1项，第2-10项只留一行、内部没有显示全。要看某一项内部，对该行 ref 再 snapshot");
+            MustContain(tree, "(未展开)");
             Equal(CountOf(tree, "INNER"), 1, "只有窗口第一项展开");
             MustRef(tree, "Q002");
             MustRef(tree, "Q010");

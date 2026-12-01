@@ -377,7 +377,7 @@ namespace WordAddIn1.BrowserHost
                             }
                         }
 
-                        AppendLine(sb, depth + 1, itemRole, itemName, oneRef, note: null);
+                        AppendLine(sb, depth + 1, itemRole, itemName, oneRef, "未展开");
                         PushPrinted(item.BackendDomNodeId, item.Role);
                         printedEnd = n;
                     }
@@ -390,6 +390,23 @@ namespace WordAddIn1.BrowserHost
                     if (headerRef != null && refs.TryGetValue(headerRef, out BrowserRefEntry header))
                     {
                         header.Name = actual;
+                    }
+                }
+
+                if (printedEnd > start)
+                {
+                    string shown = "共 " + run.Count + " 项，当前 " + start + "-" + printedEnd;
+                    string foldNote = "已折叠，只展开第" + start
+                        + "项，第" + (start + 1) + "-" + printedEnd
+                        + "项只留一行、内部没有显示全。要看某一项内部，对该行 ref 再 snapshot";
+                    int at = sb.ToString().IndexOf(shown, StringComparison.Ordinal);
+                    if (at >= 0)
+                    {
+                        int lineBreak = sb.ToString().IndexOf(Environment.NewLine, at, StringComparison.Ordinal);
+                        if (lineBreak >= 0)
+                        {
+                            sb.Insert(lineBreak, " (" + foldNote + ")");
+                        }
                     }
                 }
 
