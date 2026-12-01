@@ -1274,6 +1274,22 @@ namespace WordAddIn1.BrowserHost
             _bookmarks.ShowStar(_front.CurrentUrl, _front.CurrentTitle, _front.FaviconPng, _addressBar.StarScreenBounds);
         }
 
+        internal void AddCurrentBookmark()
+        {
+            if (_front == null || _library == null || !YiWriteBrowserLibrary.IsHttp(_front.CurrentUrl))
+            {
+                return;
+            }
+
+            if (_library.IsBookmarked(_front.CurrentUrl))
+            {
+                return;
+            }
+
+            string title = string.IsNullOrWhiteSpace(_front.CurrentTitle) ? _front.CurrentUrl : _front.CurrentTitle;
+            _library.AddBookmark(_library.LastFolderId, title, _front.CurrentUrl, _front.FaviconPng);
+        }
+
         private void BindLibrary(string folder)
         {
             if (_library != null && string.Equals(_libraryFolder, folder, StringComparison.OrdinalIgnoreCase))
