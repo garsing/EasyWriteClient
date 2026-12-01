@@ -583,16 +583,20 @@ namespace WordAddIn1.BrowserHost
     internal sealed class YiWriteStarBubble : Form
     {
         private readonly TextBox _name;
-        private readonly ComboBox _folders;
         private readonly Panel _nameFrame;
+        private readonly Panel _folderFrame;
+        private readonly List<FolderItem> _folderItems = new List<FolderItem>();
         private readonly Button _doneButton;
         private readonly Button _removeButton;
         private readonly Bitmap _icon;
         private readonly string _letter;
         private readonly Color _letterColor;
         private readonly float _dpi;
+        private int _folderIndex;
         private bool _done;
         private bool _nameFocused;
+        private bool _folderOpen;
+        private FolderMenu _folderMenu;
 
         public YiWriteStarBubble(YiWriteBrowserLibrary library, string bookmarkId, bool justAdded, float dpi)
         {
@@ -604,6 +608,7 @@ namespace WordAddIn1.BrowserHost
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
             ShowIcon = false;
             BackColor = Color.White;
@@ -666,7 +671,7 @@ namespace WordAddIn1.BrowserHost
                 _name.SetBounds(pad, Math.Max(0, (_nameFrame.Height - _name.PreferredHeight) / 2), Math.Max(8, _nameFrame.Width - pad * 2), _name.PreferredHeight);
             };
             _nameFrame.Controls.Add(_name);
-            _name.SetBounds(Scale(8), Math.Max(0, (_nameFrame.Height - _name.PreferredHeight) / 2), Math.Max(8, _nameFrame.Width - Scale(16)), _name.PreferredHeight);
+            _name.SetBounds(Scale(10), Math.Max(0, (_nameFrame.Height - _name.PreferredHeight) / 2), Math.Max(8, _nameFrame.Width - Scale(20)), _name.PreferredHeight);
 
             var folderLabel = new Label
             {
@@ -676,34 +681,38 @@ namespace WordAddIn1.BrowserHost
                 BackColor = Color.White,
                 Location = new Point(Scale(132), Scale(108))
             };
-            _folders = new ComboBox
+            _folderFrame = new Panel
             {
                 Location = new Point(fieldX, Scale(100)),
-                Size = new Size(fieldW, Scale(32)),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Font = YiWriteBrowserGlyph.UiFont(9.5f),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.White
+                Size = new Size(fieldW, Scale(36)),
+                BackColor = Color.White,
+                Cursor = Cursors.Hand
             };
-            _folders.Items.Add(new FolderItem(null, "书签"));
+            _folderItems.Add(new FolderItem(null, "书签"));
             foreach (YiWriteBrowserBookmarkNode folder in library.AllFolders())
             {
-                _folders.Items.Add(new FolderItem(folder.Id, library.FolderLabel(folder.Id)));
+                _folderItems.Add(new FolderItem(folder.Id, library.FolderLabel(folder.Id)));
             }
 
             string parent = node != null ? node.ParentId : null;
-            int selected = 0;
-            for (int i = 0; i < _folders.Items.Count; i++)
+            _folderIndex = 0;
+            for (int i = 0; i < _folderItems.Count; i++)
             {
-                FolderItem item = (FolderItem)_folders.Items[i];
-                if (string.Equals(item.Id ?? "", parent ?? "", StringComparison.Ordinal))
+                if (string.Equals(_folderItems[i].Id ?? "", parent ?? "", StringComparison.Ordinal))
                 {
-                    selected = i;
+                    _folderIndex = i;
                     break;
                 }
             }
 
-            _folders.SelectedIndex = selected;
+            _folderFrame.Paint += PaintFolderFrame;
+            _folderFrame.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ToggleFolders();
+                }
+            };
 
             _doneButton = Pill("完成", Color.FromArgb(0x1A, 0x73, 0xE8), Color.White);
             _removeButton = Pill("移除", Color.FromArgb(0xD3, 0xE3, 0xFD), Color.FromArgb(0x1A, 0x73, 0xE8));
@@ -722,7 +731,7 @@ namespace WordAddIn1.BrowserHost
             Controls.Add(nameLabel);
             Controls.Add(_nameFrame);
             Controls.Add(folderLabel);
-            Controls.Add(_folders);
+            Controls.Add(_folderFrame);
             Controls.Add(_doneButton);
             Controls.Add(_removeButton);
             AcceptButton = _doneButton;
@@ -745,8 +754,12 @@ namespace WordAddIn1.BrowserHost
         {
             get
             {
-                FolderItem item = _folders.SelectedItem as FolderItem;
-                return item != null ? item.Id : null;
+                if (_folderIndex < 0 || _folderIndex >= _folderItems.Count)
+                {
+                    return null;
+                }
+
+                return _folderItems[_folderIndex].Id;
             }
         }
 
@@ -785,6 +798,13 @@ namespace WordAddIn1.BrowserHost
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.White);
+            var edge = new Rectangle(Scale(1), Scale(1), Math.Max(2, Width - Scale(3)), Math.Max(2, Height - Scale(3)));
+            using (GraphicsPath edgePath = Round(edge, Scale(16)))
+            using (var edgePen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+            {
+                g.DrawPath(edgePen, edgePath);
+            }
+
             var card = new Rectangle(Scale(20), Scale(52), Scale(96), Scale(96));
             using (GraphicsPath path = Round(card, Scale(12)))
             using (var pen = new Pen(Color.FromArgb(0xE0, 0xE0, 0xE0)))
@@ -811,7 +831,7 @@ namespace WordAddIn1.BrowserHost
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (_folders.DroppedDown)
+            if (_folderOpen)
             {
                 return;
             }
@@ -831,14 +851,85 @@ namespace WordAddIn1.BrowserHost
 
         private void PaintNameFrame(object sender, PaintEventArgs e)
         {
-            var panel = (Control)sender;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var bounds = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
-            Color color = _nameFocused ? Color.FromArgb(0x1A, 0x73, 0xE8) : Color.FromArgb(0xDA, 0xDC, 0xE0);
-            using (GraphicsPath path = Round(bounds, Scale(8)))
-            using (var pen = new Pen(color, _nameFocused ? 2f : 1f))
+            PaintField(e.Graphics, (Control)sender, _nameFocused ? Color.FromArgb(0x1A, 0x73, 0xE8) : Color.FromArgb(0xDA, 0xDC, 0xE0), _nameFocused ? 1.5f : 1f);
+        }
+
+        private void PaintFolderFrame(object sender, PaintEventArgs e)
+        {
+            Control panel = (Control)sender;
+            Graphics g = e.Graphics;
+            PaintField(g, panel, _folderOpen ? Color.FromArgb(0x1A, 0x73, 0xE8) : Color.FromArgb(0xDA, 0xDC, 0xE0), 1f);
+            string label = _folderIndex >= 0 && _folderIndex < _folderItems.Count ? _folderItems[_folderIndex].Label : "";
+            var text = new Rectangle(Scale(10), 0, Math.Max(8, panel.Width - Scale(32)), panel.Height);
+            TextRenderer.DrawText(
+                g,
+                label ?? "",
+                Font,
+                text,
+                Color.FromArgb(0x1F, 0x1F, 0x1F),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            int cx = panel.Width - Scale(16);
+            int cy = panel.Height / 2;
+            using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), 1.4f))
             {
-                e.Graphics.DrawPath(pen, path);
+                g.DrawLine(pen, cx - Scale(4), cy - Scale(2), cx, cy + Scale(2));
+                g.DrawLine(pen, cx, cy + Scale(2), cx + Scale(4), cy - Scale(2));
+            }
+        }
+
+        private void PaintField(Graphics g, Control panel, Color color, float width)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new Rectangle(1, 1, Math.Max(2, panel.Width - 3), Math.Max(2, panel.Height - 3));
+            using (GraphicsPath path = Round(bounds, Scale(8)))
+            using (var pen = new Pen(color, width))
+            {
+                g.DrawPath(pen, path);
+            }
+        }
+
+        private void ToggleFolders()
+        {
+            if (_folderMenu != null && !_folderMenu.IsDisposed)
+            {
+                _folderMenu.Close();
+                _folderMenu = null;
+                _folderOpen = false;
+                _folderFrame.Invalidate();
+                return;
+            }
+
+            _folderOpen = true;
+            _folderFrame.Invalidate();
+            _folderMenu = new FolderMenu(this, _folderItems, _folderIndex, _dpi);
+            _folderMenu.FormClosed += (s, e) =>
+            {
+                _folderOpen = false;
+                if (_folderFrame != null && !_folderFrame.IsDisposed)
+                {
+                    _folderFrame.Invalidate();
+                }
+
+                if (!IsDisposed && !ContainsFocus && !Bounds.Contains(Cursor.Position))
+                {
+                    Commit(false);
+                }
+            };
+            Rectangle anchor = _folderFrame.RectangleToScreen(_folderFrame.ClientRectangle);
+            _folderMenu.ShowAt(this, anchor);
+        }
+
+        private void ChooseFolder(int index)
+        {
+            if (index >= 0 && index < _folderItems.Count)
+            {
+                _folderIndex = index;
+            }
+
+            _folderOpen = false;
+            if (_folderFrame != null && !_folderFrame.IsDisposed)
+            {
+                _folderFrame.Invalidate();
             }
         }
 
@@ -938,6 +1029,125 @@ namespace WordAddIn1.BrowserHost
             catch
             {
                 return null;
+            }
+        }
+
+        private sealed class FolderMenu : Form
+        {
+            private readonly YiWriteStarBubble _owner;
+            private readonly List<FolderItem> _items;
+            private readonly float _dpi;
+            private int _hot = -1;
+
+            public FolderMenu(YiWriteStarBubble owner, List<FolderItem> items, int selected, float dpi)
+            {
+                _owner = owner;
+                _items = items;
+                _dpi = dpi <= 0 ? 1f : dpi;
+                _hot = selected;
+                FormBorderStyle = FormBorderStyle.None;
+                AutoScaleMode = AutoScaleMode.None;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.Manual;
+                BackColor = Color.White;
+                DoubleBuffered = true;
+                Font = YiWriteBrowserGlyph.UiFont(9.5f);
+                int row = Scale(32);
+                ClientSize = new Size(owner._folderFrame.Width, Math.Min(Scale(240), Math.Max(row, items.Count * row) + Scale(8)));
+            }
+
+            public void ShowAt(Form owner, Rectangle anchor)
+            {
+                using (GraphicsPath path = YiWriteStarBubble.Round(new Rectangle(0, 0, Width, Height), Scale(8)))
+                {
+                    Region = new Region(path);
+                }
+
+                Rectangle screen = Screen.FromRectangle(anchor).WorkingArea;
+                int y = anchor.Bottom + Scale(4);
+                if (y + Height > screen.Bottom)
+                {
+                    y = anchor.Top - Height - Scale(4);
+                }
+
+                Location = new Point(anchor.Left, Math.Max(screen.Top, y));
+                Show(owner);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.White);
+                int row = Scale(32);
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    var bounds = new Rectangle(Scale(4), Scale(4) + i * row, Width - Scale(8), row);
+                    if (i == _hot)
+                    {
+                        using (var brush = new SolidBrush(Color.FromArgb(0xE8, 0xF0, 0xFE)))
+                        using (GraphicsPath path = Round(bounds, Scale(6)))
+                        {
+                            g.FillPath(brush, path);
+                        }
+                    }
+
+                    TextRenderer.DrawText(
+                        g,
+                        _items[i].Label ?? "",
+                        Font,
+                        new Rectangle(bounds.X + Scale(8), bounds.Y, bounds.Width - Scale(16), bounds.Height),
+                        Color.FromArgb(0x1F, 0x1F, 0x1F),
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                }
+
+                using (GraphicsPath edge = Round(new Rectangle(0, 0, Width - 1, Height - 1), Scale(8)))
+                using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+                {
+                    g.DrawPath(pen, edge);
+                }
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                int index = (e.Y - Scale(4)) / Scale(32);
+                if (index < 0 || index >= _items.Count)
+                {
+                    index = -1;
+                }
+
+                if (index != _hot)
+                {
+                    _hot = index;
+                    Invalidate();
+                }
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                if (e.Button == MouseButtons.Left && _hot >= 0)
+                {
+                    _owner.ChooseFolder(_hot);
+                    Close();
+                }
+            }
+
+            protected override void OnDeactivate(EventArgs e)
+            {
+                base.OnDeactivate(e);
+                Close();
+            }
+
+            private int Scale(int value)
+            {
+                return (int)Math.Round(value * _dpi);
+            }
+
+            private static GraphicsPath Round(Rectangle bounds, int radius)
+            {
+                return YiWriteStarBubble.Round(bounds, radius);
             }
         }
 
