@@ -9,6 +9,7 @@ namespace WordAddIn1.BrowserHost
         internal const int RepeatMinCount = 3;
         internal const int RepeatMinDescendants = 12;
         internal const int RepeatWindowSize = 300;
+        internal const int RepeatFullExpandMax = 10;
         internal const int RepeatNameChars = 40;
 
         internal static string ValidateRepeatRange(

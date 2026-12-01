@@ -320,6 +320,9 @@ namespace WordAddIn1.BrowserHost
                 AppendLine(sb, depth, "repeat", planned, headerRef, note: null);
                 PushPrinted(parent.BackendDomNodeId, parent.Role);
 
+                int fullLimit = matched
+                    ? Math.Min(end, start + RepeatFullExpandMax - 1)
+                    : start;
                 bool prevTrunc = truncated;
                 string prevReason = truncatedReason;
                 Walk(run.MemberIds[start - 1], depth + 1, null, false);
@@ -328,11 +331,40 @@ namespace WordAddIn1.BrowserHost
                 truncated = prevTrunc;
                 truncatedReason = prevReason;
 
-                int printedEnd = start;
+                int fullEnd = start;
+                if (!(childTrunc && sb.Length >= MaxTreeChars))
+                {
+                    for (int n = start + 1; n <= fullLimit; n++)
+                    {
+                        if (sb.Length >= MaxTreeChars)
+                        {
+                            childTrunc = true;
+                            childReason = "tree_chars>" + MaxTreeChars;
+                            break;
+                        }
+
+                        prevTrunc = truncated;
+                        prevReason = truncatedReason;
+                        Walk(run.MemberIds[n - 1], depth + 1, null, false);
+                        bool thisTrunc = truncated;
+                        string thisReason = thisTrunc ? truncatedReason : null;
+                        truncated = prevTrunc;
+                        truncatedReason = prevReason;
+                        fullEnd = n;
+                        if (thisTrunc && sb.Length >= MaxTreeChars)
+                        {
+                            childTrunc = true;
+                            childReason = thisReason ?? childReason;
+                            break;
+                        }
+                    }
+                }
+
+                int printedEnd = fullEnd;
                 bool missed = false;
                 if (!(childTrunc && sb.Length >= MaxTreeChars))
                 {
-                    for (int n = start + 1; n <= end; n++)
+                    for (int n = fullEnd + 1; n <= end; n++)
                     {
                         if (sb.Length >= MaxTreeChars)
                         {
@@ -393,12 +425,19 @@ namespace WordAddIn1.BrowserHost
                     }
                 }
 
-                if (printedEnd > start)
+                if (printedEnd > fullEnd)
                 {
                     string shown = "共 " + run.Count + " 项，当前 " + start + "-" + printedEnd;
-                    string foldNote = "已折叠，只展开第" + start
-                        + "项，第" + (start + 1) + "-" + printedEnd
-                        + "项只留一行、内部没有显示全。要看某一项内部，对该行 ref 再 snapshot";
+                    string foldNote = matched
+                        ? "已展开第" + start + "-" + fullEnd
+                            + "项，第" + (fullEnd + 1) + "-" + printedEnd
+                            + "项只留一行、内部没有显示全。一次最多展开"
+                            + RepeatFullExpandMax
+                            + "项，要看后面的对本 ref 再 snapshot，并带 range_start、range_end"
+                        : "已折叠，只展开第" + start
+                            + "项，第" + (start + 1) + "-" + printedEnd
+                            + "项只留一行、内部没有显示全。要一次展开多项，对本 ref 再 snapshot，并带 range_start、range_end（一次最多"
+                            + RepeatFullExpandMax + "项）";
                     int at = sb.ToString().IndexOf(shown, StringComparison.Ordinal);
                     if (at >= 0)
                     {

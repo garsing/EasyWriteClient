@@ -21,6 +21,7 @@ namespace BrowserNavigateTest
                 CollapsedMenuText,
                 Ac8,
                 Ac9,
+                ExpandRange,
                 SignatureParagraphs,
                 SignatureAlternation
             };
@@ -65,7 +66,7 @@ namespace BrowserNavigateTest
             BrowserAxBuildResult built = BrowserAxTreeBuilder.BuildOverview(json);
             string tree = MustOk(built);
             MustContain(tree, "共 10 项，当前 1-10");
-            MustContain(tree, "已折叠，只展开第1项，第2-10项只留一行、内部没有显示全。要看某一项内部，对该行 ref 再 snapshot");
+            MustContain(tree, "已折叠，只展开第1项，第2-10项只留一行、内部没有显示全。要一次展开多项，对本 ref 再 snapshot，并带 range_start、range_end（一次最多10项）");
             MustContain(tree, "(未展开)");
             Equal(CountOf(tree, "INNER"), 1, "只有窗口第一项展开");
             MustRef(tree, "Q002");
@@ -192,6 +193,22 @@ namespace BrowserNavigateTest
             MustContain(tail, "\"Q350\"");
             MustContain(tail, "\"Q400\"");
             True(tail.IndexOf("\"Q349\"", StringComparison.Ordinal) < 0, "350 之前不印");
+        }
+
+        private static void ExpandRange()
+        {
+            string json = Page(10, header: false, split: false, hiddenSubmit: false);
+            BrowserAxBuildResult overview = BrowserAxTreeBuilder.BuildOverview(json);
+            MustOk(overview);
+            BrowserRefEntry seg = RepeatEntry(overview);
+            string tree = MustOk(BrowserAxTreeBuilder.BuildOverview(json, Window(seg, 2, 4)));
+            MustContain(tree, "共 10 项，当前 2-4");
+            Equal(CountOf(tree, "INNER"), 3, "范围内三项都展开");
+            MustContain(tree, "\"Q002\"");
+            MustContain(tree, "\"Q004\"");
+            True(tree.IndexOf("未展开", StringComparison.Ordinal) < 0, "范围内没有未展开");
+            True(tree.IndexOf("\"Q001\"", StringComparison.Ordinal) < 0, "起点之前不印");
+            True(tree.IndexOf("\"Q005\"", StringComparison.Ordinal) < 0, "终点之后不印");
         }
 
         private static void SignatureParagraphs()
