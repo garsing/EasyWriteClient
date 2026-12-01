@@ -1255,7 +1255,7 @@ namespace WordAddIn1.BrowserHost
             Bitmap folder = YiWriteBrowserGlyph.FolderIcon();
             if (folder != null)
             {
-                int side = Math.Max(12, (int)Math.Round(Math.Min(Width, Height) * 0.62));
+                int side = Math.Max(12, (int)Math.Round(Math.Min(Width, Height) * 0.5));
                 var box = new Rectangle((Width - side) / 2, (Height - side) / 2, side, side);
                 YiWriteBrowserGlyph.DrawCrisp(g, box, folder);
                 return;
