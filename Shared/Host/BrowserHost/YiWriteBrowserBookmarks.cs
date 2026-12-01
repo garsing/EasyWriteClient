@@ -828,7 +828,7 @@ namespace WordAddIn1.BrowserHost
         private int ImageFor(YiWriteBrowserBookmarkNode node)
         {
             Bitmap bmp = node.IsFolder
-                ? YiWriteBrowserGlyph.LetterIcon("夹", Color.FromArgb(0xF9, 0xAB, 0x00), 16)
+                ? YiWriteBrowserGlyph.FolderIcon(16)
                 : YiWriteBrowserGlyph.BitmapFromBase64(node.FaviconPng, 16)
                     ?? YiWriteBrowserGlyph.LetterIcon(YiWriteBrowserGlyph.Letter(node.Title, node.Url), YiWriteBrowserGlyph.ColorFor(node.Url), 16);
             _images.Images.Add(bmp);
@@ -1249,7 +1249,15 @@ namespace WordAddIn1.BrowserHost
                 }
                 else if (row.Kind == RowKind.Folder || row.Kind == RowKind.Sidebar)
                 {
-                    YiWriteBrowserGlyph.DrawLetter(g, iconBox, row.Kind == RowKind.Sidebar ? "签" : "夹", Color.FromArgb(0xF9, 0xAB, 0x00));
+                    Bitmap folder = YiWriteBrowserGlyph.FolderIcon();
+                    if (folder != null)
+                    {
+                        YiWriteBrowserGlyph.DrawCrisp(g, iconBox, folder);
+                    }
+                    else
+                    {
+                        YiWriteBrowserGlyph.DrawLetter(g, iconBox, "夹", Color.FromArgb(0xF9, 0xAB, 0x00));
+                    }
                 }
 
                 int textRight = bounds.Right - Scale(8);

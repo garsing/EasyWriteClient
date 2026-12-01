@@ -1158,6 +1158,57 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        public static Bitmap FolderIcon()
+        {
+            if (_folderIcon != null)
+            {
+                return _folderIcon;
+            }
+
+            try
+            {
+                using (Stream stream = typeof(YiWriteBrowserGlyph).Assembly
+                    .GetManifestResourceStream("WordAddIn1.BrowserHost.folder.png"))
+                {
+                    if (stream == null)
+                    {
+                        return null;
+                    }
+
+                    using (Image image = Image.FromStream(stream))
+                    {
+                        _folderIcon = new Bitmap(image);
+                    }
+                }
+            }
+            catch
+            {
+                _folderIcon = null;
+            }
+
+            return _folderIcon;
+        }
+
+        public static Bitmap FolderIcon(int size)
+        {
+            Bitmap source = FolderIcon();
+            if (source == null || size <= 0)
+            {
+                return LetterIcon("夹", Color.FromArgb(0xF9, 0xAB, 0x00), Math.Max(1, size));
+            }
+
+            var bmp = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                DrawCrisp(g, new Rectangle(0, 0, size, size), source);
+            }
+
+            return bmp;
+        }
+
+        private static Bitmap _folderIcon;
+
         public static string Letter(string title, string url)
         {
             string text = (title ?? "").Trim();

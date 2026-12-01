@@ -32,6 +32,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Host\BrowserHost\LegacyDomOps.js" />
+    <EmbeddedResource Include="Host\BrowserHost\folder.png">
+      <LogicalName>WordAddIn1.BrowserHost.folder.png</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
