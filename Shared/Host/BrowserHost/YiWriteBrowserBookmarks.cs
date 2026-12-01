@@ -1051,7 +1051,8 @@ namespace WordAddIn1.BrowserHost
             }
 
             int row = RowHeight;
-            ClientSize = new Size(Scale(280), Math.Min(Scale(480), _rows.Count * row + Scale(8)));
+            ClientSize = new Size(Scale(280), Math.Min(Scale(480), _rows.Count * row + Scale(12)));
+            ApplyShape();
             Invalidate();
         }
 
@@ -1221,14 +1222,16 @@ namespace WordAddIn1.BrowserHost
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.White);
+            int radius = Scale(8);
             using (var pen = new Pen(YiWriteBrowserChromeTheme.OmniboxBorder))
+            using (GraphicsPath path = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), radius))
             {
-                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                g.DrawPath(pen, path);
             }
 
             for (int i = 0; i < _rows.Count; i++)
             {
-                Rectangle bounds = new Rectangle(Scale(4), Scale(4) + i * RowHeight, Width - Scale(8), RowHeight);
+                Rectangle bounds = new Rectangle(Scale(6), Scale(6) + i * RowHeight, Width - Scale(12), RowHeight);
                 if (i == _hot && _rows[i].Kind != RowKind.Empty)
                 {
                     using (var brush = new SolidBrush(Color.FromArgb(0xF1, 0xF3, 0xF4)))
@@ -1271,6 +1274,62 @@ namespace WordAddIn1.BrowserHost
                     row.Kind == RowKind.Empty ? YiWriteBrowserChromeTheme.TextMuted : YiWriteBrowserChromeTheme.Text,
                     TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyShape();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (IsHandleCreated && Width > 1 && Height > 1)
+            {
+                ApplyShape();
+            }
+        }
+
+        private bool _shaping;
+
+        private void ApplyShape()
+        {
+            if (_shaping || Width < 2 || Height < 2)
+            {
+                return;
+            }
+
+            _shaping = true;
+            try
+            {
+                using (GraphicsPath path = Rounded(new Rectangle(0, 0, Width, Height), Scale(8)))
+                {
+                    Region previous = Region;
+                    Region = new Region(path);
+                    if (previous != null)
+                    {
+                        previous.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                _shaping = false;
+            }
+        }
+
+        private static GraphicsPath Rounded(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
 
         protected override void Dispose(bool disposing)

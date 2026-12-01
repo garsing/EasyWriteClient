@@ -11,7 +11,7 @@ namespace WordAddIn1.BrowserHost
 
     internal delegate void YiWriteBrowserRemoveHandler(object sender, bool removed);
 
-    internal sealed class YiWriteBrowserSuggestPopup : Form
+    internal sealed class YiWriteBrowserSuggestPopup : Form, IMessageFilter
     {
         private const int WsExNoActivate = 0x08000000;
         private const int WsExToolWindow = 0x00000080;
@@ -22,6 +22,8 @@ namespace WordAddIn1.BrowserHost
         private readonly Font _urlBoldFont;
         private readonly List<YiWriteBrowserHistoryEntry> _items = new List<YiWriteBrowserHistoryEntry>();
         private string _query = "";
+        private Rectangle _anchor;
+        private bool _filtering;
         private int _selected = -1;
         private int _hot = -1;
         private int _scroll;
@@ -81,6 +83,7 @@ namespace WordAddIn1.BrowserHost
             _selected = -1;
             _hot = -1;
             _scroll = 0;
+            _anchor = anchor;
             if (_items.Count == 0)
             {
                 HidePopup();
@@ -103,6 +106,7 @@ namespace WordAddIn1.BrowserHost
             int y = anchor.Bottom - 2;
             Bounds = new Rectangle(x, y, width, height);
             ApplyShape();
+            AttachFilter();
             if (!Visible)
             {
                 Show(owner);
@@ -113,10 +117,33 @@ namespace WordAddIn1.BrowserHost
 
         public void HidePopup()
         {
+            DetachFilter();
             if (Visible)
             {
                 Hide();
             }
+        }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            const int WmLButtonDown = 0x0201;
+            const int WmRButtonDown = 0x0204;
+            const int WmMButtonDown = 0x0207;
+            const int WmNcLButtonDown = 0x00A1;
+            if (!Visible
+                || (m.Msg != WmLButtonDown && m.Msg != WmRButtonDown && m.Msg != WmMButtonDown && m.Msg != WmNcLButtonDown))
+            {
+                return false;
+            }
+
+            Point screen = Cursor.Position;
+            if (Bounds.Contains(screen) || _anchor.Contains(screen))
+            {
+                return false;
+            }
+
+            HidePopup();
+            return false;
         }
 
         public void MoveSelection(int delta)
@@ -271,12 +298,35 @@ namespace WordAddIn1.BrowserHost
         {
             if (disposing)
             {
+                DetachFilter();
                 _titleFont.Dispose();
                 _urlFont.Dispose();
                 _urlBoldFont.Dispose();
             }
 
             base.Dispose(disposing);
+        }
+
+        private void AttachFilter()
+        {
+            if (_filtering)
+            {
+                return;
+            }
+
+            Application.AddMessageFilter(this);
+            _filtering = true;
+        }
+
+        private void DetachFilter()
+        {
+            if (!_filtering)
+            {
+                return;
+            }
+
+            Application.RemoveMessageFilter(this);
+            _filtering = false;
         }
 
         private void EnsureVisible(int index)

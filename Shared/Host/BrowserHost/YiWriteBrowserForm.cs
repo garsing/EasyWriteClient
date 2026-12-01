@@ -101,6 +101,20 @@ namespace WordAddIn1.BrowserHost
             _addressBox.KeyDown += OnAddressKeyDown;
             _addressBox.TextChanged += OnAddressTextChanged;
             _addressBox.GotFocus += (s, e) => RefreshSuggest();
+            _addressBox.MouseDown += (s, e) =>
+            {
+                if (!_suggest.Visible)
+                {
+                    RefreshSuggest();
+                }
+            };
+            _addressBox.LostFocus += (s, e) =>
+            {
+                if (!_suggest.Bounds.Contains(Cursor.Position))
+                {
+                    _suggest.HidePopup();
+                }
+            };
             _addressBar.BackRequested += (s, e) => GoBackFront();
             _addressBar.ForwardRequested += (s, e) => GoForwardFront();
             _addressBar.ReloadRequested += (s, e) => ReloadFront();
