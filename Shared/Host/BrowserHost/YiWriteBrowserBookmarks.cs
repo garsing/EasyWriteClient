@@ -1196,12 +1196,41 @@ namespace WordAddIn1.BrowserHost
         }
     }
 
+    internal sealed class YiWriteBookmarkTree : TreeView
+    {
+        public YiWriteBookmarkTree()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            UpdateStyles();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SendMessage(Handle, 0x1100 + 44, (IntPtr)0x0004, (IntPtr)0x0004);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0014)
+            {
+                m.Result = (IntPtr)1;
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    }
+
     internal sealed class YiWriteBookmarkSidebar : Panel
     {
         private const string NewFolderTag = "\u0001new-folder";
 
         private readonly YiWriteBrowserBookmarkController _controller;
-        private readonly TreeView _tree;
+        private readonly YiWriteBookmarkTree _tree;
         private readonly TextBox _search;
         private readonly Dictionary<string, Bitmap> _rowIcons = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private readonly float _dpi;
@@ -1318,7 +1347,7 @@ namespace WordAddIn1.BrowserHost
                 add.Invalidate();
             };
 
-            _tree = new TreeView
+            _tree = new YiWriteBookmarkTree
             {
                 Dock = DockStyle.Fill,
                 BorderStyle = BorderStyle.None,
@@ -1801,14 +1830,29 @@ namespace WordAddIn1.BrowserHost
 
         private void OnTreeMouseMove(object sender, MouseEventArgs e)
         {
-            TreeNode node = _tree.GetNodeAt(e.Location);
+            TreeNode node = _tree.HitTest(e.Location).Node;
             if (node == _hover)
             {
                 return;
             }
 
+            TreeNode previous = _hover;
             _hover = node;
-            _tree.Invalidate();
+            InvalidateRow(previous);
+            InvalidateRow(node);
+        }
+
+        private void InvalidateRow(TreeNode node)
+        {
+            if (node == null)
+            {
+                return;
+            }
+
+            Rectangle row = node.Bounds;
+            row.X = 0;
+            row.Width = _tree.ClientSize.Width;
+            _tree.Invalidate(row);
         }
 
         private void BlockMouseToggle(object sender, TreeViewCancelEventArgs e)
