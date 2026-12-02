@@ -177,6 +177,7 @@ namespace WordAddIn1.BrowserHost
                 DrawTab(g, i, tabs[i]);
             }
 
+            DrawTabSeparators(g, tabs);
             DrawPlus(g, plus);
         }
 
@@ -454,6 +455,48 @@ namespace WordAddIn1.BrowserHost
                 | TextFormatFlags.VerticalCenter
                 | TextFormatFlags.NoPadding
                 | TextFormatFlags.Left);
+        }
+
+        private void DrawTabSeparators(Graphics g, List<Rectangle> tabs)
+        {
+            if (tabs == null || tabs.Count < 2)
+            {
+                return;
+            }
+
+            int lineH = Scale(16);
+            using (var pen = new Pen(Color.FromArgb(0x80, 0x86, 0x8B), 1f))
+            {
+                for (int i = 0; i < tabs.Count - 1; i++)
+                {
+                    if (!TabIsQuiet(i) || !TabIsQuiet(i + 1))
+                    {
+                        continue;
+                    }
+
+                    Rectangle left = tabs[i];
+                    int x = left.Right;
+                    int mid = left.Y + left.Height / 2;
+                    int y = mid - lineH / 2;
+                    g.DrawLine(pen, x, y, x, y + lineH);
+                }
+            }
+        }
+
+        private bool TabIsQuiet(int index)
+        {
+            if (index < 0 || _pages == null || index >= _pages.Count)
+            {
+                return false;
+            }
+
+            if (index == _hotTab)
+            {
+                return false;
+            }
+
+            YiWriteBrowserPage page = _pages[index];
+            return page == null || page != _front;
         }
 
         private void DrawPlus(Graphics g, Rectangle bounds)
