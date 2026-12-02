@@ -61,6 +61,7 @@ namespace WordAddIn1.BrowserHost
         private readonly HashSet<string> _largeIconTried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _upgradingIcons;
         private bool _customMaximized;
+        private bool _quietShow;
         private Rectangle _normalBounds;
         private bool _hasNormalBounds;
         private TaskCompletionSource<BrowserCapturedDownload> _expectDownloadTcs;
@@ -921,6 +922,41 @@ namespace WordAddIn1.BrowserHost
 
         internal void ShowTorn(Point origin)
         {
+            ShowTorn(origin, true);
+        }
+
+        internal YiWriteBrowserForm DetachToWindow(int index)
+        {
+            if (_closing || IsDisposed || index < 0 || index >= _pages.Count || _pages.Count < 2)
+            {
+                return null;
+            }
+
+            YiWriteBrowserPage page = DetachPage(index);
+            if (page == null)
+            {
+                return null;
+            }
+
+            var born = new YiWriteBrowserForm();
+            born.ShareEnvironmentFrom(this);
+            born.AttachPage(page);
+            born.ShowTorn(new Point(-20000, -20000), false);
+            return born;
+        }
+
+        internal Point TabScreenOrigin(int index)
+        {
+            return _tabStrip.TabScreenOrigin(index);
+        }
+
+        internal YiWriteBrowserTabStrip TabStripForDrag()
+        {
+            return _tabStrip;
+        }
+
+        internal void ShowTorn(Point origin, bool activate)
+        {
             _agentVisible = true;
             Opacity = 1;
             ShowInTaskbar = true;
@@ -934,14 +970,21 @@ namespace WordAddIn1.BrowserHost
             Padding = new Padding(_resizeBorder);
             Size = PreferredBrowserSize();
             Location = origin;
+            _quietShow = !activate;
             if (!Visible)
             {
                 Show();
             }
 
+            _quietShow = false;
             Bounds = new Rectangle(origin, Size);
             _tabStrip.SetMaximized(false);
             ApplyWindowRegion();
+            if (!activate)
+            {
+                return;
+            }
+
             try
             {
                 Activate();
@@ -2047,6 +2090,11 @@ namespace WordAddIn1.BrowserHost
                 _normalBounds = Bounds;
                 _hasNormalBounds = true;
             }
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return _quietShow; }
         }
 
         protected override CreateParams CreateParams

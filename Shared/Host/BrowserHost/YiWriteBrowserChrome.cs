@@ -54,9 +54,9 @@ namespace WordAddIn1.BrowserHost
         private int _dragWidth;
         private int _dragHeight;
         private bool _moveWindow;
-        private bool _docking;
-        private int _windowOffX;
-        private int _windowOffY;
+        private bool _windowOut;
+        private bool _torn;
+        private YiWriteBrowserForm _carrier;
         private float[] _slideLeft;
         private Timer _slideTimer;
         private YiWriteTabGhost _ghost;
@@ -205,7 +205,7 @@ namespace WordAddIn1.BrowserHost
             }
 
             LayoutTabs(out List<Rectangle> tabs, out Rectangle plus);
-            if ((_tabDragging && !_moveWindow) || _cueIndex >= 0)
+            if ((_tabDragging && !_windowOut && !_torn) || _cueIndex >= 0)
             {
                 DrawSlidingTabs(g, tabs);
             }
@@ -386,60 +386,47 @@ namespace WordAddIn1.BrowserHost
             if (_tabDragging && _pressTab >= 0)
             {
                 int index = _pressTab;
-                Point screen = Cursor.Position;
                 YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
+                bool windowOut = _windowOut;
+                bool torn = _torn;
+                YiWriteBrowserForm carrier = _carrier;
                 YiWriteBrowserForm landed = null;
                 int insert = 0;
-                bool moveWindow = _moveWindow;
-                if (self != null && moveWindow)
+                if (!windowOut)
                 {
-                    TryForeignStrip(self, out landed, out insert);
-                }
-                else if (self != null)
-                {
-                    YiWriteBrowserHost.ForEach(candidate =>
-                    {
-                        if (landed != null)
-                        {
-                            return;
-                        }
-
-                        int ignore = ReferenceEquals(candidate, self) ? index : -1;
-                        int slot;
-                        if (candidate.TryTabStripInsert(screen, ignore, DragProbeScreenX(), _dragWidth, out slot))
-                        {
-                            landed = candidate;
-                            insert = slot;
-                        }
-                    });
+                    TryStrip(_windowOut ? carrier : null, out landed, out insert);
                 }
 
-                EndTabDrag(moveWindow && landed != null);
+                EndTabDrag();
                 _suppressClick = true;
                 _pressTab = -1;
                 _captionAwaitDrag = false;
                 Capture = false;
-                if (self == null)
+                if (windowOut || self == null)
                 {
                     return;
                 }
 
-                if (landed != null && !ReferenceEquals(landed, self))
+                if (!torn && (landed == null || ReferenceEquals(landed, self)))
                 {
-                    self.TransferTab(index, landed, insert);
-                    if (!self.IsDisposed && self.Left < -10000)
+                    if (landed != null)
                     {
-                        self.Opacity = 1;
-                        self.Location = new Point(Cursor.Position.X - _windowOffX, Cursor.Position.Y - _windowOffY);
+                        self.MoveTab(index, insert);
                     }
+
+                    return;
                 }
-                else if (!moveWindow && landed != null)
+
+                YiWriteBrowserForm from = carrier ?? self;
+                int fromIndex = ReferenceEquals(from, self) ? index : 0;
+                if (landed != null && !ReferenceEquals(landed, from))
                 {
-                    self.MoveTab(index, insert);
+                    from.TransferTab(fromIndex, landed, insert);
                 }
-                else if (!moveWindow && self.PageCount > 1)
+
+                if (from != null && !from.IsDisposed && from.Left < -10000)
                 {
-                    self.TearOffTab(index, screen);
+                    PlaceCarrier(from);
                 }
 
                 return;
@@ -472,39 +459,9 @@ namespace WordAddIn1.BrowserHost
             }
 
             _moveWindow = _pages != null && _pages.Count <= 1;
-            _docking = false;
-            if (_moveWindow)
-            {
-                YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
-                if (form != null)
-                {
-                    if (form.IsCustomMaximized)
-                    {
-                        form.ToggleMaximizeRestore();
-                        LayoutTabs(out tabs, out _);
-                        if (_pressTab >= 0 && _pressTab < tabs.Count)
-                        {
-                            tab = tabs[_pressTab];
-                            _dragWidth = tab.Width;
-                            _dragHeight = tab.Height;
-                            _grabX = _pressAt.X - tab.Left;
-                            _grabY = _pressAt.Y - tab.Top;
-                        }
-                    }
-
-                    Point cursor = Cursor.Position;
-                    Point tabScreen = PointToScreen(tab.Location);
-                    form.Location = new Point(
-                        form.Left + (cursor.X - _grabX) - tabScreen.X,
-                        form.Top + (cursor.Y - _grabY) - tabScreen.Y);
-                    _windowOffX = cursor.X - form.Left;
-                    _windowOffY = cursor.Y - form.Top;
-                }
-
-                Capture = true;
-                return;
-            }
-
+            _windowOut = false;
+            _torn = false;
+            _carrier = null;
             if (_ghost == null)
             {
                 _ghost = new YiWriteTabGhost();
@@ -516,79 +473,139 @@ namespace WordAddIn1.BrowserHost
             EnsureSlideTimer();
         }
 
-        private void DragSingleWindow(Point screen, YiWriteBrowserForm self)
+        private void DragTab(Point location)
         {
-            if (self == null || self.IsDisposed)
-            {
-                return;
-            }
-
-            YiWriteBrowserForm foreign;
+            YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
+            YiWriteBrowserForm skip = _windowOut ? _carrier : null;
+            YiWriteBrowserForm landed;
             int insert;
-            if (TryForeignStrip(self, out foreign, out insert))
+            bool over = TryStrip(skip, out landed, out insert);
+            if (over)
             {
-                if (!_docking)
+                _windowOut = false;
+                _dropIndex = -1;
+                if (_carrier != null && !_carrier.IsDisposed && _carrier.Left > -10000)
                 {
-                    _docking = true;
-                    self.Location = new Point(-20000, -20000);
-                    if (_ghost == null)
-                    {
-                        _ghost = new YiWriteTabGhost();
-                    }
-
-                    _ghost.ShowTab(
-                        this,
-                        _pressTab,
-                        new Point(screen.X - _grabX, screen.Y - _grabY),
-                        new Size(_dragWidth, _dragHeight));
-                }
-                else if (_ghost != null)
-                {
-                    _ghost.Location = new Point(screen.X - _grabX, screen.Y - _grabY);
+                    _carrier.Location = new Point(-20000, -20000);
                 }
 
+                ShowGhost();
                 YiWriteBrowserHost.ForEach(candidate =>
                 {
-                    if (!ReferenceEquals(candidate, foreign))
+                    if (!ReferenceEquals(candidate, landed))
                     {
                         candidate.ClearDropCue();
                     }
                 });
-                foreign.SetDropCue(insert, _dragWidth);
+                if (self != null && ReferenceEquals(landed, self) && !_torn)
+                {
+                    _dropIndex = insert;
+                }
+                else if (landed != null)
+                {
+                    landed.SetDropCue(insert, _dragWidth);
+                }
             }
             else
             {
-                if (_docking)
+                _windowOut = true;
+                _dropIndex = -1;
+                YiWriteBrowserHost.ForEach(candidate => candidate.ClearDropCue());
+                if (_ghost != null)
                 {
-                    _docking = false;
-                    if (_ghost != null)
-                    {
-                        _ghost.HideTab();
-                    }
-
-                    YiWriteBrowserHost.ForEach(candidate => candidate.ClearDropCue());
+                    _ghost.HideTab();
                 }
 
-                self.Location = new Point(screen.X - _windowOffX, screen.Y - _windowOffY);
+                EnsureCarrier(self);
+                if (_carrier != null)
+                {
+                    PlaceCarrier(_carrier);
+                }
             }
 
             Capture = true;
+            EnsureSlideTimer();
+            Invalidate();
         }
 
-        private bool TryForeignStrip(YiWriteBrowserForm self, out YiWriteBrowserForm landed, out int insert)
+        private void EnsureCarrier(YiWriteBrowserForm self)
+        {
+            if (_carrier != null && !_carrier.IsDisposed)
+            {
+                return;
+            }
+
+            if (_moveWindow)
+            {
+                _carrier = self;
+                return;
+            }
+
+            if (self == null)
+            {
+                return;
+            }
+
+            _carrier = self.DetachToWindow(_pressTab);
+            _torn = _carrier != null;
+        }
+
+        private void PlaceCarrier(YiWriteBrowserForm form)
+        {
+            if (form == null || form.IsDisposed)
+            {
+                return;
+            }
+
+            if (form.IsCustomMaximized)
+            {
+                form.ToggleMaximizeRestore();
+            }
+
+            Point desired = new Point(Cursor.Position.X - _grabX, Cursor.Position.Y - _grabY);
+            Point tabInForm = form.PointToClient(form.TabScreenOrigin(0));
+            form.Location = new Point(desired.X - tabInForm.X, desired.Y - tabInForm.Y);
+            form.Opacity = 1;
+        }
+
+        private void ShowGhost()
+        {
+            if (_ghost == null)
+            {
+                _ghost = new YiWriteTabGhost();
+            }
+
+            YiWriteBrowserTabStrip strip = this;
+            int index = _pressTab;
+            if (_torn && _carrier != null && !_carrier.IsDisposed)
+            {
+                strip = _carrier.TabStripForDrag();
+                index = 0;
+            }
+
+            _ghost.ShowTab(
+                strip,
+                index,
+                new Point(Cursor.Position.X - _grabX, Cursor.Position.Y - _grabY),
+                new Size(_dragWidth, _dragHeight));
+        }
+
+        private bool TryStrip(YiWriteBrowserForm skip, out YiWriteBrowserForm landed, out int insert)
         {
             YiWriteBrowserForm found = null;
             int slotFound = 0;
             Point screen = Cursor.Position;
+            YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
             YiWriteBrowserHost.ForEach(candidate =>
             {
-                if (found != null || ReferenceEquals(candidate, self))
+                if (found != null || ReferenceEquals(candidate, skip) || candidate.Left < -10000)
                 {
                     return;
                 }
 
+                int ignore = !_torn && ReferenceEquals(candidate, self) ? _pressTab : -1;
                 int slot;
-                if (candidate.TryTabStripInsert(screen, -1, DragProbeScreenX(), _dragWidth, out slot))
+                if (candidate.TryTabStripInsert(screen, ignore, DragProbeScreenX(), _dragWidth, out slot))
                 {
                     found = candidate;
                     slotFound = slot;
@@ -600,86 +617,17 @@ namespace WordAddIn1.BrowserHost
             return found != null;
         }
 
-        private void DragTab(Point location)
-        {
-            Point screen = Cursor.Position;
-            YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
-            if (_moveWindow)
-            {
-                DragSingleWindow(screen, self);
-                return;
-            }
-
-            if (_ghost != null)
-            {
-                _ghost.Location = new Point(screen.X - _grabX, screen.Y - _grabY);
-            }
-
-            YiWriteBrowserForm landed = null;
-            int insert = 0;
-            if (self != null)
-            {
-                YiWriteBrowserHost.ForEach(candidate =>
-                {
-                    if (landed != null)
-                    {
-                        return;
-                    }
-
-                    int ignore = ReferenceEquals(candidate, self) ? _pressTab : -1;
-                    int slot;
-                    if (candidate.TryTabStripInsert(screen, ignore, DragProbeScreenX(), _dragWidth, out slot))
-                    {
-                        landed = candidate;
-                        insert = slot;
-                    }
-                });
-            }
-
-            YiWriteBrowserHost.ForEach(candidate =>
-            {
-                if (!ReferenceEquals(candidate, landed) || ReferenceEquals(candidate, self))
-                {
-                    candidate.ClearDropCue();
-                }
-            });
-
-            if (landed != null && self != null && !ReferenceEquals(landed, self))
-            {
-                _dropIndex = -1;
-                landed.SetDropCue(insert, _dragWidth);
-            }
-            else if (self != null && self.TryTabStripInsert(screen, _pressTab, DragProbeScreenX(), _dragWidth, out insert))
-            {
-                _dropIndex = insert;
-            }
-            else
-            {
-                _dropIndex = -1;
-            }
-
-            EnsureSlideTimer();
-            Invalidate();
-        }
-
-        private void EndTabDrag(bool keepHidden)
+        private void EndTabDrag()
         {
             _tabDragging = false;
             _dropIndex = -1;
             _moveWindow = false;
-            _docking = false;
+            _windowOut = false;
+            _torn = false;
+            _carrier = null;
             if (_ghost != null)
             {
                 _ghost.HideTab();
-            }
-
-            if (!keepHidden)
-            {
-                YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
-                if (form != null && !form.IsDisposed)
-                {
-                    form.Opacity = 1;
-                }
             }
 
             YiWriteBrowserHost.ForEach(candidate => candidate.ClearDropCue());
@@ -782,6 +730,17 @@ namespace WordAddIn1.BrowserHost
         private int DragProbeScreenX()
         {
             return Cursor.Position.X - _grabX + _dragWidth / 2;
+        }
+
+        internal Point TabScreenOrigin(int index)
+        {
+            LayoutTabs(out List<Rectangle> tabs, out _);
+            if (index < 0 || index >= tabs.Count)
+            {
+                return PointToScreen(Point.Empty);
+            }
+
+            return PointToScreen(tabs[index].Location);
         }
 
         internal bool TryInsertIndex(Point screen, int ignoreIndex, int probeScreenX, int dragWidth, out int insertIndex)
