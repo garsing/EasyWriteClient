@@ -733,7 +733,7 @@ namespace WordAddIn1.BrowserHost
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
-            Width = Scale(400);
+            Width = Scale(332);
         }
 
         protected override CreateParams CreateParams
@@ -999,21 +999,21 @@ namespace WordAddIn1.BrowserHost
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.Clear(Color.Transparent);
             var card = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (GraphicsPath shape = RoundRect(card, Scale(16)))
+            using (GraphicsPath shape = RoundRect(card, Scale(12)))
             using (var fill = new SolidBrush(Color.White))
             {
                 g.FillPath(fill, shape);
                 g.SetClip(shape);
             }
 
-            using (var titleFont = new Font("Microsoft YaHei UI", 14f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var titleFont = new Font("Microsoft YaHei UI", 12f, FontStyle.Regular, GraphicsUnit.Point))
             using (var brush = new SolidBrush(Color.FromArgb(0x20, 0x21, 0x24)))
             {
-                g.DrawString("近期的下载记录", titleFont, brush, Scale(20), Scale(18));
+                g.DrawString("近期的下载记录", titleFont, brush, Scale(16), Scale(14));
             }
 
-            int closeSize = Scale(36);
-            _close = new Rectangle(Width - Scale(16) - closeSize, Scale(14), closeSize, closeSize);
+            int closeSize = Scale(24);
+            _close = new Rectangle(Width - Scale(12) - closeSize, Scale(12), closeSize, closeSize);
             if (_hotClose)
             {
                 using (var brush = new SolidBrush(Color.FromArgb(0xE8, 0xEA, 0xED)))
@@ -1027,7 +1027,7 @@ namespace WordAddIn1.BrowserHost
                 pen.StartCap = LineCap.Round;
                 pen.EndCap = LineCap.Round;
                 g.DrawEllipse(pen, _close.X + 2, _close.Y + 2, _close.Width - 5, _close.Height - 5);
-                int inset = Scale(12);
+                int inset = Math.Max(6, closeSize / 3);
                 g.DrawLine(pen, _close.X + inset, _close.Y + inset, _close.Right - inset, _close.Bottom - inset);
                 g.DrawLine(pen, _close.Right - inset, _close.Y + inset, _close.X + inset, _close.Bottom - inset);
             }
@@ -1038,14 +1038,14 @@ namespace WordAddIn1.BrowserHost
             _openRects.Clear();
             _dismissRects.Clear();
             List<YiWriteBrowserDownloadItem> items = YiWriteBrowserDownloads.Recent(5);
-            int y = Scale(64);
-            using (var nameFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Point))
-            using (var subFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point))
+            int y = Scale(48);
+            using (var nameFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var subFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point))
             {
                 for (int i = 0; i < items.Count; i++)
                 {
                     bool running = items[i].State == "active" || items[i].State == "paused";
-                    int rowH = running ? Scale(84) : Scale(68);
+                    int rowH = running ? Scale(70) : Scale(56);
                     var row = new Rectangle(Scale(8), y, Width - Scale(16), rowH);
                     _rows.Add(row);
                     bool showActions = running || i == _hotRow;
@@ -1058,9 +1058,9 @@ namespace WordAddIn1.BrowserHost
                         }
                     }
 
-                    int action = Scale(36);
-                    int iconSize = Scale(36);
-                    var icon = new Rectangle(row.X + Scale(8), row.Y + Scale(12), iconSize, iconSize);
+                    int action = Scale(28);
+                    int iconSize = Scale(28);
+                    var icon = new Rectangle(row.X + Scale(6), row.Y + Scale(8), iconSize, iconSize);
                     Rectangle second = Rectangle.Empty;
                     Rectangle first = Rectangle.Empty;
                     if (showActions)
@@ -1088,9 +1088,9 @@ namespace WordAddIn1.BrowserHost
 
                     DrawFileIcon(g, icon, items[i].Name);
                     int textRight = showActions ? first.X - Scale(8) : row.Right - Scale(12);
-                    var name = new Rectangle(icon.Right + Scale(14), icon.Y - Scale(2), Math.Max(8, textRight - icon.Right - Scale(14)), Scale(22));
+                    var name = new Rectangle(icon.Right + Scale(10), icon.Y - Scale(1), Math.Max(8, textRight - icon.Right - Scale(10)), Scale(18));
                     DrawLine(g, items[i].Name ?? "", nameFont, name, Color.FromArgb(0x20, 0x21, 0x24));
-                    var sub = new Rectangle(name.X, name.Bottom, name.Width, Scale(20));
+                    var sub = new Rectangle(name.X, name.Bottom, name.Width, Scale(16));
                     DrawLine(g, YiWriteBrowserDownloads.StatusText(items[i]), subFont, sub, Color.FromArgb(0x5F, 0x63, 0x68));
                     if (running)
                     {
@@ -1124,7 +1124,7 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
-            _all = new Rectangle(Scale(8), Height - Scale(56), Width - Scale(16), Scale(48));
+            _all = new Rectangle(Scale(6), Height - Scale(46), Width - Scale(12), Scale(40));
             if (_hotAll)
             {
                 using (GraphicsPath path = RoundRect(_all, Scale(12)))
@@ -1134,21 +1134,18 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
-            using (var footerFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var footerFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point))
             {
                 DrawLine(
                     g,
                     "完整的下载记录",
                     footerFont,
-                    new Rectangle(_all.X + Scale(12), _all.Y, _all.Width - Scale(56), _all.Height),
+                    new Rectangle(_all.X + Scale(12), _all.Y, _all.Width - Scale(24), _all.Height),
                     Color.FromArgb(0x20, 0x21, 0x24));
             }
 
-            var link = new Rectangle(_all.Right - Scale(40), _all.Y + (_all.Height - Scale(22)) / 2, Scale(22), Scale(22));
-            DrawIconButton(g, link, false, "open");
-
             g.ResetClip();
-            using (GraphicsPath shape = RoundRect(card, Scale(16)))
+            using (GraphicsPath shape = RoundRect(card, Scale(12)))
             using (var border = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
             {
                 g.DrawPath(border, shape);
@@ -1244,12 +1241,12 @@ namespace WordAddIn1.BrowserHost
 
         private int BubbleHeight()
         {
-            int height = Scale(64) + Scale(56);
+            int height = Scale(48) + Scale(46);
             List<YiWriteBrowserDownloadItem> items = YiWriteBrowserDownloads.Recent(5);
             for (int i = 0; i < items.Count; i++)
             {
                 bool running = items[i].State == "active" || items[i].State == "paused";
-                height += running ? Scale(84) : Scale(68);
+                height += running ? Scale(70) : Scale(56);
             }
 
             return height;
