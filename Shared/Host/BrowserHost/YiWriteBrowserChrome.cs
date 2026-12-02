@@ -397,7 +397,7 @@ namespace WordAddIn1.BrowserHost
 
                         int ignore = ReferenceEquals(candidate, self) ? index : -1;
                         int slot;
-                        if (candidate.TryTabStripInsert(screen, ignore, out slot))
+                        if (candidate.TryTabStripInsert(screen, ignore, DragProbeScreenX(), _dragWidth, out slot))
                         {
                             landed = candidate;
                             insert = slot;
@@ -490,7 +490,7 @@ namespace WordAddIn1.BrowserHost
 
                     int ignore = ReferenceEquals(candidate, self) ? _pressTab : -1;
                     int slot;
-                    if (candidate.TryTabStripInsert(screen, ignore, out slot))
+                    if (candidate.TryTabStripInsert(screen, ignore, DragProbeScreenX(), _dragWidth, out slot))
                     {
                         landed = candidate;
                         insert = slot;
@@ -511,7 +511,7 @@ namespace WordAddIn1.BrowserHost
                 _dropIndex = -1;
                 landed.SetDropCue(insert, _dragWidth);
             }
-            else if (self != null && self.TryTabStripInsert(screen, _pressTab, out insert))
+            else if (self != null && self.TryTabStripInsert(screen, _pressTab, DragProbeScreenX(), _dragWidth, out insert))
             {
                 _dropIndex = insert;
             }
@@ -630,7 +630,12 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        internal bool TryInsertIndex(Point screen, int ignoreIndex, out int insertIndex)
+        private int DragProbeScreenX()
+        {
+            return Cursor.Position.X - _grabX + _dragWidth / 2;
+        }
+
+        internal bool TryInsertIndex(Point screen, int ignoreIndex, int probeScreenX, int dragWidth, out int insertIndex)
         {
             insertIndex = 0;
             if (!IsHandleCreated)
@@ -644,7 +649,8 @@ namespace WordAddIn1.BrowserHost
                 return false;
             }
 
-            Point local = PointToClient(screen);
+            int center = PointToClient(new Point(probeScreenX, screen.Y)).X;
+            int dragHalf = Math.Max(0, dragWidth) / 2;
             LayoutTabs(out List<Rectangle> tabs, out _);
             int visual = 0;
             for (int i = 0; i < tabs.Count; i++)
@@ -654,7 +660,13 @@ namespace WordAddIn1.BrowserHost
                     continue;
                 }
 
-                if (local.X < tabs[i].Left + tabs[i].Width / 2)
+                int swapAt = tabs[i].Left + tabs[i].Width / 2;
+                if (ignoreIndex >= 0)
+                {
+                    swapAt += i < ignoreIndex ? dragHalf : -dragHalf;
+                }
+
+                if (center < swapAt)
                 {
                     insertIndex = visual;
                     return true;

@@ -782,9 +782,9 @@ namespace WordAddIn1.BrowserHost
             RebuildTabStrip();
         }
 
-        internal bool TryTabStripInsert(Point screen, int ignoreIndex, out int insertIndex)
+        internal bool TryTabStripInsert(Point screen, int ignoreIndex, int probeScreenX, int dragWidth, out int insertIndex)
         {
-            return _tabStrip.TryInsertIndex(screen, ignoreIndex, out insertIndex);
+            return _tabStrip.TryInsertIndex(screen, ignoreIndex, probeScreenX, dragWidth, out insertIndex);
         }
 
         internal void SetDropCue(int index, int width)
