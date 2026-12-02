@@ -810,6 +810,53 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        private static readonly Dictionary<string, string> IconUris = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private static string FileIconUri(string name)
+        {
+            string ext = ".bin";
+            try
+            {
+                string found = System.IO.Path.GetExtension(name ?? "");
+                if (!string.IsNullOrEmpty(found))
+                {
+                    ext = found;
+                }
+            }
+            catch
+            {
+            }
+
+            lock (IconUris)
+            {
+                string cached;
+                if (IconUris.TryGetValue(ext, out cached))
+                {
+                    return cached;
+                }
+            }
+
+            Bitmap bitmap = YiWriteBrowserDownloadBubble.FileTypeIcon(name);
+            if (bitmap == null)
+            {
+                return "";
+            }
+
+            string uri;
+            using (var stream = new MemoryStream())
+            {
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                uri = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+            }
+
+            lock (IconUris)
+            {
+                IconUris[ext] = uri;
+            }
+
+            return uri;
+        }
+
         private static string PageIconDataUri()
         {
             byte[] png = PageIconPng();
@@ -850,7 +897,8 @@ namespace WordAddIn1.BrowserHost
                         source = item.Source ?? "",
                         time = new DateTimeOffset(stamp.ToUniversalTime()).ToUnixTimeMilliseconds(),
                         state = item.State ?? "",
-                        missing = missing
+                        missing = missing,
+                        icon = FileIconUri(item.Name)
                     });
                 }
             }
@@ -968,7 +1016,8 @@ function day(ms){
   if (d.getFullYear()===n.getFullYear() && d.getMonth()===n.getMonth() && d.getDate()===n.getDate()) return '今天';
   return d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日';
 }
-function icon(){
+function icon(it){
+  if (it.icon) return '<img class=""file"" src=""'+it.icon+'"" alt="""">';
   return '<svg class=""file"" viewBox=""0 0 24 24""><path fill=""#1a73e8"" d=""M6 2h8l4 4v16H6z""/><path fill=""#fff"" d=""M14 2v4h4""/></svg>';
 }
 function btn(cmd, id, svg, title){
@@ -991,7 +1040,7 @@ function render(){
     if (it.source) acts += btn('copy', it.id, '<svg width=""18"" height=""18"" viewBox=""0 0 24 24""><path fill=""currentColor"" d=""M10 6h8v2h-8zM8 10h10v2H8zM6 4h2v2H6zM6 8h2v8H6zM8 16h8v2H8z""/></svg>', '复制链接');
     if (!gone) acts += btn('folder', it.id, '<svg width=""18"" height=""18"" viewBox=""0 0 24 24""><path fill=""currentColor"" d=""M4 6h6l2 2h8v10H4z""/></svg>', '在文件夹中显示');
     acts += btn('remove', it.id, '<svg width=""18"" height=""18"" viewBox=""0 0 24 24""><path fill=""currentColor"" d=""M7 7l10 10M17 7L7 17"" stroke=""currentColor"" stroke-width=""2""/></svg>', '从列表中移除');
-    html += '<div class=""card'+(gone?' gone':'')+'""><div>'+icon()+'</div><div class=""meta""><div class=""name"" data-cmd=""open"" data-id=""'+it.id+'"">'+esc(name)+'</div><div class=""sub"">'+esc(sub)+'</div></div><div class=""acts"">'+acts+'</div></div>';
+    html += '<div class=""card'+(gone?' gone':'')+'""><div>'+icon(it)+'</div><div class=""meta""><div class=""name"" data-cmd=""open"" data-id=""'+it.id+'"">'+esc(name)+'</div><div class=""sub"">'+esc(sub)+'</div></div><div class=""acts"">'+acts+'</div></div>';
   });
   document.getElementById('list').innerHTML = shown? html : '<div class=""empty"">没有下载记录</div>';
 }
@@ -1467,7 +1516,7 @@ render();
 
         private static void DrawFileIcon(Graphics g, Rectangle box, string name)
         {
-            Bitmap icon = FileIcon(name);
+            Bitmap icon = FileTypeIcon(name);
             if (icon != null)
             {
                 g.DrawImage(icon, box);
@@ -1475,7 +1524,7 @@ render();
             }
         }
 
-        private static Bitmap FileIcon(string name)
+        internal static Bitmap FileTypeIcon(string name)
         {
             string ext = ".bin";
             try

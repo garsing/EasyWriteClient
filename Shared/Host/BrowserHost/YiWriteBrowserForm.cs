@@ -1734,6 +1734,10 @@ namespace WordAddIn1.BrowserHost
             try
             {
                 _addressBox.Text = text ?? "";
+                if (_suggest != null)
+                {
+                    _suggest.HidePopup();
+                }
             }
             finally
             {
