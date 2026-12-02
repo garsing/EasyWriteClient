@@ -39,6 +39,7 @@ namespace WordAddIn1.BrowserHost
         private readonly Panel _client;
         private readonly YiWriteBrowserTabStrip _tabStrip;
         private readonly YiWriteBrowserAddressBar _addressBar;
+        private YiWriteBrowserDownloadBubble _downloadBubble;
         private readonly TextBox _addressBox;
         private readonly YiWriteBrowserHomePanel _home;
         private readonly YiWriteBrowserSuggestPopup _suggest;
@@ -122,6 +123,10 @@ namespace WordAddIn1.BrowserHost
             _addressBar.ReloadRequested += (s, e) => ReloadFront();
             _addressBar.StarRequested += (s, e) => ShowStarBubble();
             _addressBar.BookmarksRequested += (s, e) => _bookmarks.ToggleMenu(_addressBar.BookmarksScreenBounds);
+            _addressBar.DownloadsRequested += (s, e) => ToggleDownloads();
+            YiWriteBrowserDownloads.Changed += OnDownloadsChanged;
+            FormClosed += (s, e) => YiWriteBrowserDownloads.Changed -= OnDownloadsChanged;
+            RefreshDownloadsUi();
             _addressBar.SetStarState(false, false);
             KeyPreview = true;
             KeyDown += OnBrowserKeyDown;
@@ -1776,6 +1781,70 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        private void OnDownloadsChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action(RefreshDownloadsUi));
+                }
+                catch
+                {
+                }
+
+                return;
+            }
+
+            RefreshDownloadsUi();
+        }
+
+        private void RefreshDownloadsUi()
+        {
+            bool open = _downloadBubble != null && !_downloadBubble.IsDisposed && _downloadBubble.Visible;
+            _addressBar.SetDownloadsState(YiWriteBrowserDownloads.Any, YiWriteBrowserDownloads.AnyActive, open);
+            if (open)
+            {
+                _downloadBubble.Invalidate();
+            }
+        }
+
+        private void ToggleDownloads()
+        {
+            if (_downloadBubble != null && !_downloadBubble.IsDisposed && _downloadBubble.TakeSuppress())
+            {
+                RefreshDownloadsUi();
+                return;
+            }
+
+            if (_downloadBubble != null && !_downloadBubble.IsDisposed && _downloadBubble.Visible)
+            {
+                _downloadBubble.Hide();
+                RefreshDownloadsUi();
+                return;
+            }
+
+            ShowDownloadBubble();
+        }
+
+        private void ShowDownloadBubble()
+        {
+            if (_downloadBubble == null || _downloadBubble.IsDisposed)
+            {
+                _downloadBubble = new YiWriteBrowserDownloadBubble(_dpiScale);
+                _downloadBubble.Owner = this;
+                _downloadBubble.ClickedAnchor = () => _addressBar.DownloadsScreenBounds.Contains(Cursor.Position);
+            }
+
+            _downloadBubble.Place(_addressBar.DownloadsScreenBounds);
+            RefreshDownloadsUi();
+        }
+
         private void OnDownloadStarting(object sender, CoreWebView2DownloadStartingEventArgs args)
         {
             TaskCompletionSource<BrowserCapturedDownload> tcs = _expectDownloadTcs;
@@ -1783,11 +1852,19 @@ namespace WordAddIn1.BrowserHost
             {
                 try
                 {
-                    args.Handled = true;
-                    args.Cancel = true;
+                    YiWriteBrowserDownloads.Accept(args, this);
+                    ShowDownloadBubble();
                 }
                 catch
                 {
+                    try
+                    {
+                        args.Handled = true;
+                        args.Cancel = true;
+                    }
+                    catch
+                    {
+                    }
                 }
 
                 return;

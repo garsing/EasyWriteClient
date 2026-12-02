@@ -1164,6 +1164,7 @@ namespace WordAddIn1.BrowserHost
         private readonly YiWriteBrowserNavButton _reload;
         private readonly YiWriteBrowserStarButton _star;
         private readonly YiWriteBrowserFolderButton _bookmarks;
+        private readonly YiWriteBrowserDownloadButton _downloads;
         private readonly TextBox _input;
         private bool _focused;
         private bool _suggestOpen;
@@ -1193,6 +1194,9 @@ namespace WordAddIn1.BrowserHost
             _star.Click += (s, e) => Raise(StarRequested);
             _bookmarks = new YiWriteBrowserFolderButton(_dpi);
             _bookmarks.Click += (s, e) => Raise(BookmarksRequested);
+            _downloads = new YiWriteBrowserDownloadButton(_dpi);
+            _downloads.Visible = false;
+            _downloads.Click += (s, e) => Raise(DownloadsRequested);
 
             _input = new TextBox
             {
@@ -1220,6 +1224,7 @@ namespace WordAddIn1.BrowserHost
             Controls.Add(_back);
             Controls.Add(_forward);
             Controls.Add(_reload);
+            Controls.Add(_downloads);
             Controls.Add(_bookmarks);
             Controls.Add(_star);
             Controls.Add(_input);
@@ -1231,6 +1236,7 @@ namespace WordAddIn1.BrowserHost
             var tip = new ToolTip();
             tip.SetToolTip(_star, "收藏此页");
             tip.SetToolTip(_bookmarks, "书签");
+            tip.SetToolTip(_downloads, "下载");
         }
 
         public TextBox Input
@@ -1247,6 +1253,26 @@ namespace WordAddIn1.BrowserHost
         public event EventHandler StarRequested;
 
         public event EventHandler BookmarksRequested;
+
+        public event EventHandler DownloadsRequested;
+
+        public void SetDownloadsState(bool visible, bool active, bool open)
+        {
+            if (_downloads == null)
+            {
+                return;
+            }
+
+            _downloads.Visible = visible;
+            _downloads.Active = active;
+            _downloads.Opened = open;
+            PerformLayout();
+        }
+
+        public Rectangle DownloadsScreenBounds
+        {
+            get { return _downloads.RectangleToScreen(_downloads.ClientRectangle); }
+        }
 
         public void SetStarState(bool visible, bool bookmarked)
         {
@@ -1335,10 +1361,18 @@ namespace WordAddIn1.BrowserHost
                 _star.BackColor = _focused ? YiWriteBrowserChromeTheme.OmniboxFocus : YiWriteBrowserChromeTheme.Omnibox;
             }
 
+            int tool = Scale(32);
+            int toolX = Width - Padding.Right - tool;
+            int toolY = Math.Max(0, (Height - tool) / 2);
             if (_bookmarks != null)
             {
-                int size = Scale(32);
-                _bookmarks.SetBounds(Width - Padding.Right - size, Math.Max(0, (Height - size) / 2), size, size);
+                _bookmarks.SetBounds(toolX, toolY, tool, tool);
+            }
+
+            if (_downloads != null && _downloads.Visible)
+            {
+                toolX -= tool;
+                _downloads.SetBounds(toolX, toolY, tool, tool);
             }
         }
 
@@ -1399,7 +1433,13 @@ namespace WordAddIn1.BrowserHost
             get
             {
                 int left = Padding.Left + NavClusterWidth;
-                int rightGap = Padding.Right + Scale(36);
+                int tools = Scale(36);
+                if (_downloads != null && _downloads.Visible)
+                {
+                    tools += Scale(36);
+                }
+
+                int rightGap = Padding.Right + tools;
                 return new Rectangle(
                     left,
                     Padding.Top,
@@ -1799,6 +1839,68 @@ namespace WordAddIn1.BrowserHost
             }
 
             return points;
+        }
+    }
+
+    internal sealed class YiWriteBrowserDownloadButton : Control
+    {
+        private readonly float _dpi;
+        private bool _hover;
+
+        public YiWriteBrowserDownloadButton(float dpi)
+        {
+            _dpi = dpi <= 0 ? 1f : dpi;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            TabStop = false;
+            BackColor = YiWriteBrowserChromeTheme.Toolbar;
+        }
+
+        public bool Active { get; set; }
+
+        public bool Opened { get; set; }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hover = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hover = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(YiWriteBrowserChromeTheme.Toolbar);
+            var circle = new Rectangle(2, 2, Width - 4, Height - 4);
+            if (_hover || Opened)
+            {
+                using (var brush = new SolidBrush(YiWriteBrowserChromeTheme.CaptionHover))
+                {
+                    g.FillEllipse(brush, circle);
+                }
+            }
+
+            Color ink = Active ? Color.FromArgb(0x1A, 0x73, 0xE8) : YiWriteBrowserChromeTheme.TextMuted;
+            using (var pen = new Pen(ink, Math.Max(1.4f, 1.5f * _dpi)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                float cx = Width / 2f;
+                float top = Height * 0.28f;
+                float bottom = Height * 0.62f;
+                g.DrawLine(pen, cx, top, cx, bottom);
+                float wing = Width * 0.16f;
+                g.DrawLine(pen, cx - wing, bottom - wing, cx, bottom);
+                g.DrawLine(pen, cx + wing, bottom - wing, cx, bottom);
+                g.DrawLine(pen, cx - wing * 1.35f, bottom + wing * 0.55f, cx + wing * 1.35f, bottom + wing * 0.55f);
+            }
         }
     }
 
