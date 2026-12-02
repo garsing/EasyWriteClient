@@ -1183,20 +1183,20 @@ namespace WordAddIn1.BrowserHost
             }
 
             Color color = Bookmarked ? Color.FromArgb(0x1A, 0x73, 0xE8) : YiWriteBrowserChromeTheme.TextMuted;
-            PointF[] star = StarPoints(Width / 2f, Height / 2f, Math.Min(Width, Height) * 0.28f);
-            if (Bookmarked)
+            float outer = Math.Min(Width, Height) * 0.28f;
+            float cx = Width / 2f;
+            float cy = Height / 2f;
+            using (var path = new GraphicsPath(FillMode.Alternate))
+            using (var brush = new SolidBrush(color))
             {
-                using (var brush = new SolidBrush(color))
+                path.AddPolygon(StarPoints(cx, cy, outer));
+                if (!Bookmarked)
                 {
-                    g.FillPolygon(brush, star);
+                    float inset = Math.Max(1.15f, 1.25f * _dpi);
+                    path.AddPolygon(StarPoints(cx, cy, Math.Max(outer * 0.62f, outer - inset)));
                 }
-            }
-            else
-            {
-                using (var pen = new Pen(color, Math.Max(1.2f, 1.3f * _dpi)))
-                {
-                    g.DrawPolygon(pen, star);
-                }
+
+                g.FillPath(brush, path);
             }
         }
 
