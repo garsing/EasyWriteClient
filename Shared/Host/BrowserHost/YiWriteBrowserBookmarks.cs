@@ -783,16 +783,6 @@ namespace WordAddIn1.BrowserHost
             Show(owner);
         }
 
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ClassStyle |= 0x00020000;
-                return cp;
-            }
-        }
-
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             Graphics g = e.Graphics;

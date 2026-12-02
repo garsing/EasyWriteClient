@@ -742,7 +742,7 @@ namespace WordAddIn1.BrowserHost
             int star = _star != null && _star.Visible ? Scale(28) : 0;
             int textLeft = field.X + Scale(10) + icon + Scale(8);
             int textTop = field.Y + Math.Max(0, (field.Height - _input.PreferredHeight) / 2);
-            int textRight = field.Right - Scale(8) - star;
+            int textRight = field.Right - Scale(12) - star;
             _input.SetBounds(
                 textLeft,
                 textTop,
@@ -751,7 +751,7 @@ namespace WordAddIn1.BrowserHost
             if (_star != null)
             {
                 int size = Scale(28);
-                _star.SetBounds(field.Right - Scale(4) - size, field.Y + (field.Height - size) / 2, size, size);
+                _star.SetBounds(field.Right - Scale(8) - size, field.Y + (field.Height - size) / 2, size, size);
                 _star.BackColor = _focused ? YiWriteBrowserChromeTheme.OmniboxFocus : YiWriteBrowserChromeTheme.Omnibox;
             }
 
@@ -1169,13 +1169,16 @@ namespace WordAddIn1.BrowserHost
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
+            PaintAddressField(g);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
             if (_hover)
             {
+                int hover = Math.Max(8, (int)Math.Round(Math.Min(Width, Height) * 0.72));
+                int hx = (Width - hover) / 2;
+                int hy = (Height - hover) / 2;
                 using (var brush = new SolidBrush(YiWriteBrowserChromeTheme.CaptionHover))
                 {
-                    g.FillEllipse(brush, 2, 2, Width - 4, Height - 4);
+                    g.FillEllipse(brush, hx, hy, hover, hover);
                 }
             }
 
@@ -1194,6 +1197,31 @@ namespace WordAddIn1.BrowserHost
                 {
                     g.DrawPolygon(pen, star);
                 }
+            }
+        }
+
+        private void PaintAddressField(Graphics g)
+        {
+            if (Parent == null)
+            {
+                g.Clear(BackColor);
+                return;
+            }
+
+            GraphicsState state = g.Save();
+            try
+            {
+                g.ResetClip();
+                g.TranslateTransform(-Left, -Top);
+                var area = new Rectangle(Left, Top, Width, Height);
+                g.SetClip(area);
+                var args = new PaintEventArgs(g, area);
+                InvokePaintBackground(Parent, args);
+                InvokePaint(Parent, args);
+            }
+            finally
+            {
+                g.Restore(state);
             }
         }
 
