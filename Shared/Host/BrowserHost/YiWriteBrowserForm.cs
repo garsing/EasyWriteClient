@@ -79,6 +79,7 @@ namespace WordAddIn1.BrowserHost
             MinimizeBox = true;
             MaximizeBox = true;
             Icon = LoadAppIcon();
+            YiWriteBrowserHost.Register(this);
 
             _dpiScale = ReadDpiScale();
             _resizeBorder = Math.Max(8, (int)Math.Round(8 * _dpiScale));
@@ -252,17 +253,13 @@ namespace WordAddIn1.BrowserHost
                 return;
             }
 
-            string userData = UserDataFolderOverride;
-            if (string.IsNullOrWhiteSpace(userData))
+            BindLibrary(ResolveLibraryFolder());
+            if (_coreReady && _env != null)
             {
-                userData = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "EasyWrite",
-                    "YiWriteBrowserWebView2");
+                return;
             }
-            Directory.CreateDirectory(userData);
-            BindLibrary(userData);
 
+            string userData = ResolveLibraryFolder();
             try
             {
                 var options = new CoreWebView2EnvironmentOptions
@@ -735,12 +732,7 @@ namespace WordAddIn1.BrowserHost
             var page = new YiWriteBrowserPage(tabUuid);
             _client.Controls.Add(page.WebView);
             await page.EnsureCoreAsync(_env).ConfigureAwait(true);
-            page.TitleOrUrlChanged += OnPageTitleOrUrlChanged;
-            page.VisitRecorded += OnPageVisitRecorded;
-            page.FaviconChanged += OnPageFaviconChanged;
-            page.CloseRequested += OnPageCloseRequested;
-            page.NewWindowRequested += OnPageNewWindowRequested;
-            page.DownloadStarting += OnDownloadStarting;
+            HookPage(page);
             _pages.Add(page);
             if (_toolPinDepth > 0)
             {
@@ -754,6 +746,173 @@ namespace WordAddIn1.BrowserHost
             }
 
             return page;
+        }
+
+        internal void MoveTab(int from, int to)
+        {
+            if (_closing || IsDisposed || from == to)
+            {
+                return;
+            }
+
+            if (from < 0 || to < 0 || from >= _pages.Count || to >= _pages.Count)
+            {
+                return;
+            }
+
+            YiWriteBrowserPage page = _pages[from];
+            _pages.RemoveAt(from);
+            _pages.Insert(to, page);
+            RebuildTabStrip();
+        }
+
+        internal void TearOffTab(int index, Point screen)
+        {
+            if (_closing || IsDisposed || _pages.Count < 2)
+            {
+                return;
+            }
+
+            if (index < 0 || index >= _pages.Count)
+            {
+                return;
+            }
+
+            YiWriteBrowserPage page = DetachPage(index);
+            if (page == null)
+            {
+                return;
+            }
+
+            var born = new YiWriteBrowserForm();
+            born.ShareEnvironmentFrom(this);
+            born.AttachPage(page);
+            born.ShowTorn(new Point(screen.X - 80, Math.Max(0, screen.Y - 24)));
+        }
+
+        internal void ShareEnvironmentFrom(YiWriteBrowserForm source)
+        {
+            if (source == null || source._env == null)
+            {
+                return;
+            }
+
+            _env = source._env;
+            _coreReady = true;
+            BindLibrary(ResolveLibraryFolder());
+        }
+
+        internal void AttachPage(YiWriteBrowserPage page)
+        {
+            if (page == null || page.WebView == null)
+            {
+                return;
+            }
+
+            if (page.WebView.Parent != null)
+            {
+                page.WebView.Parent.Controls.Remove(page.WebView);
+            }
+
+            page.WebView.Dock = DockStyle.Fill;
+            _client.Controls.Add(page.WebView);
+            HookPage(page);
+            _pages.Add(page);
+            ActivateTab(page.TabUuid);
+        }
+
+        internal void ShowTorn(Point origin)
+        {
+            _agentVisible = true;
+            Opacity = 1;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.Manual;
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+
+            _customMaximized = false;
+            Padding = new Padding(_resizeBorder);
+            Size = PreferredBrowserSize();
+            Location = origin;
+            if (!Visible)
+            {
+                Show();
+            }
+
+            Bounds = new Rectangle(origin, Size);
+            _tabStrip.SetMaximized(false);
+            ApplyWindowRegion();
+            try
+            {
+                Activate();
+            }
+            catch
+            {
+            }
+        }
+
+        private YiWriteBrowserPage DetachPage(int index)
+        {
+            YiWriteBrowserPage page = _pages[index];
+            UnhookPage(page);
+            _pages.RemoveAt(index);
+            if (page.WebView != null && page.WebView.Parent == _client)
+            {
+                _client.Controls.Remove(page.WebView);
+            }
+
+            if (ReferenceEquals(_toolPage, page))
+            {
+                _toolPage = null;
+            }
+
+            if (_pages.Count == 0)
+            {
+                _front = null;
+                RebuildTabStrip();
+                return page;
+            }
+
+            int next = index >= _pages.Count ? _pages.Count - 1 : index;
+            ActivateTab(_pages[next].TabUuid);
+            return page;
+        }
+
+        private void HookPage(YiWriteBrowserPage page)
+        {
+            page.TitleOrUrlChanged += OnPageTitleOrUrlChanged;
+            page.VisitRecorded += OnPageVisitRecorded;
+            page.FaviconChanged += OnPageFaviconChanged;
+            page.CloseRequested += OnPageCloseRequested;
+            page.NewWindowRequested += OnPageNewWindowRequested;
+            page.DownloadStarting += OnDownloadStarting;
+        }
+
+        private void UnhookPage(YiWriteBrowserPage page)
+        {
+            page.TitleOrUrlChanged -= OnPageTitleOrUrlChanged;
+            page.VisitRecorded -= OnPageVisitRecorded;
+            page.FaviconChanged -= OnPageFaviconChanged;
+            page.CloseRequested -= OnPageCloseRequested;
+            page.NewWindowRequested -= OnPageNewWindowRequested;
+            page.DownloadStarting -= OnDownloadStarting;
+        }
+
+        private static string ResolveLibraryFolder()
+        {
+            string userData = UserDataFolderOverride;
+            if (string.IsNullOrWhiteSpace(userData))
+            {
+                userData = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "EasyWrite",
+                    "YiWriteBrowserWebView2");
+            }
+
+            Directory.CreateDirectory(userData);
+            return userData;
         }
 
         private void CloseTab(YiWriteBrowserPage page)
@@ -2060,7 +2219,7 @@ namespace WordAddIn1.BrowserHost
             _front = null;
             try
             {
-                YiWriteBrowserHost.NotifyTabsClosed(uuids);
+                YiWriteBrowserHost.NotifyTabsClosed(this, uuids);
             }
             catch
             {

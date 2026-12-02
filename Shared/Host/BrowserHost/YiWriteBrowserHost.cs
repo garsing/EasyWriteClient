@@ -11,7 +11,51 @@ namespace WordAddIn1.BrowserHost
     public static class YiWriteBrowserHost
     {
         private static readonly object Gate = new object();
+        private static readonly List<YiWriteBrowserForm> _forms = new List<YiWriteBrowserForm>();
         private static YiWriteBrowserForm _form;
+
+        internal static void Register(YiWriteBrowserForm form)
+        {
+            if (form == null)
+            {
+                return;
+            }
+
+            lock (Gate)
+            {
+                if (!_forms.Contains(form))
+                {
+                    _forms.Add(form);
+                }
+
+                if (_form == null || _form.IsDisposed)
+                {
+                    _form = form;
+                }
+            }
+        }
+
+        internal static YiWriteBrowserForm FindByTab(string tabUuid)
+        {
+            if (string.IsNullOrWhiteSpace(tabUuid))
+            {
+                return null;
+            }
+
+            lock (Gate)
+            {
+                for (int i = 0; i < _forms.Count; i++)
+                {
+                    YiWriteBrowserForm form = _forms[i];
+                    if (form != null && !form.IsDisposed && form.HasPage(tabUuid))
+                    {
+                        return form;
+                    }
+                }
+            }
+
+            return null;
+        }
 
         internal static void CancelActiveWaits()
         {
@@ -37,51 +81,59 @@ namespace WordAddIn1.BrowserHost
 
         internal static int TryGetVisibleFormHandle()
         {
+            YiWriteBrowserForm visible = null;
             lock (Gate)
             {
-                if (_form == null || _form.IsDisposed || !_form.Visible)
+                if (_form != null && !_form.IsDisposed && _form.Visible)
                 {
-                    return 0;
+                    visible = _form;
                 }
-
-                try
+                else
                 {
-                    IntPtr handle = _form.Handle;
-                    if (handle == IntPtr.Zero)
+                    for (int i = 0; i < _forms.Count; i++)
                     {
-                        return 0;
+                        YiWriteBrowserForm form = _forms[i];
+                        if (form != null && !form.IsDisposed && form.Visible)
+                        {
+                            visible = form;
+                            break;
+                        }
                     }
-
-                    return unchecked((int)handle.ToInt64());
                 }
-                catch (Exception)
+            }
+
+            if (visible == null)
+            {
+                return 0;
+            }
+
+            try
+            {
+                IntPtr handle = visible.Handle;
+                if (handle == IntPtr.Zero)
                 {
                     return 0;
                 }
+
+                return unchecked((int)handle.ToInt64());
+            }
+            catch (Exception)
+            {
+                return 0;
             }
         }
 
         public static bool IsPageLive(string tabUuid)
         {
-            lock (Gate)
-            {
-                return _form != null
-                    && !_form.IsDisposed
-                    && _form.HasPage(tabUuid);
-            }
+            return FindByTab(tabUuid) != null;
         }
 
         public static bool TryShowPage(string tabUuid)
         {
-            YiWriteBrowserForm form;
-            lock (Gate)
+            YiWriteBrowserForm form = FindByTab(tabUuid);
+            if (form == null || form.IsDisposed || !form.IsCoreReady)
             {
-                if (_form == null || _form.IsDisposed || !_form.IsCoreReady)
-                {
-                    return false;
-                }
-
-                form = _form;
+                return false;
             }
 
             if (!form.ActivateTab(tabUuid))
@@ -165,14 +217,33 @@ namespace WordAddIn1.BrowserHost
             CloseAgentTabChannel(tabUuid);
         }
 
-        public static void NotifyTabsClosed(IEnumerable<string> tabUuids)
+        public static void NotifyTabsClosed(YiWriteBrowserForm form, IEnumerable<string> tabUuids)
         {
+            bool anyLeft;
             lock (Gate)
             {
-                _form = null;
+                _forms.Remove(form);
+                if (ReferenceEquals(_form, form))
+                {
+                    _form = null;
+                    for (int i = 0; i < _forms.Count; i++)
+                    {
+                        YiWriteBrowserForm other = _forms[i];
+                        if (other != null && !other.IsDisposed)
+                        {
+                            _form = other;
+                            break;
+                        }
+                    }
+                }
+
+                anyLeft = _form != null && !_form.IsDisposed;
             }
 
-            HostCallbacks.RaiseClearDesktopTopMost();
+            if (!anyLeft)
+            {
+                HostCallbacks.RaiseClearDesktopTopMost();
+            }
 
             if (tabUuids == null)
             {
@@ -210,11 +281,7 @@ namespace WordAddIn1.BrowserHost
         {
             form = null;
             error = null;
-            lock (Gate)
-            {
-                form = _form;
-            }
-
+            form = FindByTab(tabUuid);
             if (form == null || form.IsDisposed || !form.IsCoreReady)
             {
                 error = "引擎不可用";
@@ -344,26 +411,49 @@ namespace WordAddIn1.BrowserHost
             YiWriteBrowserForm form;
             lock (Gate)
             {
-                if (_form == null || _form.IsDisposed)
+                YiWriteBrowserForm owner = null;
+                if (!string.IsNullOrWhiteSpace(tabUuid))
+                {
+                    for (int i = 0; i < _forms.Count; i++)
+                    {
+                        YiWriteBrowserForm candidate = _forms[i];
+                        if (candidate != null && !candidate.IsDisposed && candidate.HasPage(tabUuid))
+                        {
+                            owner = candidate;
+                            break;
+                        }
+                    }
+                }
+
+                if (owner != null)
+                {
+                    form = owner;
+                }
+                else if (_form == null || _form.IsDisposed)
                 {
                     _form = new YiWriteBrowserForm();
                     if (string.IsNullOrWhiteSpace(tabUuid))
                     {
                         tabUuid = Guid.NewGuid().ToString("N");
                     }
+
+                    form = _form;
                 }
                 else if (string.IsNullOrWhiteSpace(tabUuid))
                 {
                     tabUuid = string.IsNullOrWhiteSpace(_form.FrontTabUuid)
                         ? Guid.NewGuid().ToString("N")
                         : _form.FrontTabUuid;
+                    form = _form;
                 }
                 else if (!_form.HasPage(tabUuid) && _form.PageCount > 0)
                 {
                     return BrowserNavigateResult.Fail("浏览器渠道对应的页面已关闭");
                 }
-
-                form = _form;
+                else
+                {
+                    form = _form;
+                }
             }
 
             try
@@ -1479,7 +1569,25 @@ namespace WordAddIn1.BrowserHost
             YiWriteBrowserForm ui;
             lock (Gate)
             {
-                ui = _form;
+                ui = null;
+                string tabUuid = channel != null ? channel.TabUuid : null;
+                if (!string.IsNullOrWhiteSpace(tabUuid))
+                {
+                    for (int i = 0; i < _forms.Count; i++)
+                    {
+                        YiWriteBrowserForm candidate = _forms[i];
+                        if (candidate != null && !candidate.IsDisposed && candidate.HasPage(tabUuid))
+                        {
+                            ui = candidate;
+                            break;
+                        }
+                    }
+                }
+
+                if (ui == null)
+                {
+                    ui = _form;
+                }
             }
 
             if (ui != null && !ui.IsDisposed && ui.InvokeRequired)

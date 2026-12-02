@@ -42,6 +42,10 @@ namespace WordAddIn1.BrowserHost
         private bool _hotPlus;
         private bool _captionAwaitDrag;
         private Point _captionDownScreen;
+        private int _pressTab = -1;
+        private Point _pressAt;
+        private bool _tabDragging;
+        private bool _suppressClick;
 
         public YiWriteBrowserTabStrip(float dpiScale)
         {
@@ -184,6 +188,30 @@ namespace WordAddIn1.BrowserHost
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (_pressTab >= 0 && e.Button == MouseButtons.Left)
+            {
+                int dx = e.X - _pressAt.X;
+                int dy = e.Y - _pressAt.Y;
+                if (!_tabDragging && dx * dx + dy * dy >= 16)
+                {
+                    if (_pages == null || _pages.Count <= 1)
+                    {
+                        _pressTab = -1;
+                        Capture = false;
+                        BeginCaptionDrag();
+                        return;
+                    }
+
+                    _tabDragging = true;
+                }
+
+                if (_tabDragging)
+                {
+                    DragTab(e.Location);
+                    return;
+                }
+            }
+
             if (_captionAwaitDrag && e.Button == MouseButtons.Left)
             {
                 int dx = Cursor.Position.X - _captionDownScreen.X;
@@ -230,6 +258,12 @@ namespace WordAddIn1.BrowserHost
             base.OnMouseClick(e);
             if (e.Button != MouseButtons.Left)
             {
+                return;
+            }
+
+            if (_suppressClick)
+            {
+                _suppressClick = false;
                 return;
             }
 
@@ -283,6 +317,15 @@ namespace WordAddIn1.BrowserHost
             }
 
             HitTest(e.Location, out int tab, out bool close, out bool plus);
+            if (tab >= 0 && !close && !plus)
+            {
+                _pressTab = tab;
+                _pressAt = e.Location;
+                _tabDragging = false;
+                Capture = true;
+                return;
+            }
+
             if (tab >= 0 || close || plus)
             {
                 return;
@@ -308,8 +351,72 @@ namespace WordAddIn1.BrowserHost
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (_tabDragging && _pressTab >= 0)
+            {
+                int index = _pressTab;
+                bool outside = !TabStripScreenBounds().Contains(Cursor.Position);
+                _suppressClick = true;
+                _pressTab = -1;
+                _tabDragging = false;
+                _captionAwaitDrag = false;
+                Capture = false;
+                if (outside)
+                {
+                    YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
+                    if (form != null)
+                    {
+                        form.TearOffTab(index, Cursor.Position);
+                    }
+                }
+
+                return;
+            }
+
+            _pressTab = -1;
+            _tabDragging = false;
             _captionAwaitDrag = false;
             Capture = false;
+        }
+
+        private void DragTab(Point location)
+        {
+            YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
+            if (form == null || !TabStripScreenBounds().Contains(Cursor.Position))
+            {
+                return;
+            }
+
+            LayoutTabs(out List<Rectangle> tabs, out _);
+            if (tabs.Count == 0 || _pressTab < 0 || _pressTab >= tabs.Count)
+            {
+                return;
+            }
+
+            int target = tabs.Count - 1;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                if (location.X < tabs[i].Left + tabs[i].Width / 2)
+                {
+                    target = i;
+                    break;
+                }
+            }
+
+            if (target == _pressTab)
+            {
+                return;
+            }
+
+            form.MoveTab(_pressTab, target);
+            _pressTab = target;
+        }
+
+        private Rectangle TabStripScreenBounds()
+        {
+            Rectangle bounds = RectangleToScreen(ClientRectangle);
+            int slop = Scale(12);
+            bounds.Inflate(slop, slop);
+            return bounds;
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
