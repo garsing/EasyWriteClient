@@ -618,6 +618,9 @@ namespace WordAddIn1.BrowserHost
 
     internal sealed class YiWriteStarBubble : Form
     {
+        private readonly YiWriteBrowserLibrary _library;
+        private readonly string _bookmarkId;
+        private readonly string _url;
         private readonly TextBox _name;
         private readonly Panel _nameFrame;
         private readonly Panel _folderFrame;
@@ -632,12 +635,16 @@ namespace WordAddIn1.BrowserHost
         private bool _done;
         private bool _nameFocused;
         private bool _folderOpen;
+        private bool _pickerOpen;
         private FolderMenu _folderMenu;
 
         public YiWriteStarBubble(YiWriteBrowserLibrary library, string bookmarkId, bool justAdded, float dpi)
         {
             _dpi = dpi <= 0 ? 1f : dpi;
+            _library = library;
+            _bookmarkId = bookmarkId;
             YiWriteBrowserBookmarkNode node = library.FindNode(bookmarkId);
+            _url = node != null ? node.Url : "";
             _letter = YiWriteBrowserGlyph.Letter(node != null ? node.Title : "", node != null ? node.Url : "");
             _letterColor = YiWriteBrowserGlyph.ColorFor(node != null ? (node.Url ?? node.Title) : "");
             _icon = DecodeIcon(node != null ? node.FaviconPng : null);
@@ -724,23 +731,6 @@ namespace WordAddIn1.BrowserHost
                 BackColor = Color.White,
                 Cursor = Cursors.Hand
             };
-            _folderItems.Add(new FolderItem(null, "书签"));
-            foreach (YiWriteBrowserBookmarkNode folder in library.AllFolders())
-            {
-                _folderItems.Add(new FolderItem(folder.Id, library.FolderLabel(folder.Id)));
-            }
-
-            string parent = node != null ? node.ParentId : null;
-            _folderIndex = 0;
-            for (int i = 0; i < _folderItems.Count; i++)
-            {
-                if (string.Equals(_folderItems[i].Id ?? "", parent ?? "", StringComparison.Ordinal))
-                {
-                    _folderIndex = i;
-                    break;
-                }
-            }
-
             _folderFrame.Paint += PaintFolderFrame;
             _folderFrame.MouseDown += (s, e) =>
             {
@@ -749,6 +739,7 @@ namespace WordAddIn1.BrowserHost
                     ToggleFolders();
                 }
             };
+            LoadRecentFolders(library, node != null ? node.ParentId : null);
 
             _doneButton = Pill("完成", Color.FromArgb(0x1A, 0x73, 0xE8), Color.White);
             _removeButton = Pill("移除", Color.FromArgb(0xD3, 0xE3, 0xFD), Color.FromArgb(0x1A, 0x73, 0xE8));
@@ -790,7 +781,7 @@ namespace WordAddIn1.BrowserHost
         {
             get
             {
-                if (_folderIndex < 0 || _folderIndex >= _folderItems.Count)
+                if (_folderIndex < 0 || _folderIndex >= _folderItems.Count || _folderItems[_folderIndex].ChooseOther)
                 {
                     return null;
                 }
@@ -857,7 +848,7 @@ namespace WordAddIn1.BrowserHost
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (_folderOpen)
+            if (_folderOpen || _pickerOpen)
             {
                 return;
             }
@@ -914,6 +905,113 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        private void LoadRecentFolders(YiWriteBrowserLibrary library, string parent)
+        {
+            const int limit = 5;
+            string current = parent;
+            string currentLabel = "书签";
+            if (!string.IsNullOrEmpty(parent) && library != null)
+            {
+                YiWriteBrowserBookmarkNode node = library.FindNode(parent);
+                if (node != null && node.IsFolder)
+                {
+                    currentLabel = string.IsNullOrEmpty(node.Title) ? "文件夹" : node.Title;
+                }
+                else
+                {
+                    current = null;
+                }
+            }
+
+            AddRecentFolder(current, currentLabel);
+            if (library != null)
+            {
+                foreach (YiWriteBrowserBookmarkNode folder in library.RecentFolders(limit))
+                {
+                    if (_folderItems.Count >= limit)
+                    {
+                        break;
+                    }
+
+                    AddRecentFolder(folder.Id, string.IsNullOrEmpty(folder.Title) ? "文件夹" : folder.Title);
+                }
+            }
+
+            _folderIndex = 0;
+            _folderItems.Add(new FolderItem(null, "选择其他文件夹...", true));
+        }
+
+        private void AddRecentFolder(string id, string label)
+        {
+            for (int i = 0; i < _folderItems.Count; i++)
+            {
+                if (string.Equals(_folderItems[i].Id ?? "", id ?? "", StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            _folderItems.Add(new FolderItem(id, label));
+        }
+
+        private void EnsureFolder(string id, string label)
+        {
+            for (int i = 0; i < _folderItems.Count; i++)
+            {
+                if (_folderItems[i].ChooseOther)
+                {
+                    continue;
+                }
+
+                if (string.Equals(_folderItems[i].Id ?? "", id ?? "", StringComparison.Ordinal))
+                {
+                    _folderIndex = i;
+                    return;
+                }
+            }
+
+            int at = _folderItems.Count;
+            if (at > 0 && _folderItems[at - 1].ChooseOther)
+            {
+                at--;
+            }
+
+            _folderItems.Insert(at, new FolderItem(id, string.IsNullOrEmpty(label) ? "书签" : label));
+            _folderIndex = at;
+        }
+
+        private void OpenFolderPicker()
+        {
+            if (IsDisposed || _library == null)
+            {
+                _pickerOpen = false;
+                return;
+            }
+
+            _pickerOpen = true;
+            try
+            {
+                using (var dialog = new YiWriteBookmarkFolderDialog(_library, _bookmarkId, _name.Text, _url, FolderId, _dpi))
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                    {
+                        _name.Text = dialog.ChosenName;
+                        EnsureFolder(dialog.ChosenFolderId, dialog.ChosenFolderLabel);
+                        Commit(false);
+                    }
+                }
+            }
+            finally
+            {
+                _pickerOpen = false;
+                _folderOpen = false;
+                if (_folderFrame != null && !_folderFrame.IsDisposed)
+                {
+                    _folderFrame.Invalidate();
+                }
+            }
+        }
+
         private void ToggleFolders()
         {
             if (_folderMenu != null && !_folderMenu.IsDisposed)
@@ -936,7 +1034,12 @@ namespace WordAddIn1.BrowserHost
                     _folderFrame.Invalidate();
                 }
 
-                if (!IsDisposed && !ContainsFocus && !Bounds.Contains(Cursor.Position))
+                if (_pickerOpen || IsDisposed)
+                {
+                    return;
+                }
+
+                if (!ContainsFocus && !Bounds.Contains(Cursor.Position))
                 {
                     Commit(false);
                 }
@@ -947,11 +1050,20 @@ namespace WordAddIn1.BrowserHost
 
         private void ChooseFolder(int index)
         {
-            if (index >= 0 && index < _folderItems.Count)
+            if (index < 0 || index >= _folderItems.Count)
             {
-                _folderIndex = index;
+                return;
             }
 
+            if (_folderItems[index].ChooseOther)
+            {
+                _pickerOpen = true;
+                _folderOpen = false;
+                BeginInvoke(new Action(OpenFolderPicker));
+                return;
+            }
+
+            _folderIndex = index;
             _folderOpen = false;
             if (_folderFrame != null && !_folderFrame.IsDisposed)
             {
@@ -1062,6 +1174,7 @@ namespace WordAddIn1.BrowserHost
         {
             private readonly YiWriteStarBubble _owner;
             private readonly List<FolderItem> _items;
+            private readonly int _selected;
             private readonly float _dpi;
             private int _hot = -1;
 
@@ -1070,6 +1183,7 @@ namespace WordAddIn1.BrowserHost
                 _owner = owner;
                 _items = items;
                 _dpi = dpi <= 0 ? 1f : dpi;
+                _selected = selected;
                 _hot = selected;
                 FormBorderStyle = FormBorderStyle.None;
                 AutoScaleMode = AutoScaleMode.None;
@@ -1109,20 +1223,42 @@ namespace WordAddIn1.BrowserHost
                 for (int i = 0; i < _items.Count; i++)
                 {
                     var bounds = new Rectangle(Scale(4), Scale(4) + i * row, Width - Scale(8), row);
+                    if (_items[i].ChooseOther)
+                    {
+                        using (var pen = new Pen(Color.FromArgb(0xE8, 0xEA, 0xED)))
+                        {
+                            g.DrawLine(pen, bounds.X + Scale(8), bounds.Y + Scale(2), bounds.Right - Scale(8), bounds.Y + Scale(2));
+                        }
+                    }
+
                     if (i == _hot)
                     {
+                        var pill = new Rectangle(bounds.X, bounds.Y + (_items[i].ChooseOther ? Scale(4) : 0), bounds.Width, bounds.Height - (_items[i].ChooseOther ? Scale(4) : 0));
                         using (var brush = new SolidBrush(Color.FromArgb(0xE8, 0xF0, 0xFE)))
-                        using (GraphicsPath path = Round(bounds, Scale(6)))
+                        using (GraphicsPath path = Round(pill, Scale(6)))
                         {
                             g.FillPath(brush, path);
                         }
+                    }
+
+                    int textX = bounds.X + Scale(12);
+                    if (i == _selected && !_items[i].ChooseOther)
+                    {
+                        TextRenderer.DrawText(
+                            g,
+                            "✓",
+                            Font,
+                            new Rectangle(bounds.X + Scale(4), bounds.Y, Scale(16), bounds.Height),
+                            Color.FromArgb(0x1A, 0x73, 0xE8),
+                            TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                        textX = bounds.X + Scale(22);
                     }
 
                     TextRenderer.DrawText(
                         g,
                         _items[i].Label ?? "",
                         Font,
-                        new Rectangle(bounds.X + Scale(8), bounds.Y, bounds.Width - Scale(16), bounds.Height),
+                        new Rectangle(textX, bounds.Y, bounds.Right - textX - Scale(8), bounds.Height),
                         Color.FromArgb(0x1F, 0x1F, 0x1F),
                         TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                 }
@@ -1180,19 +1316,419 @@ namespace WordAddIn1.BrowserHost
         private sealed class FolderItem
         {
             public FolderItem(string id, string label)
+                : this(id, label, false)
+            {
+            }
+
+            public FolderItem(string id, string label, bool chooseOther)
             {
                 Id = id;
                 Label = label;
+                ChooseOther = chooseOther;
             }
 
             public string Id { get; }
 
             public string Label { get; }
 
+            public bool ChooseOther { get; }
+
             public override string ToString()
             {
                 return Label ?? "";
             }
+        }
+    }
+
+    internal sealed class YiWriteBookmarkFolderDialog : Form
+    {
+        private readonly YiWriteBrowserLibrary _library;
+        private readonly string _bookmarkId;
+        private readonly TextBox _name;
+        private readonly TextBox _url;
+        private readonly TreeView _tree;
+        private readonly float _dpi;
+
+        public YiWriteBookmarkFolderDialog(YiWriteBrowserLibrary library, string bookmarkId, string name, string url, string folderId, float dpi)
+        {
+            _library = library;
+            _bookmarkId = bookmarkId;
+            _dpi = dpi <= 0 ? 1f : dpi;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            BackColor = Color.White;
+            DoubleBuffered = true;
+            Font = YiWriteBrowserGlyph.UiFont(9.5f);
+            ClientSize = new Size(Scale(480), Scale(560));
+            Text = "修改书签";
+
+            var title = new Label
+            {
+                Text = "修改书签",
+                Font = YiWriteBrowserGlyph.UiFont(14f, FontStyle.Bold),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(0x1F, 0x1F, 0x1F),
+                BackColor = Color.White,
+                Location = new Point(Scale(24), Scale(20))
+            };
+            var close = new Button
+            {
+                Text = "×",
+                FlatStyle = FlatStyle.Flat,
+                Font = YiWriteBrowserGlyph.UiFont(12f),
+                Size = new Size(Scale(32), Scale(32)),
+                BackColor = Color.White,
+                TabStop = false
+            };
+            close.FlatAppearance.BorderSize = 0;
+            close.FlatAppearance.MouseOverBackColor = Color.FromArgb(0xF1, 0xF3, 0xF4);
+            close.Location = new Point(ClientSize.Width - Scale(44), Scale(14));
+            close.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+
+            int labelX = Scale(24);
+            int fieldX = Scale(84);
+            int fieldW = ClientSize.Width - fieldX - Scale(24);
+            var nameLabel = new Label
+            {
+                Text = "名称",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(0x3C, 0x40, 0x43),
+                BackColor = Color.White,
+                Location = new Point(labelX, Scale(78))
+            };
+            _name = Field(name, fieldX, Scale(68), fieldW);
+            var urlLabel = new Label
+            {
+                Text = "网址",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(0x3C, 0x40, 0x43),
+                BackColor = Color.White,
+                Location = new Point(labelX, Scale(126))
+            };
+            _url = Field(url, fieldX, Scale(116), fieldW);
+
+            var treeHost = new Panel
+            {
+                Location = new Point(Scale(24), Scale(168)),
+                Size = new Size(ClientSize.Width - Scale(48), Scale(300)),
+                BackColor = Color.White
+            };
+            treeHost.Paint += (s, e) =>
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var bounds = new Rectangle(1, 1, Math.Max(4, treeHost.Width - 3), Math.Max(4, treeHost.Height - 3));
+                using (GraphicsPath path = Round(bounds, Scale(8)))
+                using (var pen = new Pen(Color.FromArgb(0x1A, 0x73, 0xE8), 1.4f))
+                {
+                    g.DrawPath(pen, path);
+                }
+            };
+            _tree = new YiWriteBookmarkTree
+            {
+                BorderStyle = BorderStyle.None,
+                Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                FullRowSelect = true,
+                HideSelection = false,
+                ShowLines = false,
+                ShowPlusMinus = true,
+                ShowRootLines = false,
+                ItemHeight = Math.Max(22, Scale(28)),
+                BackColor = Color.White
+            };
+            treeHost.Controls.Add(_tree);
+            treeHost.Resize += (s, e) =>
+            {
+                int pad = Scale(8);
+                _tree.SetBounds(pad, pad, Math.Max(8, treeHost.Width - pad * 2), Math.Max(8, treeHost.Height - pad * 2));
+            };
+            int pad0 = Scale(8);
+            _tree.SetBounds(pad0, pad0, Math.Max(8, treeHost.Width - pad0 * 2), Math.Max(8, treeHost.Height - pad0 * 2));
+
+            var create = Pill("新建文件夹", Color.White, Color.FromArgb(0x1A, 0x73, 0xE8));
+            create.FlatAppearance.BorderSize = 1;
+            create.FlatAppearance.BorderColor = Color.FromArgb(0x1A, 0x73, 0xE8);
+            var save = Pill("保存", Color.FromArgb(0x1A, 0x73, 0xE8), Color.White);
+            var cancel = Pill("取消", Color.FromArgb(0xD3, 0xE3, 0xFD), Color.FromArgb(0x1A, 0x73, 0xE8));
+            int btnH = Scale(36);
+            int btnY = ClientSize.Height - Scale(24) - btnH;
+            create.SetBounds(Scale(24), btnY, Scale(112), btnH);
+            cancel.SetBounds(ClientSize.Width - Scale(24) - Scale(84), btnY, Scale(84), btnH);
+            save.SetBounds(cancel.Left - Scale(12) - Scale(84), btnY, Scale(84), btnH);
+            RoundControl(create, btnH / 2);
+            RoundControl(save, btnH / 2);
+            RoundControl(cancel, btnH / 2);
+            create.Click += (s, e) => CreateFolder();
+            save.Click += (s, e) => Accept();
+            cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            AcceptButton = save;
+            CancelButton = cancel;
+
+            Controls.Add(title);
+            Controls.Add(close);
+            Controls.Add(nameLabel);
+            Controls.Add(_name.Parent);
+            Controls.Add(urlLabel);
+            Controls.Add(_url.Parent);
+            Controls.Add(treeHost);
+            Controls.Add(create);
+            Controls.Add(save);
+            Controls.Add(cancel);
+            FillTree(folderId);
+            Shown += (s, e) =>
+            {
+                ApplyShape();
+                _name.Focus();
+                _name.SelectAll();
+            };
+        }
+
+        public string ChosenName
+        {
+            get { return (_name.Text ?? "").Trim(); }
+        }
+
+        public string ChosenFolderId
+        {
+            get
+            {
+                TreeNode node = _tree.SelectedNode;
+                string id = node != null ? node.Tag as string : null;
+                return string.IsNullOrEmpty(id) ? null : id;
+            }
+        }
+
+        public string ChosenFolderLabel
+        {
+            get
+            {
+                TreeNode node = _tree.SelectedNode;
+                if (node == null || string.IsNullOrEmpty(node.Tag as string))
+                {
+                    return "书签";
+                }
+
+                return node.Text;
+            }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.White);
+            var edge = new Rectangle(Scale(1), Scale(1), Math.Max(2, Width - Scale(3)), Math.Max(2, Height - Scale(3)));
+            using (GraphicsPath path = Round(edge, Scale(16)))
+            using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+            {
+                g.DrawPath(pen, path);
+            }
+        }
+
+        private void FillTree(string folderId)
+        {
+            _tree.BeginUpdate();
+            _tree.Nodes.Clear();
+            var root = new TreeNode("书签") { Tag = "" };
+            _tree.Nodes.Add(root);
+            AddFolderNodes(root.Nodes, null);
+            root.Expand();
+            TreeNode selected = FindNode(_tree.Nodes, folderId ?? "");
+            if (selected == null)
+            {
+                selected = root;
+            }
+
+            TreeNode parent = selected.Parent;
+            while (parent != null)
+            {
+                parent.Expand();
+                parent = parent.Parent;
+            }
+
+            _tree.SelectedNode = selected;
+            selected.EnsureVisible();
+            _tree.EndUpdate();
+        }
+
+        private void AddFolderNodes(TreeNodeCollection nodes, string parentId)
+        {
+            if (_library == null)
+            {
+                return;
+            }
+
+            foreach (YiWriteBrowserBookmarkNode child in _library.Children(parentId))
+            {
+                if (child == null || !child.IsFolder)
+                {
+                    continue;
+                }
+
+                var node = new TreeNode(string.IsNullOrEmpty(child.Title) ? "文件夹" : child.Title) { Tag = child.Id };
+                nodes.Add(node);
+                AddFolderNodes(node.Nodes, child.Id);
+            }
+        }
+
+        private void CreateFolder()
+        {
+            if (_library == null)
+            {
+                return;
+            }
+
+            TreeNode parent = _tree.SelectedNode ?? (_tree.Nodes.Count > 0 ? _tree.Nodes[0] : null);
+            string parentId = parent != null ? parent.Tag as string : null;
+            if (string.IsNullOrEmpty(parentId))
+            {
+                parentId = null;
+            }
+
+            string id = _library.AddFolder(parentId, "新建文件夹");
+            if (string.IsNullOrEmpty(id) || parent == null)
+            {
+                return;
+            }
+
+            var node = new TreeNode("新建文件夹") { Tag = id };
+            parent.Nodes.Add(node);
+            parent.Expand();
+            _tree.SelectedNode = node;
+            node.EnsureVisible();
+        }
+
+        private void Accept()
+        {
+            YiWriteBrowserBookmarkNode node = _library != null ? _library.FindNode(_bookmarkId) : null;
+            if (node != null && !node.IsFolder)
+            {
+                string url = (_url.Text ?? "").Trim();
+                if (url.Length > 0)
+                {
+                    node.Url = url;
+                }
+            }
+
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private TextBox Field(string text, int x, int y, int width)
+        {
+            var frame = new Panel
+            {
+                Location = new Point(x, y),
+                Size = new Size(width, Scale(36)),
+                BackColor = Color.White
+            };
+            var box = new TextBox
+            {
+                BorderStyle = BorderStyle.None,
+                Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                Text = text ?? "",
+                BackColor = Color.White
+            };
+            frame.Paint += (s, e) =>
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var bounds = new Rectangle(1, 1, Math.Max(2, frame.Width - 3), Math.Max(2, frame.Height - 3));
+                using (GraphicsPath path = Round(bounds, Scale(8)))
+                using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+                {
+                    g.DrawPath(pen, path);
+                }
+            };
+            frame.Resize += (s, e) =>
+            {
+                int pad = Scale(10);
+                box.SetBounds(pad, Math.Max(0, (frame.Height - box.PreferredHeight) / 2), Math.Max(8, frame.Width - pad * 2), box.PreferredHeight);
+            };
+            frame.Controls.Add(box);
+            box.SetBounds(Scale(10), Math.Max(0, (frame.Height - box.PreferredHeight) / 2), Math.Max(8, frame.Width - Scale(20)), box.PreferredHeight);
+            return box;
+        }
+
+        private void ApplyShape()
+        {
+            using (GraphicsPath path = Round(new Rectangle(0, 0, Width, Height), Scale(16)))
+            {
+                Region previous = Region;
+                Region = new Region(path);
+                if (previous != null)
+                {
+                    previous.Dispose();
+                }
+            }
+        }
+
+        private Button Pill(string text, Color back, Color fore)
+        {
+            var button = new Button
+            {
+                Text = text,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = back,
+                ForeColor = fore,
+                Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                TabStop = false
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = back;
+            return button;
+        }
+
+        private int Scale(int value)
+        {
+            return (int)Math.Round(value * _dpi);
+        }
+
+        private static void RoundControl(Control control, int radius)
+        {
+            using (GraphicsPath path = Round(new Rectangle(0, 0, control.Width, control.Height), radius))
+            {
+                control.Region = new Region(path);
+            }
+        }
+
+        private static GraphicsPath Round(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(Math.Max(1, bounds.Width), Math.Max(1, bounds.Height)) / 2));
+            int d = r * 2;
+            if (bounds.Width < 2 || bounds.Height < 2)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static TreeNode FindNode(TreeNodeCollection nodes, string id)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (string.Equals(node.Tag as string ?? "", id ?? "", StringComparison.Ordinal))
+                {
+                    return node;
+                }
+
+                TreeNode child = FindNode(node.Nodes, id);
+                if (child != null)
+                {
+                    return child;
+                }
+            }
+
+            return null;
         }
     }
 

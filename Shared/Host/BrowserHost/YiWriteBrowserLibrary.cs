@@ -328,6 +328,26 @@ namespace WordAddIn1.BrowserHost
             return list;
         }
 
+        public IList<YiWriteBrowserBookmarkNode> RecentFolders(int limit)
+        {
+            var list = new List<YiWriteBrowserBookmarkNode>();
+            if (limit <= 0)
+            {
+                return list;
+            }
+
+            for (int i = _bookmarks.Count - 1; i >= 0 && list.Count < limit; i--)
+            {
+                YiWriteBrowserBookmarkNode node = _bookmarks[i];
+                if (node != null && node.IsFolder)
+                {
+                    list.Add(node);
+                }
+            }
+
+            return list;
+        }
+
         public string AddBookmark(string parentId, string title, string url, byte[] png)
         {
             if (!IsFolderOrRoot(parentId) || !IsHttp(url))
