@@ -16,6 +16,8 @@ namespace WordAddIn1.BrowserHost
     internal sealed class YiWriteBrowserPage : IDisposable
     {
         private bool _disposed;
+        private bool _downloadsPage;
+        private bool _downloadHooked;
         private EventHandler<CoreWebView2DownloadStartingEventArgs> _downloadStartingHandler;
         private CoreWebView2DevToolsProtocolEventReceiver _jsDialogOpening;
         private CoreWebView2DevToolsProtocolEventReceiver _jsDialogClosed;
@@ -257,6 +259,19 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
+            if (string.Equals(url.Trim(), YiWriteBrowserDownloads.PageUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                _downloadsPage = true;
+                EnsureDownloadHook();
+                YiWriteBrowserDownloads.Watch(this);
+                core.NavigationCompleted += OnNav;
+                core.NavigateToString(YiWriteBrowserDownloads.BuildPageHtml());
+                await tcs.Task.ConfigureAwait(true);
+                RefreshUrlAndTitle();
+                return;
+            }
+
+            _downloadsPage = false;
             core.NavigationCompleted += OnNav;
             core.Navigate(url);
             await tcs.Task.ConfigureAwait(true);
@@ -982,6 +997,62 @@ namespace WordAddIn1.BrowserHost
             return userAgent.Substring(0, i).Trim();
         }
 
+        private void EnsureDownloadHook()
+        {
+            if (_downloadHooked)
+            {
+                return;
+            }
+
+            CoreWebView2 core = Core;
+            if (core == null)
+            {
+                return;
+            }
+
+            core.WebMessageReceived += OnDownloadMessage;
+            _downloadHooked = true;
+        }
+
+        private void OnDownloadMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (!_downloadsPage)
+            {
+                return;
+            }
+
+            string raw = null;
+            try
+            {
+                raw = e.WebMessageAsJson;
+            }
+            catch
+            {
+            }
+
+            YiWriteBrowserDownloads.HandleMessage(raw);
+        }
+
+        internal void PushDownloads(string json)
+        {
+            if (!_downloadsPage || string.IsNullOrEmpty(json))
+            {
+                return;
+            }
+
+            try
+            {
+                CoreWebView2 core = Core;
+                if (core != null)
+                {
+                    core.PostWebMessageAsString(json);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         private void RefreshUrlAndTitle()
         {
             try
@@ -991,6 +1062,16 @@ namespace WordAddIn1.BrowserHost
                 {
                     CurrentUrl = core.Source ?? CurrentUrl;
                     CurrentTitle = core.DocumentTitle ?? CurrentTitle;
+                    string source = core.Source ?? "";
+                    if (_downloadsPage && (source.Length == 0 || source.StartsWith("about:", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        CurrentUrl = YiWriteBrowserDownloads.PageUrl;
+                        CurrentTitle = "下载记录";
+                    }
+                    else if (_downloadsPage)
+                    {
+                        _downloadsPage = false;
+                    }
                 }
             }
             catch

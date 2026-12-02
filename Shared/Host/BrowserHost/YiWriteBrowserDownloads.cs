@@ -13,7 +13,11 @@ namespace WordAddIn1.BrowserHost
 {
     internal sealed class YiWriteBrowserDownloadItem
     {
+        public string Id { get; set; }
+
         public string Name { get; set; }
+
+        public string Source { get; set; }
 
         public string Path { get; set; }
 
@@ -37,8 +41,11 @@ namespace WordAddIn1.BrowserHost
     internal static class YiWriteBrowserDownloads
     {
         private static readonly List<YiWriteBrowserDownloadItem> Items = new List<YiWriteBrowserDownloadItem>();
+        private static readonly List<YiWriteBrowserPage> Pages = new List<YiWriteBrowserPage>();
         private static readonly object Gate = new object();
         private static bool _loaded;
+
+        internal const string PageUrl = "easywrite://downloads";
 
         internal static event EventHandler Changed;
 
@@ -98,9 +105,20 @@ namespace WordAddIn1.BrowserHost
             args.Handled = true;
             args.Cancel = false;
 
+            string source = null;
+            try
+            {
+                source = args.DownloadOperation == null ? null : args.DownloadOperation.Uri;
+            }
+            catch
+            {
+            }
+
             var item = new YiWriteBrowserDownloadItem
             {
+                Id = Guid.NewGuid().ToString("N"),
                 Name = System.IO.Path.GetFileName(finalPath),
+                Source = source,
                 Path = finalPath,
                 TempPath = tempPath,
                 State = "active",
@@ -649,6 +667,11 @@ namespace WordAddIn1.BrowserHost
                 {
                     if (saved[i] != null && saved[i].State == "complete")
                     {
+                        if (string.IsNullOrEmpty(saved[i].Id))
+                        {
+                            saved[i].Id = Guid.NewGuid().ToString("N");
+                        }
+
                         Items.Add(saved[i]);
                     }
                 }
@@ -693,6 +716,152 @@ namespace WordAddIn1.BrowserHost
                 "downloads.json");
         }
 
+        internal static void Watch(YiWriteBrowserPage page)
+        {
+            if (page == null)
+            {
+                return;
+            }
+
+            if (!Pages.Contains(page))
+            {
+                Pages.Add(page);
+            }
+        }
+
+        internal static void HandleMessage(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return;
+            }
+
+            string cmd = null;
+            string id = null;
+            try
+            {
+                Newtonsoft.Json.Linq.JObject obj = Newtonsoft.Json.Linq.JObject.Parse(json);
+                cmd = (string)obj["cmd"];
+                id = (string)obj["id"];
+            }
+            catch
+            {
+                return;
+            }
+
+            if (cmd == "clear")
+            {
+                ClearFinished();
+                return;
+            }
+
+            YiWriteBrowserDownloadItem item = Find(id);
+            if (cmd == "open")
+            {
+                Open(item);
+            }
+            else if (cmd == "folder")
+            {
+                ShowInFolder(item);
+            }
+            else if (cmd == "remove")
+            {
+                Dismiss(item);
+            }
+            else if (cmd == "copy" && item != null && !string.IsNullOrEmpty(item.Source))
+            {
+                try
+                {
+                    Clipboard.SetText(item.Source);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        internal static string BuildPageHtml()
+        {
+            string data = ListJson().Replace("<", "\\u003c");
+            return PageMarkup.Replace("/*DATA*/", data);
+        }
+
+        internal static string ListJson()
+        {
+            EnsureLoaded();
+            var rows = new List<object>();
+            lock (Gate)
+            {
+                for (int i = 0; i < Items.Count; i++)
+                {
+                    YiWriteBrowserDownloadItem item = Items[i];
+                    if (item == null || item.State == "removing")
+                    {
+                        continue;
+                    }
+
+                    DateTime stamp = item.CompletedUtc != default(DateTime) ? item.CompletedUtc : item.StartedUtc;
+                    if (stamp.Kind == DateTimeKind.Unspecified)
+                    {
+                        stamp = DateTime.SpecifyKind(stamp, DateTimeKind.Utc);
+                    }
+
+                    bool missing = item.State == "complete"
+                        && (string.IsNullOrEmpty(item.Path) || !File.Exists(item.Path));
+                    rows.Add(new
+                    {
+                        id = item.Id,
+                        name = item.Name ?? "",
+                        source = item.Source ?? "",
+                        time = new DateTimeOffset(stamp.ToUniversalTime()).ToUnixTimeMilliseconds(),
+                        state = item.State ?? "",
+                        missing = missing
+                    });
+                }
+            }
+
+            return JsonConvert.SerializeObject(rows);
+        }
+
+        private static YiWriteBrowserDownloadItem Find(string id)
+        {
+            if (string.IsNullOrEmpty(id))
+            {
+                return null;
+            }
+
+            lock (Gate)
+            {
+                for (int i = 0; i < Items.Count; i++)
+                {
+                    if (Items[i] != null && Items[i].Id == id)
+                    {
+                        return Items[i];
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static void ClearFinished()
+        {
+            lock (Gate)
+            {
+                for (int i = Items.Count - 1; i >= 0; i--)
+                {
+                    string state = Items[i] == null ? "" : Items[i].State;
+                    if (state != "active" && state != "paused")
+                    {
+                        Items.RemoveAt(i);
+                    }
+                }
+            }
+
+            Save();
+            Raise();
+        }
+
         private static void Raise()
         {
             EventHandler handler = Changed;
@@ -700,7 +869,106 @@ namespace WordAddIn1.BrowserHost
             {
                 handler(null, EventArgs.Empty);
             }
+
+            string json = null;
+            try
+            {
+                json = ListJson();
+            }
+            catch
+            {
+                return;
+            }
+
+            for (int i = 0; i < Pages.Count; i++)
+            {
+                try
+                {
+                    Pages[i].PushDownloads(json);
+                }
+                catch
+                {
+                }
+            }
         }
+
+        private const string PageMarkup = @"<!DOCTYPE html>
+<html><head><meta charset=""utf-8""><title>下载记录</title>
+<style>
+html,body{margin:0;background:#fff;color:#202124;font-family:'Microsoft YaHei UI','Segoe UI',sans-serif;}
+.wrap{max-width:860px;margin:0 auto;padding:28px 24px 48px;}
+.head{display:flex;align-items:center;gap:16px;}
+h1{font-size:22px;font-weight:400;margin:0;white-space:nowrap;}
+.search{flex:1;height:40px;border:0;border-radius:20px;background:#f1f3f4;padding:0 18px;font-size:14px;outline:none;}
+.clear{height:36px;border:1px solid #dadce0;border-radius:18px;background:#fff;color:#1a73e8;padding:0 16px;font-size:13px;cursor:pointer;}
+.clear:hover{background:#f6f9fe;}
+.day{margin:28px 4px 10px;color:#5f6368;font-size:13px;}
+.card{display:flex;align-items:center;gap:14px;background:#f8f9fa;border-radius:8px;padding:12px 8px 12px 16px;margin:0 0 8px;}
+.card.gone{background:#e8eaed;}
+.file{width:32px;height:32px;flex:none;}
+.meta{min-width:0;flex:1;}
+.name{color:#1a73e8;font-size:14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.card.gone .name{color:#80868b;cursor:default;}
+.sub{color:#5f6368;font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.acts{display:flex;align-items:center;}
+.acts button{width:36px;height:36px;border:0;background:transparent;border-radius:18px;cursor:pointer;color:#5f6368;}
+.acts button:hover{background:#e8eaed;}
+.empty{color:#5f6368;margin-top:32px;}
+</style></head><body>
+<div class=""wrap"">
+  <div class=""head"">
+    <h1>下载记录</h1>
+    <input id=""q"" class=""search"" placeholder=""搜索下载记录"">
+    <button id=""clear"" class=""clear"">全部清除</button>
+  </div>
+  <div id=""list""></div>
+</div>
+<script>
+var items = /*DATA*/;
+var q = document.getElementById('q');
+function day(ms){
+  var d = new Date(ms), n = new Date();
+  if (d.getFullYear()===n.getFullYear() && d.getMonth()===n.getMonth() && d.getDate()===n.getDate()) return '今天';
+  return d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日';
+}
+function icon(){
+  return '<svg class=""file"" viewBox=""0 0 24 24""><path fill=""#1a73e8"" d=""M6 2h8l4 4v16H6z""/><path fill=""#fff"" d=""M14 2v4h4""/></svg>';
+}
+function btn(cmd, id, svg, title){
+  return '<button data-cmd=""'+cmd+'"" data-id=""'+id+'"" title=""'+title+'"">'+svg+'</button>';
+}
+function render(){
+  var text = (q.value||'').trim().toLowerCase();
+  var html = '', last = '';
+  var shown = 0;
+  items.forEach(function(it){
+    var blob = ((it.name||'')+' '+(it.source||'')).toLowerCase();
+    if (text && blob.indexOf(text)<0) return;
+    shown++;
+    var g = day(it.time||0);
+    if (g!==last){ html += '<div class=""day"">'+g+'</div>'; last = g; }
+    var gone = !!it.missing;
+    var name = (it.name||'下载') + (gone ? ' 已删除' : '');
+    var sub = it.state==='active' || it.state==='paused' ? (it.state==='paused'?'已暂停':'正在下载') : (it.source?('来自 '+it.source):'');
+    var acts = '';
+    if (it.source) acts += btn('copy', it.id, '<svg width=""18"" height=""18"" viewBox=""0 0 24 24""><path fill=""currentColor"" d=""M10 6h8v2h-8zM8 10h10v2H8zM6 4h2v2H6zM6 8h2v8H6zM8 16h8v2H8z""/></svg>', '复制链接');
+    if (!gone) acts += btn('folder', it.id, '<svg width=""18"" height=""18"" viewBox=""0 0 24 24""><path fill=""currentColor"" d=""M4 6h6l2 2h8v10H4z""/></svg>', '在文件夹中显示');
+    acts += btn('remove', it.id, '<svg width=""18"" height=""18"" viewBox=""0 0 24 24""><path fill=""currentColor"" d=""M7 7l10 10M17 7L7 17"" stroke=""currentColor"" stroke-width=""2""/></svg>', '从列表中移除');
+    html += '<div class=""card'+(gone?' gone':'')+'""><div>'+icon()+'</div><div class=""meta""><div class=""name"" data-cmd=""open"" data-id=""'+it.id+'"">'+esc(name)+'</div><div class=""sub"">'+esc(sub)+'</div></div><div class=""acts"">'+acts+'</div></div>';
+  });
+  document.getElementById('list').innerHTML = shown? html : '<div class=""empty"">没有下载记录</div>';
+}
+function esc(s){ return (s||'').replace(/[&<>""]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;'}[c]; }); }
+document.getElementById('list').addEventListener('click', function(e){
+  var node = e.target.closest('[data-cmd]');
+  if (!node) return;
+  chrome.webview.postMessage({cmd: node.getAttribute('data-cmd'), id: node.getAttribute('data-id')||''});
+});
+document.getElementById('clear').addEventListener('click', function(){ chrome.webview.postMessage({cmd:'clear', id:''}); });
+q.addEventListener('input', render);
+chrome.webview.addEventListener('message', function(e){ try{ items = JSON.parse(e.data); render(); }catch(ex){} });
+render();
+</script></body></html>";
 
         [DllImport("shell32.dll")]
         private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr pszPath);
@@ -890,11 +1158,17 @@ namespace WordAddIn1.BrowserHost
                 return;
             }
 
-            if (_all.Contains(e.Location))
-            {
-                YiWriteBrowserDownloads.OpenFolder();
-                return;
-            }
+                if (_all.Contains(e.Location))
+                {
+                    Hide();
+                    YiWriteBrowserForm form = Owner as YiWriteBrowserForm;
+                    if (form != null)
+                    {
+                        form.BeginOpen(YiWriteBrowserDownloads.PageUrl, true);
+                    }
+
+                    return;
+                }
 
             List<YiWriteBrowserDownloadItem> items = YiWriteBrowserDownloads.Recent(5);
             for (int i = 0; i < items.Count; i++)
