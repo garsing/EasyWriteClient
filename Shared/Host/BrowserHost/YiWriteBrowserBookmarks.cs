@@ -209,26 +209,13 @@ namespace WordAddIn1.BrowserHost
         {
             YiWriteBrowserLibrary library = Library;
             YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(id) : null;
-            if (node == null)
+            if (node == null || !node.IsFolder)
             {
                 return;
             }
 
-            string name = YiWriteBrowserPrompt.Ask(_form, node.IsFolder ? "重命名文件夹" : "重命名", node.Title);
-            if (string.IsNullOrEmpty(name))
-            {
-                return;
-            }
-
-            _mute++;
-            try
-            {
-                library.Rename(id, name);
-            }
-            finally
-            {
-                _mute--;
-            }
+            ShowSidebar();
+            _sidebar.StartRename(id);
         }
 
         public void DeleteNode(string id)
@@ -342,13 +329,14 @@ namespace WordAddIn1.BrowserHost
 
         public void AddFolder(string parentId)
         {
-            string name = YiWriteBrowserPrompt.Ask(_form, "新建文件夹", "新建文件夹");
-            if (string.IsNullOrEmpty(name))
+            string id = CreateFolderInline(parentId);
+            if (string.IsNullOrEmpty(id))
             {
                 return;
             }
 
-            CreateFolder(parentId, name, false);
+            ShowSidebar();
+            _sidebar.StartRename(id);
         }
 
         public string CreateFolderInline(string parentId)
@@ -464,7 +452,6 @@ namespace WordAddIn1.BrowserHost
                 AddItem("复制", () => Copy(node.Id));
                 AddPaste(node.ParentId);
                 AddSeparator();
-                AddItem("添加新书签", () => AddBookmark(node.ParentId));
                 AddItem("添加新文件夹", () => AddFolder(node.ParentId));
                 return;
             }
@@ -479,12 +466,10 @@ namespace WordAddIn1.BrowserHost
                 AddItem("复制", () => Copy(node.Id));
                 AddPaste(node.Id);
                 AddSeparator();
-                AddItem("添加新书签", () => AddBookmark(node.Id));
                 AddItem("添加新文件夹", () => AddFolder(node.Id));
                 return;
             }
 
-            AddItem("添加新书签", () => AddBookmark(_contextParentId));
             AddItem("添加新文件夹", () => AddFolder(_contextParentId));
             AddPaste(_contextParentId);
         }
@@ -1396,6 +1381,21 @@ namespace WordAddIn1.BrowserHost
             Rebuild();
         }
 
+        public void StartRename(string id)
+        {
+            if (_library == null || _library.FindNode(id) == null)
+            {
+                return;
+            }
+
+            if (FindTreeNode(_tree.Nodes, id) == null && _search.Text.Length > 0)
+            {
+                _search.Text = "";
+            }
+
+            BeginInvoke(new Action(() => BeginFolderEdit(id)));
+        }
+
         private void Rebuild()
         {
             var expanded = new HashSet<string>(StringComparer.Ordinal);
@@ -1996,6 +1996,13 @@ namespace WordAddIn1.BrowserHost
             EnsureEditor();
             _editId = id;
             _editCancel = false;
+            TreeNode parent = node.Parent;
+            while (parent != null)
+            {
+                parent.Expand();
+                parent = parent.Parent;
+            }
+
             _tree.SelectedNode = node;
             node.EnsureVisible();
             _editBox.Font = _tree.Font;
