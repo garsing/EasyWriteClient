@@ -463,8 +463,7 @@ namespace WordAddIn1.BrowserHost
             }
 
             Point screen = PointToScreen(tab.Location);
-            YiWriteBrowserPage page = _pages[_pressTab];
-            _ghost.ShowTab(page, screen, tab.Width, tab.Height);
+            _ghost.ShowTab(this, _pressTab, screen, tab.Size);
             Capture = true;
             EnsureSlideTimer();
         }
@@ -754,6 +753,13 @@ namespace WordAddIn1.BrowserHost
 
             ReleaseCapture();
             SendMessage(form.Handle, WmNclButtonDown, (IntPtr)HtCaption, IntPtr.Zero);
+        }
+
+        internal void PaintDraggedTab(Graphics g, int index, Rectangle bounds)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(YiWriteBrowserChromeTheme.Toolbar);
+            DrawTab(g, index, bounds);
         }
 
         private void DrawTab(Graphics g, int index, Rectangle bounds)
@@ -1738,7 +1744,8 @@ namespace WordAddIn1.BrowserHost
 
     internal sealed class YiWriteTabGhost : Form
     {
-        private YiWriteBrowserPage _page;
+        private YiWriteBrowserTabStrip _strip;
+        private int _index;
 
         public YiWriteTabGhost()
         {
@@ -1747,7 +1754,7 @@ namespace WordAddIn1.BrowserHost
             StartPosition = FormStartPosition.Manual;
             ShowIcon = false;
             TopMost = true;
-            BackColor = Color.White;
+            BackColor = YiWriteBrowserChromeTheme.Toolbar;
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         }
@@ -1767,10 +1774,11 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        public void ShowTab(YiWriteBrowserPage page, Point screen, int width, int height)
+        public void ShowTab(YiWriteBrowserTabStrip strip, int index, Point screen, Size size)
         {
-            _page = page;
-            Size = new Size(Math.Max(48, width), Math.Max(24, height));
+            _strip = strip;
+            _index = index;
+            Size = size;
             Location = screen;
             if (!Visible)
             {
@@ -1782,7 +1790,8 @@ namespace WordAddIn1.BrowserHost
 
         public void HideTab()
         {
-            _page = null;
+            _strip = null;
+            _index = -1;
             if (Visible)
             {
                 Hide();
@@ -1791,60 +1800,13 @@ namespace WordAddIn1.BrowserHost
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.White);
-            var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (GraphicsPath path = new GraphicsPath())
+            YiWriteBrowserTabStrip strip = _strip;
+            if (strip == null)
             {
-                int radius = Math.Max(4, Height / 3);
-                int d = radius * 2;
-                path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
-                path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
-                path.AddLine(bounds.Right, bounds.Y + radius, bounds.Right, bounds.Bottom);
-                path.AddLine(bounds.Right, bounds.Bottom, bounds.X, bounds.Bottom);
-                path.CloseFigure();
-                using (var brush = new SolidBrush(Color.White))
-                {
-                    g.FillPath(brush, path);
-                }
-
-                using (var pen = new Pen(Color.FromArgb(0xC4, 0xC7, 0xC5)))
-                {
-                    g.DrawPath(pen, path);
-                }
+                return;
             }
 
-            YiWriteBrowserPage page = _page;
-            string title = page != null ? page.DisplayTitle : "";
-            int textLeft = 10;
-            if (page != null && !string.IsNullOrEmpty(page.AddressBarText))
-            {
-                var icon = new Rectangle(10, (Height - 16) / 2, 16, 16);
-                Image favicon = page.Favicon;
-                if (favicon != null)
-                {
-                    YiWriteBrowserGlyph.DrawCrisp(g, icon, favicon);
-                }
-                else
-                {
-                    YiWriteBrowserGlyph.DrawLetter(
-                        g,
-                        icon,
-                        YiWriteBrowserGlyph.Letter(page.DisplayTitle, page.CurrentUrl),
-                        YiWriteBrowserGlyph.ColorFor(page.CurrentUrl));
-                }
-
-                textLeft = icon.Right + 6;
-            }
-
-            TextRenderer.DrawText(
-                g,
-                title,
-                Font,
-                new Rectangle(textLeft, 0, Math.Max(8, Width - textLeft - 8), Height),
-                YiWriteBrowserChromeTheme.Text,
-                TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            strip.PaintDraggedTab(e.Graphics, _index, new Rectangle(0, 0, Width, Height));
         }
     }
 }
