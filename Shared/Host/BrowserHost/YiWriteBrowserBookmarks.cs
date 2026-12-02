@@ -1349,6 +1349,7 @@ namespace WordAddIn1.BrowserHost
         private readonly TreeView _tree;
         private readonly float _dpi;
         private TextBox _renameBox;
+        private Panel _renameHost;
         private string _renameId;
         private bool _renameCancel;
 
@@ -1760,12 +1761,31 @@ namespace WordAddIn1.BrowserHost
 
             if (_renameBox == null)
             {
+                _renameHost = new Panel
+                {
+                    Visible = false,
+                    BackColor = Color.White
+                };
+                _renameHost.Paint += (s, e) =>
+                {
+                    Graphics g = e.Graphics;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.Clear(Color.White);
+                    var bounds = new Rectangle(1, 1, Math.Max(4, _renameHost.Width - 3), Math.Max(4, _renameHost.Height - 3));
+                    using (GraphicsPath path = Round(bounds, Scale(5)))
+                    using (var pen = new Pen(Color.FromArgb(0x1A, 0x73, 0xE8), 1.25f))
+                    {
+                        g.DrawPath(pen, path);
+                    }
+                };
                 _renameBox = new TextBox
                 {
-                    BorderStyle = BorderStyle.FixedSingle,
+                    BorderStyle = BorderStyle.None,
                     BackColor = Color.White,
                     ForeColor = Color.FromArgb(0x1F, 0x1F, 0x1F)
                 };
+                _renameBox.TextChanged += (s, e) => PlaceRename();
                 _renameBox.KeyDown += (s, e) =>
                 {
                     if (e.KeyCode == Keys.Enter)
@@ -1791,7 +1811,8 @@ namespace WordAddIn1.BrowserHost
 
                     CommitRename();
                 };
-                _tree.Controls.Add(_renameBox);
+                _renameHost.Controls.Add(_renameBox);
+                _tree.Controls.Add(_renameHost);
             }
 
             _renameId = id;
@@ -1799,21 +1820,44 @@ namespace WordAddIn1.BrowserHost
             _tree.SelectedNode = node;
             node.EnsureVisible();
             _renameBox.Font = _tree.Font;
-            _renameBox.Text = folder.Title ?? "";
-            _renameBox.Visible = true;
-            int x = Scale(10) + node.Level * Scale(18) + Scale(40);
-            int width = Math.Max(Scale(80), _tree.ClientSize.Width - x - Scale(12));
-            int height = Math.Max(Scale(18), _renameBox.PreferredHeight);
-            _renameBox.SetBounds(x, node.Bounds.Y + (node.Bounds.Height - height) / 2, width, height);
-            _renameBox.BringToFront();
+            _renameBox.Text = folder.Title ?? "新建文件夹";
+            _renameHost.Visible = true;
+            PlaceRename();
             _renameBox.Focus();
             _renameBox.SelectAll();
             _tree.Invalidate();
         }
 
+        private void PlaceRename()
+        {
+            if (_renameHost == null || !_renameHost.Visible || string.IsNullOrEmpty(_renameId))
+            {
+                return;
+            }
+
+            TreeNode node = FindNode(_tree.Nodes, _renameId);
+            if (node == null || !node.IsVisible)
+            {
+                CommitRename();
+                return;
+            }
+
+            int x = Scale(10) + node.Level * Scale(18) + Scale(40);
+            int textH = Math.Max(Scale(16), _renameBox.PreferredHeight);
+            int hostH = textH + Scale(6);
+            int y = node.Bounds.Y + (node.Bounds.Height - hostH) / 2;
+            Size measured = TextRenderer.MeasureText(_renameBox.Text + " ", _tree.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            int width = Math.Max(Scale(72), measured.Width + Scale(16));
+            int max = Math.Max(Scale(72), _tree.ClientSize.Width - x - Scale(12));
+            width = Math.Min(width, max);
+            _renameHost.SetBounds(x - Scale(4), y, width, hostH);
+            _renameBox.SetBounds(Scale(6), Math.Max(0, (hostH - textH) / 2), Math.Max(8, width - Scale(12)), textH);
+            _renameHost.BringToFront();
+        }
+
         private void CommitRename()
         {
-            if (_renameBox == null || !_renameBox.Visible || string.IsNullOrEmpty(_renameId) || _library == null)
+            if (_renameHost == null || !_renameHost.Visible || string.IsNullOrEmpty(_renameId) || _library == null)
             {
                 return;
             }
@@ -1838,9 +1882,9 @@ namespace WordAddIn1.BrowserHost
         private void HideRename()
         {
             _renameId = null;
-            if (_renameBox != null)
+            if (_renameHost != null)
             {
-                _renameBox.Visible = false;
+                _renameHost.Visible = false;
             }
 
             if (_tree != null)
