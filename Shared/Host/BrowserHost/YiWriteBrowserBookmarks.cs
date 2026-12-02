@@ -989,15 +989,16 @@ namespace WordAddIn1.BrowserHost
             }
 
             _pickerOpen = true;
+            Hide();
+            Form host = Owner != null && !Owner.IsDisposed ? Owner : this;
             try
             {
                 using (var dialog = new YiWriteBookmarkFolderDialog(_library, _bookmarkId, _name.Text, _url, FolderId, _dpi))
                 {
-                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                    if (dialog.ShowDialog(host) == DialogResult.OK)
                     {
                         _name.Text = dialog.ChosenName;
                         EnsureFolder(dialog.ChosenFolderId, dialog.ChosenFolderLabel);
-                        Commit(false);
                     }
                 }
             }
@@ -1005,10 +1006,7 @@ namespace WordAddIn1.BrowserHost
             {
                 _pickerOpen = false;
                 _folderOpen = false;
-                if (_folderFrame != null && !_folderFrame.IsDisposed)
-                {
-                    _folderFrame.Invalidate();
-                }
+                Commit(false);
             }
         }
 
@@ -1750,6 +1748,13 @@ namespace WordAddIn1.BrowserHost
 
         private void DeleteFolder(string id)
         {
+            string parentId = null;
+            YiWriteBrowserBookmarkNode node = _library != null ? _library.FindNode(id) : null;
+            if (node != null)
+            {
+                parentId = node.ParentId;
+            }
+
             YiWriteBrowserForm form = BrowserForm();
             if (form != null && form.Bookmarks != null)
             {
@@ -1765,7 +1770,7 @@ namespace WordAddIn1.BrowserHost
                 HideRename();
             }
 
-            FillTree(null);
+            FillTree(parentId);
         }
 
         private void AddFolderUnder(string parentId)
@@ -1951,9 +1956,12 @@ namespace WordAddIn1.BrowserHost
 
         private void FillTree(string folderId)
         {
+            var expanded = new HashSet<string>(StringComparer.Ordinal);
+            CollectOpenFolders(_tree.Nodes, expanded);
             _tree.BeginUpdate();
             _tree.Nodes.Clear();
             AddFolderNodes(_tree.Nodes, null);
+            RestoreOpenFolders(_tree.Nodes, expanded);
             TreeNode selected = FindNode(_tree.Nodes, folderId ?? "");
             TreeNode parent = selected != null ? selected.Parent : null;
             while (parent != null)
@@ -1969,6 +1977,32 @@ namespace WordAddIn1.BrowserHost
             }
 
             _tree.EndUpdate();
+        }
+
+        private static void CollectOpenFolders(TreeNodeCollection nodes, HashSet<string> ids)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (node.IsExpanded && node.Tag is string id)
+                {
+                    ids.Add(id);
+                }
+
+                CollectOpenFolders(node.Nodes, ids);
+            }
+        }
+
+        private static void RestoreOpenFolders(TreeNodeCollection nodes, HashSet<string> ids)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (node.Tag is string id && ids.Contains(id))
+                {
+                    node.Expand();
+                }
+
+                RestoreOpenFolders(node.Nodes, ids);
+            }
         }
 
         private void AddFolderNodes(TreeNodeCollection nodes, string parentId)
