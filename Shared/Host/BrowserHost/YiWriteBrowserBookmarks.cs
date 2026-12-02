@@ -1162,12 +1162,17 @@ namespace WordAddIn1.BrowserHost
 
     internal sealed class YiWriteBookmarkSidebar : Panel
     {
+        private const string NewFolderTag = "\u0001new-folder";
+
         private readonly YiWriteBrowserBookmarkController _controller;
         private readonly TreeView _tree;
-        private readonly ImageList _images;
         private readonly TextBox _search;
+        private readonly Dictionary<string, Bitmap> _rowIcons = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private readonly float _dpi;
         private YiWriteBrowserLibrary _library;
+        private TreeNode _hover;
+        private bool _toggle;
+        private bool _addHot;
 
         public YiWriteBookmarkSidebar(YiWriteBrowserBookmarkController controller, float dpi)
         {
@@ -1213,15 +1218,17 @@ namespace WordAddIn1.BrowserHost
             {
                 BorderStyle = BorderStyle.None,
                 Font = YiWriteBrowserGlyph.UiFont(9.5f),
-                ForeColor = YiWriteBrowserChromeTheme.Text
+                ForeColor = YiWriteBrowserChromeTheme.Text,
+                BackColor = Color.FromArgb(0xE8, 0xEE, 0xF6)
             };
             _search.TextChanged += (s, e) => Rebuild();
             _search.HandleCreated += (s, e) => SetCue(_search, "搜索书签");
             searchFrame.Controls.Add(_search);
             searchFrame.Resize += (s, e) =>
             {
-                int pad = Scale(10);
-                _search.SetBounds(pad, Math.Max(0, (searchFrame.Height - _search.PreferredHeight) / 2), Math.Max(8, searchFrame.Width - pad * 2), _search.PreferredHeight);
+                int left = Scale(34);
+                int pad = Scale(12);
+                _search.SetBounds(left, Math.Max(0, (searchFrame.Height - _search.PreferredHeight) / 2), Math.Max(8, searchFrame.Width - left - pad), _search.PreferredHeight);
             };
             searchHost.Controls.Add(searchFrame);
             searchHost.Resize += (s, e) =>
@@ -1241,19 +1248,25 @@ namespace WordAddIn1.BrowserHost
             section.Controls.Add(all);
             section.Resize += (s, e) => { all.Top = (section.Height - all.Height) / 2; };
 
-            var foot = new Panel { Dock = DockStyle.Bottom, Height = Scale(64), BackColor = Color.White };
-            var add = new Button
+            var foot = new Panel { Dock = DockStyle.Bottom, Height = Scale(72), BackColor = Color.White };
+            var add = new Panel
             {
-                Text = "＋  添加当前标签页",
-                FlatStyle = FlatStyle.Flat,
                 Font = YiWriteBrowserGlyph.UiFont(9.5f),
-                ForeColor = Color.FromArgb(0x1F, 0x1F, 0x1F),
                 BackColor = Color.FromArgb(0xD3, 0xE3, 0xFD),
-                TabStop = false
+                Cursor = Cursors.Hand
             };
-            add.FlatAppearance.BorderSize = 0;
-            add.FlatAppearance.MouseOverBackColor = Color.FromArgb(0xC2, 0xD7, 0xFB);
+            add.Paint += PaintAddButton;
             add.Click += (s, e) => _controller.AddCurrentPage();
+            add.MouseEnter += (s, e) =>
+            {
+                _addHot = true;
+                add.Invalidate();
+            };
+            add.MouseLeave += (s, e) =>
+            {
+                _addHot = false;
+                add.Invalidate();
+            };
             foot.Controls.Add(add);
             foot.Resize += (s, e) =>
             {
@@ -1270,20 +1283,34 @@ namespace WordAddIn1.BrowserHost
                 }
             };
 
-            _images = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
             _tree = new TreeView
             {
                 Dock = DockStyle.Fill,
                 BorderStyle = BorderStyle.None,
-                Font = YiWriteBrowserGlyph.UiFont(9.5f),
-                HideSelection = false,
+                Font = YiWriteBrowserGlyph.UiFont(10f),
+                HideSelection = true,
                 FullRowSelect = true,
                 ShowLines = false,
-                ShowPlusMinus = true,
+                ShowPlusMinus = false,
                 ShowRootLines = false,
-                ImageList = _images,
+                DrawMode = TreeViewDrawMode.OwnerDrawAll,
                 AllowDrop = true,
-                ItemHeight = Math.Max(24, Scale(32))
+                ItemHeight = Math.Max(28, Scale(40)),
+                BackColor = Color.White
+            };
+            _tree.DrawNode += OnDrawNode;
+            _tree.BeforeExpand += BlockMouseToggle;
+            _tree.BeforeCollapse += BlockMouseToggle;
+            _tree.MouseMove += OnTreeMouseMove;
+            _tree.MouseLeave += (s, e) =>
+            {
+                if (_hover == null)
+                {
+                    return;
+                }
+
+                _hover = null;
+                _tree.Invalidate();
             };
             _tree.NodeMouseClick += OnNodeMouseClick;
             _tree.ItemDrag += OnItemDrag;
@@ -1314,9 +1341,14 @@ namespace WordAddIn1.BrowserHost
             string query = (_search.Text ?? "").Trim();
             _tree.BeginUpdate();
             _tree.Nodes.Clear();
-            DisposeImages();
+            ClearRowIcons();
             if (_library != null)
             {
+                if (query.Length == 0)
+                {
+                    _tree.Nodes.Add(new TreeNode("新建文件夹") { Tag = NewFolderTag });
+                }
+
                 AddChildren(_library, null, _tree.Nodes, query);
             }
 
@@ -1340,13 +1372,10 @@ namespace WordAddIn1.BrowserHost
                 if (child.IsFolder)
                 {
                     string name = string.IsNullOrEmpty(child.Title) ? "文件夹" : child.Title;
-                    int image = ImageFor(child);
                     int count = LinkCount(library, child.Id);
                     var node = new TreeNode(name + " (" + count + ")")
                     {
-                        Tag = child.Id,
-                        ImageIndex = image,
-                        SelectedImageIndex = image
+                        Tag = child.Id
                     };
                     nodes.Add(node);
                     bool childHit = AddChildren(library, child.Id, node.Nodes, query);
@@ -1362,13 +1391,11 @@ namespace WordAddIn1.BrowserHost
                 }
                 else if (query.Length == 0 || Contains(child.Title, query) || Contains(child.Url, query))
                 {
-                    int image = ImageFor(child);
+                    CacheLinkIcon(child);
                     string text = string.IsNullOrEmpty(child.Title) ? child.Url : child.Title;
                     var node = new TreeNode(text)
                     {
-                        Tag = child.Id,
-                        ImageIndex = image,
-                        SelectedImageIndex = image
+                        Tag = child.Id
                     };
                     nodes.Add(node);
                     any = true;
@@ -1403,16 +1430,63 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        private static void PaintSearchFrame(object sender, PaintEventArgs e)
+        private void PaintSearchFrame(object sender, PaintEventArgs e)
         {
             var panel = (Control)sender;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             var bounds = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
             using (GraphicsPath path = Round(bounds, panel.Height / 2))
-            using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+            using (var fill = new SolidBrush(Color.FromArgb(0xE8, 0xEE, 0xF6)))
             {
-                e.Graphics.DrawPath(pen, path);
+                g.FillPath(fill, path);
             }
+
+            int d = Scale(14);
+            int x = Scale(12);
+            int y = (panel.Height - d) / 2;
+            using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), Math.Max(1.2f, 1.4f * _dpi)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawEllipse(pen, x, y, d - 4, d - 4);
+                g.DrawLine(pen, x + d - 5, y + d - 5, x + d, y + d);
+            }
+        }
+
+        private void PaintAddButton(object sender, PaintEventArgs e)
+        {
+            var panel = (Control)sender;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(_addHot ? Color.FromArgb(0xC2, 0xD7, 0xFB) : Color.FromArgb(0xD3, 0xE3, 0xFD));
+            string text = "添加当前标签页";
+            Size textSize = TextRenderer.MeasureText(g, text, panel.Font, Size.Empty, TextFormatFlags.NoPadding);
+            int icon = Scale(18);
+            int gap = Scale(8);
+            int total = icon + gap + textSize.Width;
+            int x = Math.Max(Scale(8), (panel.Width - total) / 2);
+            int cy = panel.Height / 2;
+            var circle = new Rectangle(x, cy - icon / 2, icon, icon);
+            using (var pen = new Pen(Color.FromArgb(0x1F, 0x1F, 0x1F), Math.Max(1.2f, 1.35f * _dpi)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawEllipse(pen, circle);
+                float cx = circle.X + circle.Width / 2f;
+                float mid = circle.Y + circle.Height / 2f;
+                float arm = icon * 0.22f;
+                g.DrawLine(pen, cx - arm, mid, cx + arm, mid);
+                g.DrawLine(pen, cx, mid - arm, cx, mid + arm);
+            }
+
+            TextRenderer.DrawText(
+                g,
+                text,
+                panel.Font,
+                new Rectangle(x + icon + gap, 0, textSize.Width + Scale(8), panel.Height),
+                Color.FromArgb(0x1F, 0x1F, 0x1F),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         private static GraphicsPath Round(Rectangle bounds, int radius)
@@ -1450,29 +1524,241 @@ namespace WordAddIn1.BrowserHost
             return (int)Math.Round(value * _dpi);
         }
 
-        private int ImageFor(YiWriteBrowserBookmarkNode node)
+        private void CacheLinkIcon(YiWriteBrowserBookmarkNode node)
         {
-            Bitmap bmp = node.IsFolder
-                ? YiWriteBrowserGlyph.FolderIcon(16)
-                : YiWriteBrowserGlyph.BitmapFromBase64(node.FaviconPng, 16)
-                    ?? YiWriteBrowserGlyph.LetterIcon(YiWriteBrowserGlyph.Letter(node.Title, node.Url), YiWriteBrowserGlyph.ColorFor(node.Url), 16);
-            _images.Images.Add(bmp);
-            return _images.Images.Count - 1;
-        }
-
-        private void OnNodeMouseClick(object sender, TreeNodeMouseClickEventArgs e)
-        {
-            if (e.Button != MouseButtons.Left)
+            if (node == null || node.IsFolder || string.IsNullOrEmpty(node.Id) || _rowIcons.ContainsKey(node.Id))
             {
                 return;
             }
 
-            YiWriteBrowserLibrary library = _controller.Library;
-            YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(e.Node.Tag as string) : null;
-            if (node != null && !node.IsFolder)
+            int size = Math.Max(16, Scale(32));
+            Bitmap bmp = YiWriteBrowserGlyph.BitmapFromBase64(node.FaviconPng, size)
+                ?? YiWriteBrowserGlyph.LetterIcon(
+                    YiWriteBrowserGlyph.Letter(node.Title, node.Url),
+                    YiWriteBrowserGlyph.ColorFor(node.Url),
+                    size);
+            if (bmp != null)
             {
-                _controller.Open(node.Url);
+                _rowIcons[node.Id] = bmp;
             }
+        }
+
+        private void OnDrawNode(object sender, DrawTreeNodeEventArgs e)
+        {
+            if (e.Node == null)
+            {
+                return;
+            }
+
+            Graphics g = e.Graphics;
+            g.FillRectangle(Brushes.White, e.Bounds);
+            bool hot = e.Node == _hover || e.Node == _tree.SelectedNode;
+            if (hot)
+            {
+                var bar = new Rectangle(e.Bounds.X + Scale(6), e.Bounds.Y + Scale(2), Math.Max(4, e.Bounds.Width - Scale(12)), Math.Max(4, e.Bounds.Height - Scale(4)));
+                using (GraphicsPath path = Round(bar, Scale(8)))
+                using (var brush = new SolidBrush(e.Node == _tree.SelectedNode ? Color.FromArgb(0xE8, 0xF0, 0xFE) : Color.FromArgb(0xF1, 0xF3, 0xF4)))
+                {
+                    g.FillPath(brush, path);
+                }
+            }
+
+            string tag = e.Node.Tag as string;
+            bool create = tag == NewFolderTag;
+            YiWriteBrowserBookmarkNode node = !create && _library != null ? _library.FindNode(tag) : null;
+            bool folder = node != null && node.IsFolder;
+            int mid = e.Bounds.Y + e.Bounds.Height / 2;
+            int x = e.Bounds.X + Scale(12) + e.Node.Level * Scale(18);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (create)
+            {
+                DrawPlus(g, x + Scale(6), mid);
+                DrawRowText(g, e.Node.Text, x + Scale(22), e.Bounds, false);
+                return;
+            }
+
+            if (folder)
+            {
+                DrawChevron(g, x + Scale(6), mid, e.Node.IsExpanded);
+            }
+
+            x += Scale(18);
+            int tile = Scale(22);
+            var icon = new Rectangle(x, mid - tile / 2, tile, tile);
+            if (folder)
+            {
+                using (GraphicsPath path = Round(icon, Scale(6)))
+                using (var brush = new SolidBrush(Color.FromArgb(0xD3, 0xE3, 0xFC)))
+                {
+                    g.FillPath(brush, path);
+                }
+
+                Bitmap folderIcon = YiWriteBrowserGlyph.FolderIcon();
+                if (folderIcon != null)
+                {
+                    int inner = Math.Max(8, (int)Math.Round(tile * 0.72));
+                    YiWriteBrowserGlyph.DrawCrisp(
+                        g,
+                        new Rectangle(icon.X + (tile - inner) / 2, icon.Y + (tile - inner) / 2, inner, inner),
+                        folderIcon);
+                }
+            }
+            else
+            {
+                Bitmap iconBmp;
+                int mark = Scale(16);
+                var box = new Rectangle(icon.X + (tile - mark) / 2, icon.Y + (tile - mark) / 2, mark, mark);
+                if (tag != null && _rowIcons.TryGetValue(tag, out iconBmp))
+                {
+                    YiWriteBrowserGlyph.DrawCrisp(g, box, iconBmp);
+                }
+            }
+
+            DrawRowText(g, e.Node.Text, icon.Right + Scale(8), e.Bounds, e.Node == _hover && !create);
+            if (e.Node == _hover && !create)
+            {
+                DrawKebab(g, KebabRect(e.Node));
+            }
+        }
+
+        private void DrawRowText(Graphics g, string text, int x, Rectangle row, bool reserveKebab)
+        {
+            int right = row.Right - Scale(10) - (reserveKebab ? Scale(28) : 0);
+            var area = new Rectangle(x, row.Y, Math.Max(0, right - x), row.Height);
+            TextRenderer.DrawText(
+                g,
+                text ?? "",
+                _tree.Font,
+                area,
+                Color.FromArgb(0x1F, 0x1F, 0x1F),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        private void DrawChevron(Graphics g, int cx, int cy, bool expanded)
+        {
+            using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), Math.Max(1.2f, 1.4f * _dpi)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                if (expanded)
+                {
+                    g.DrawLines(pen, new[]
+                    {
+                        new PointF(cx - Scale(4), cy - Scale(2)),
+                        new PointF(cx, cy + Scale(2)),
+                        new PointF(cx + Scale(4), cy - Scale(2))
+                    });
+                }
+                else
+                {
+                    g.DrawLines(pen, new[]
+                    {
+                        new PointF(cx - Scale(2), cy - Scale(4)),
+                        new PointF(cx + Scale(2), cy),
+                        new PointF(cx - Scale(2), cy + Scale(4))
+                    });
+                }
+            }
+        }
+
+        private void DrawPlus(Graphics g, int cx, int cy)
+        {
+            int arm = Scale(5);
+            using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), Math.Max(1.2f, 1.4f * _dpi)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawLine(pen, cx - arm, cy, cx + arm, cy);
+                g.DrawLine(pen, cx, cy - arm, cx, cy + arm);
+            }
+        }
+
+        private void DrawKebab(Graphics g, Rectangle box)
+        {
+            int cx = box.X + box.Width / 2;
+            int cy = box.Y + box.Height / 2;
+            int gap = Math.Max(3, Scale(4));
+            using (var brush = new SolidBrush(Color.FromArgb(0x5F, 0x63, 0x68)))
+            {
+                for (int i = -1; i <= 1; i++)
+                {
+                    g.FillEllipse(brush, cx - Scale(1), cy + i * gap - Scale(1), Scale(3), Scale(3));
+                }
+            }
+        }
+
+        private Rectangle KebabRect(TreeNode node)
+        {
+            Rectangle row = node.Bounds;
+            int size = Scale(28);
+            return new Rectangle(_tree.ClientSize.Width - size - Scale(6), row.Y + (row.Height - size) / 2, size, size);
+        }
+
+        private void OnTreeMouseMove(object sender, MouseEventArgs e)
+        {
+            TreeNode node = _tree.GetNodeAt(e.Location);
+            if (node == _hover)
+            {
+                return;
+            }
+
+            _hover = node;
+            _tree.Invalidate();
+        }
+
+        private void BlockMouseToggle(object sender, TreeViewCancelEventArgs e)
+        {
+            if (!_toggle && e.Action == TreeViewAction.ByMouse)
+            {
+                e.Cancel = true;
+            }
+        }
+
+        private void OnNodeMouseClick(object sender, TreeNodeMouseClickEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || e.Node == null)
+            {
+                return;
+            }
+
+            string tag = e.Node.Tag as string;
+            if (tag == NewFolderTag)
+            {
+                _controller.AddFolder(null);
+                return;
+            }
+
+            if (e.Node == _hover && KebabRect(e.Node).Contains(e.Location))
+            {
+                _controller.ShowContext(_tree, _tree.PointToScreen(e.Location), tag, null);
+                return;
+            }
+
+            YiWriteBrowserLibrary library = _controller.Library;
+            YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(tag) : null;
+            if (node == null)
+            {
+                return;
+            }
+
+            if (node.IsFolder)
+            {
+                _toggle = true;
+                if (e.Node.IsExpanded)
+                {
+                    e.Node.Collapse();
+                }
+                else
+                {
+                    e.Node.Expand();
+                }
+
+                _toggle = false;
+                return;
+            }
+
+            _controller.Open(node.Url);
         }
 
         private void OnTreeMouseUp(object sender, MouseEventArgs e)
@@ -1490,7 +1776,7 @@ namespace WordAddIn1.BrowserHost
         private void OnItemDrag(object sender, ItemDragEventArgs e)
         {
             TreeNode node = e.Item as TreeNode;
-            if (node == null)
+            if (node == null || (node.Tag as string) == NewFolderTag)
             {
                 return;
             }
@@ -1528,7 +1814,12 @@ namespace WordAddIn1.BrowserHost
             YiWriteBrowserLibrary library = _controller.Library;
             string parent = null;
             int index = int.MaxValue;
-            if (at != null && library != null)
+            if (at != null && (at.Tag as string) == NewFolderTag)
+            {
+                parent = null;
+                index = 0;
+            }
+            else if (at != null && library != null)
             {
                 YiWriteBrowserBookmarkNode node = library.FindNode(at.Tag as string);
                 if (node != null && node.IsFolder)
@@ -1571,26 +1862,24 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        private void DisposeImages()
+        private void ClearRowIcons()
         {
-            for (int i = 0; i < _images.Images.Count; i++)
+            foreach (Bitmap image in _rowIcons.Values)
             {
-                Image image = _images.Images[i];
                 if (image != null)
                 {
                     image.Dispose();
                 }
             }
 
-            _images.Images.Clear();
+            _rowIcons.Clear();
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                DisposeImages();
-                _images.Dispose();
+                ClearRowIcons();
             }
 
             base.Dispose(disposing);
