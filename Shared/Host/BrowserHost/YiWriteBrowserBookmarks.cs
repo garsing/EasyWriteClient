@@ -1256,24 +1256,24 @@ namespace WordAddIn1.BrowserHost
                         }
                     }
 
-                    int textX = bounds.X + Scale(12);
+                    int checkW = Scale(28);
                     if (i == _selected && !_items[i].ChooseOther)
                     {
                         TextRenderer.DrawText(
                             g,
                             "✓",
                             Font,
-                            new Rectangle(bounds.X + Scale(4), bounds.Y, Scale(16), bounds.Height),
+                            new Rectangle(bounds.X, bounds.Y, checkW, bounds.Height),
                             Color.FromArgb(0x1A, 0x73, 0xE8),
                             TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-                        textX = bounds.X + Scale(22);
                     }
 
+                    int textX = bounds.X + checkW;
                     TextRenderer.DrawText(
                         g,
                         _items[i].Label ?? "",
                         Font,
-                        new Rectangle(textX, bounds.Y, bounds.Right - textX - Scale(8), bounds.Height),
+                        new Rectangle(textX, bounds.Y, Math.Max(8, bounds.Right - textX - Scale(8)), bounds.Height),
                         Color.FromArgb(0x1F, 0x1F, 0x1F),
                         TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                 }
@@ -1724,7 +1724,6 @@ namespace WordAddIn1.BrowserHost
             var entries = new List<YiWriteDownloadMenuEntry>();
             if (node != null && node.IsFolder)
             {
-                entries.Add(new YiWriteDownloadMenuEntry("打开全部", () => OpenFolderLinks(node.Id)));
                 entries.Add(new YiWriteDownloadMenuEntry("重命名", () => BeginRename(node.Id)));
                 entries.Add(new YiWriteDownloadMenuEntry("删除", () => DeleteFolder(node.Id)));
                 entries.Add(YiWriteDownloadMenuEntry.Line());
@@ -1742,17 +1741,6 @@ namespace WordAddIn1.BrowserHost
 
             var menu = new YiWriteDownloadRowMenu(_dpi, entries);
             menu.ShowAt(this, _tree.PointToScreen(e.Location));
-        }
-
-        private void OpenFolderLinks(string id)
-        {
-            YiWriteBrowserForm form = BrowserForm();
-            if (form == null || _library == null)
-            {
-                return;
-            }
-
-            form.BeginOpenAll(_library.CollectLinks(id));
         }
 
         private void DeleteFolder(string id)
