@@ -1429,14 +1429,17 @@ namespace WordAddIn1.BrowserHost
             {
                 BorderStyle = BorderStyle.None,
                 Font = YiWriteBrowserGlyph.UiFont(9.5f),
+                DrawMode = TreeViewDrawMode.OwnerDrawAll,
                 FullRowSelect = true,
-                HideSelection = false,
+                HideSelection = true,
                 ShowLines = false,
-                ShowPlusMinus = true,
+                ShowPlusMinus = false,
                 ShowRootLines = false,
-                ItemHeight = Math.Max(22, Scale(28)),
+                ItemHeight = Math.Max(24, Scale(32)),
                 BackColor = Color.White
             };
+            _tree.DrawNode += DrawFolderNode;
+            _tree.MouseDown += ToggleChevron;
             treeHost.Controls.Add(_tree);
             treeHost.Resize += (s, e) =>
             {
@@ -1446,19 +1449,14 @@ namespace WordAddIn1.BrowserHost
             int pad0 = Scale(8);
             _tree.SetBounds(pad0, pad0, Math.Max(8, treeHost.Width - pad0 * 2), Math.Max(8, treeHost.Height - pad0 * 2));
 
-            var create = Pill("新建文件夹", Color.White, Color.FromArgb(0x1A, 0x73, 0xE8));
-            create.FlatAppearance.BorderSize = 1;
-            create.FlatAppearance.BorderColor = Color.FromArgb(0x1A, 0x73, 0xE8);
-            var save = Pill("保存", Color.FromArgb(0x1A, 0x73, 0xE8), Color.White);
-            var cancel = Pill("取消", Color.FromArgb(0xD3, 0xE3, 0xFD), Color.FromArgb(0x1A, 0x73, 0xE8));
+            var create = Pill("新建文件夹", Color.White, Color.FromArgb(0x1A, 0x73, 0xE8), Color.FromArgb(0x1A, 0x73, 0xE8));
+            var save = Pill("保存", Color.FromArgb(0x1A, 0x73, 0xE8), Color.White, Color.Empty);
+            var cancel = Pill("取消", Color.FromArgb(0xD3, 0xE3, 0xFD), Color.FromArgb(0x1A, 0x73, 0xE8), Color.Empty);
             int btnH = Scale(36);
             int btnY = ClientSize.Height - Scale(24) - btnH;
-            create.SetBounds(Scale(24), btnY, Scale(112), btnH);
-            cancel.SetBounds(ClientSize.Width - Scale(24) - Scale(84), btnY, Scale(84), btnH);
-            save.SetBounds(cancel.Left - Scale(12) - Scale(84), btnY, Scale(84), btnH);
-            RoundControl(create, btnH / 2);
-            RoundControl(save, btnH / 2);
-            RoundControl(cancel, btnH / 2);
+            create.SetBounds(Scale(24), btnY, Scale(128), btnH);
+            cancel.SetBounds(ClientSize.Width - Scale(24) - Scale(88), btnY, Scale(88), btnH);
+            save.SetBounds(cancel.Left - Scale(12) - Scale(88), btnY, Scale(88), btnH);
             create.Click += (s, e) => CreateFolder();
             save.Click += (s, e) => Accept();
             cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
@@ -1475,6 +1473,8 @@ namespace WordAddIn1.BrowserHost
             Controls.Add(create);
             Controls.Add(save);
             Controls.Add(cancel);
+            nameLabel.Top = _name.Parent.Top + (_name.Parent.Height - nameLabel.Height) / 2;
+            urlLabel.Top = _url.Parent.Top + (_url.Parent.Height - urlLabel.Height) / 2;
             FillTree(folderId);
             Shown += (s, e) =>
             {
@@ -1523,6 +1523,119 @@ namespace WordAddIn1.BrowserHost
             using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
             {
                 g.DrawPath(pen, path);
+            }
+        }
+
+        private void DrawFolderNode(object sender, DrawTreeNodeEventArgs e)
+        {
+            if (e.Node == null)
+            {
+                return;
+            }
+
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.FillRectangle(Brushes.White, e.Bounds);
+            int mid = e.Bounds.Y + e.Bounds.Height / 2;
+            int x = e.Bounds.X + Scale(10) + e.Node.Level * Scale(18);
+            if (e.Node.Nodes.Count > 0)
+            {
+                DrawChevron(g, x + Scale(5), mid, e.Node.IsExpanded);
+            }
+
+            x += Scale(16);
+            int icon = Scale(16);
+            var glyph = new Rectangle(x, mid - icon / 2, icon, icon);
+            Bitmap folder = YiWriteBrowserGlyph.FolderIcon();
+            if (folder != null)
+            {
+                YiWriteBrowserGlyph.DrawCrisp(g, glyph, folder);
+            }
+
+            int textX = glyph.Right + Scale(8);
+            Size textSize = TextRenderer.MeasureText(g, e.Node.Text ?? "", _tree.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            if (e.Node == _tree.SelectedNode)
+            {
+                var pill = new Rectangle(glyph.X - Scale(4), mid - Scale(12), textSize.Width + icon + Scale(16), Scale(24));
+                int max = e.Bounds.Right - pill.X - Scale(8);
+                if (pill.Width > max)
+                {
+                    pill.Width = Math.Max(Scale(24), max);
+                }
+
+                using (GraphicsPath path = Round(pill, Scale(6)))
+                using (var brush = new SolidBrush(Color.FromArgb(0xD3, 0xE3, 0xFC)))
+                {
+                    g.FillPath(brush, path);
+                }
+
+                if (folder != null)
+                {
+                    YiWriteBrowserGlyph.DrawCrisp(g, glyph, folder);
+                }
+            }
+
+            var text = new Rectangle(textX, e.Bounds.Y, Math.Max(8, e.Bounds.Right - textX - Scale(8)), e.Bounds.Height);
+            TextRenderer.DrawText(
+                g,
+                e.Node.Text ?? "",
+                _tree.Font,
+                text,
+                Color.FromArgb(0x1F, 0x1F, 0x1F),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        private void ToggleChevron(object sender, MouseEventArgs e)
+        {
+            TreeNode node = _tree.GetNodeAt(e.Location);
+            if (node == null || node.Nodes.Count == 0)
+            {
+                return;
+            }
+
+            int x = Scale(10) + node.Level * Scale(18);
+            var chevron = new Rectangle(x, node.Bounds.Y, Scale(16), node.Bounds.Height);
+            if (!chevron.Contains(e.Location))
+            {
+                return;
+            }
+
+            if (node.IsExpanded)
+            {
+                node.Collapse();
+            }
+            else
+            {
+                node.Expand();
+            }
+        }
+
+        private void DrawChevron(Graphics g, int cx, int cy, bool expanded)
+        {
+            using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), Math.Max(1.2f, 1.4f * _dpi)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                if (expanded)
+                {
+                    g.DrawLines(pen, new[]
+                    {
+                        new PointF(cx - Scale(4), cy - Scale(1)),
+                        new PointF(cx, cy + Scale(3)),
+                        new PointF(cx + Scale(4), cy - Scale(1))
+                    });
+                }
+                else
+                {
+                    g.DrawLines(pen, new[]
+                    {
+                        new PointF(cx - Scale(2), cy - Scale(4)),
+                        new PointF(cx + Scale(2), cy),
+                        new PointF(cx - Scale(2), cy + Scale(4))
+                    });
+                }
             }
         }
 
@@ -1664,33 +1777,53 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        private Button Pill(string text, Color back, Color fore)
+        private Button Pill(string text, Color back, Color fore, Color border)
         {
             var button = new Button
             {
-                Text = text,
+                Text = "",
+                Tag = text,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = back,
+                BackColor = Color.White,
                 ForeColor = fore,
                 Font = YiWriteBrowserGlyph.UiFont(9.5f),
                 TabStop = false
             };
             button.FlatAppearance.BorderSize = 0;
-            button.FlatAppearance.MouseOverBackColor = back;
+            button.Paint += (s, e) =>
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.White);
+                var bounds = new Rectangle(1, 1, Math.Max(4, button.Width - 3), Math.Max(4, button.Height - 3));
+                using (GraphicsPath path = Round(bounds, bounds.Height / 2))
+                using (var brush = new SolidBrush(back))
+                {
+                    g.FillPath(brush, path);
+                    if (border.A > 0)
+                    {
+                        using (var pen = new Pen(border, 1.25f))
+                        {
+                            g.DrawPath(pen, path);
+                        }
+                    }
+                }
+
+                TextRenderer.DrawText(
+                    g,
+                    button.Tag as string ?? "",
+                    button.Font,
+                    bounds,
+                    fore,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            };
             return button;
         }
 
         private int Scale(int value)
         {
             return (int)Math.Round(value * _dpi);
-        }
-
-        private static void RoundControl(Control control, int radius)
-        {
-            using (GraphicsPath path = Round(new Rectangle(0, 0, control.Width, control.Height), radius))
-            {
-                control.Region = new Region(path);
-            }
         }
 
         private static GraphicsPath Round(Rectangle bounds, int radius)
