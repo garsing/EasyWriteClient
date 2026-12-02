@@ -53,6 +53,10 @@ namespace WordAddIn1.BrowserHost
         private int _grabY;
         private int _dragWidth;
         private int _dragHeight;
+        private bool _moveWindow;
+        private bool _docking;
+        private int _windowOffX;
+        private int _windowOffY;
         private float[] _slideLeft;
         private Timer _slideTimer;
         private YiWriteTabGhost _ghost;
@@ -201,7 +205,7 @@ namespace WordAddIn1.BrowserHost
             }
 
             LayoutTabs(out List<Rectangle> tabs, out Rectangle plus);
-            if (_tabDragging || _cueIndex >= 0)
+            if ((_tabDragging && !_moveWindow) || _cueIndex >= 0)
             {
                 DrawSlidingTabs(g, tabs);
             }
@@ -386,7 +390,12 @@ namespace WordAddIn1.BrowserHost
                 YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
                 YiWriteBrowserForm landed = null;
                 int insert = 0;
-                if (self != null)
+                bool moveWindow = _moveWindow;
+                if (self != null && moveWindow)
+                {
+                    TryForeignStrip(self, out landed, out insert);
+                }
+                else if (self != null)
                 {
                     YiWriteBrowserHost.ForEach(candidate =>
                     {
@@ -405,7 +414,7 @@ namespace WordAddIn1.BrowserHost
                     });
                 }
 
-                EndTabDrag();
+                EndTabDrag(moveWindow && landed != null);
                 _suppressClick = true;
                 _pressTab = -1;
                 _captionAwaitDrag = false;
@@ -418,12 +427,17 @@ namespace WordAddIn1.BrowserHost
                 if (landed != null && !ReferenceEquals(landed, self))
                 {
                     self.TransferTab(index, landed, insert);
+                    if (!self.IsDisposed && self.Left < -10000)
+                    {
+                        self.Opacity = 1;
+                        self.Location = new Point(Cursor.Position.X - _windowOffX, Cursor.Position.Y - _windowOffY);
+                    }
                 }
-                else if (landed != null)
+                else if (!moveWindow && landed != null)
                 {
                     self.MoveTab(index, insert);
                 }
-                else if (self.PageCount > 1)
+                else if (!moveWindow && self.PageCount > 1)
                 {
                     self.TearOffTab(index, screen);
                 }
@@ -457,6 +471,40 @@ namespace WordAddIn1.BrowserHost
                 _slideLeft[i] = tabs[i].Left;
             }
 
+            _moveWindow = _pages != null && _pages.Count <= 1;
+            _docking = false;
+            if (_moveWindow)
+            {
+                YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
+                if (form != null)
+                {
+                    if (form.IsCustomMaximized)
+                    {
+                        form.ToggleMaximizeRestore();
+                        LayoutTabs(out tabs, out _);
+                        if (_pressTab >= 0 && _pressTab < tabs.Count)
+                        {
+                            tab = tabs[_pressTab];
+                            _dragWidth = tab.Width;
+                            _dragHeight = tab.Height;
+                            _grabX = _pressAt.X - tab.Left;
+                            _grabY = _pressAt.Y - tab.Top;
+                        }
+                    }
+
+                    Point cursor = Cursor.Position;
+                    Point tabScreen = PointToScreen(tab.Location);
+                    form.Location = new Point(
+                        form.Left + (cursor.X - _grabX) - tabScreen.X,
+                        form.Top + (cursor.Y - _grabY) - tabScreen.Y);
+                    _windowOffX = cursor.X - form.Left;
+                    _windowOffY = cursor.Y - form.Top;
+                }
+
+                Capture = true;
+                return;
+            }
+
             if (_ghost == null)
             {
                 _ghost = new YiWriteTabGhost();
@@ -468,15 +516,105 @@ namespace WordAddIn1.BrowserHost
             EnsureSlideTimer();
         }
 
+        private void DragSingleWindow(Point screen, YiWriteBrowserForm self)
+        {
+            if (self == null || self.IsDisposed)
+            {
+                return;
+            }
+
+            YiWriteBrowserForm foreign;
+            int insert;
+            if (TryForeignStrip(self, out foreign, out insert))
+            {
+                if (!_docking)
+                {
+                    _docking = true;
+                    self.Location = new Point(-20000, -20000);
+                    if (_ghost == null)
+                    {
+                        _ghost = new YiWriteTabGhost();
+                    }
+
+                    _ghost.ShowTab(
+                        this,
+                        _pressTab,
+                        new Point(screen.X - _grabX, screen.Y - _grabY),
+                        new Size(_dragWidth, _dragHeight));
+                }
+                else if (_ghost != null)
+                {
+                    _ghost.Location = new Point(screen.X - _grabX, screen.Y - _grabY);
+                }
+
+                YiWriteBrowserHost.ForEach(candidate =>
+                {
+                    if (!ReferenceEquals(candidate, foreign))
+                    {
+                        candidate.ClearDropCue();
+                    }
+                });
+                foreign.SetDropCue(insert, _dragWidth);
+            }
+            else
+            {
+                if (_docking)
+                {
+                    _docking = false;
+                    if (_ghost != null)
+                    {
+                        _ghost.HideTab();
+                    }
+
+                    YiWriteBrowserHost.ForEach(candidate => candidate.ClearDropCue());
+                }
+
+                self.Location = new Point(screen.X - _windowOffX, screen.Y - _windowOffY);
+            }
+
+            Capture = true;
+        }
+
+        private bool TryForeignStrip(YiWriteBrowserForm self, out YiWriteBrowserForm landed, out int insert)
+        {
+            YiWriteBrowserForm found = null;
+            int slotFound = 0;
+            Point screen = Cursor.Position;
+            YiWriteBrowserHost.ForEach(candidate =>
+            {
+                if (found != null || ReferenceEquals(candidate, self))
+                {
+                    return;
+                }
+
+                int slot;
+                if (candidate.TryTabStripInsert(screen, -1, DragProbeScreenX(), _dragWidth, out slot))
+                {
+                    found = candidate;
+                    slotFound = slot;
+                }
+            });
+
+            landed = found;
+            insert = slotFound;
+            return found != null;
+        }
+
         private void DragTab(Point location)
         {
             Point screen = Cursor.Position;
+            YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
+            if (_moveWindow)
+            {
+                DragSingleWindow(screen, self);
+                return;
+            }
+
             if (_ghost != null)
             {
                 _ghost.Location = new Point(screen.X - _grabX, screen.Y - _grabY);
             }
 
-            YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
             YiWriteBrowserForm landed = null;
             int insert = 0;
             if (self != null)
@@ -524,13 +662,24 @@ namespace WordAddIn1.BrowserHost
             Invalidate();
         }
 
-        private void EndTabDrag()
+        private void EndTabDrag(bool keepHidden)
         {
             _tabDragging = false;
             _dropIndex = -1;
+            _moveWindow = false;
+            _docking = false;
             if (_ghost != null)
             {
                 _ghost.HideTab();
+            }
+
+            if (!keepHidden)
+            {
+                YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
+                if (form != null && !form.IsDisposed)
+                {
+                    form.Opacity = 1;
+                }
             }
 
             YiWriteBrowserHost.ForEach(candidate => candidate.ClearDropCue());
