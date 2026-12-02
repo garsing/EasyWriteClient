@@ -738,9 +738,8 @@ namespace WordAddIn1.BrowserHost
 
             LayoutNavButtons();
             Rectangle field = FieldBounds;
-            int icon = Scale(18);
             int star = _star != null && _star.Visible ? Scale(28) : 0;
-            int textLeft = field.X + Scale(10) + icon + Scale(8);
+            int textLeft = field.X + Scale(12);
             int textTop = field.Y + Math.Max(0, (field.Height - _input.PreferredHeight) / 2);
             int textRight = field.Right - Scale(12) - star;
             _input.SetBounds(
@@ -789,7 +788,6 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
-            DrawLock(g, new Rectangle(field.X + Scale(10), field.Y + (field.Height - Scale(14)) / 2, Scale(14), Scale(14)));
         }
 
         private void LayoutNavButtons()
@@ -834,23 +832,6 @@ namespace WordAddIn1.BrowserHost
             if (handler != null)
             {
                 handler(null, EventArgs.Empty);
-            }
-        }
-
-        private void DrawLock(Graphics g, Rectangle box)
-        {
-            using (var pen = new Pen(YiWriteBrowserChromeTheme.TextMuted, 1.3f * _dpi))
-            {
-                var body = new Rectangle(box.X + 2, box.Y + box.Height / 2 - 1, box.Width - 4, box.Height / 2 + 1);
-                g.DrawRectangle(pen, body);
-                g.DrawArc(
-                    pen,
-                    box.X + 3,
-                    box.Y + 1,
-                    box.Width - 6,
-                    box.Height - 4,
-                    200,
-                    140);
             }
         }
 
