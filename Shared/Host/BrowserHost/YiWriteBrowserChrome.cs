@@ -46,11 +46,36 @@ namespace WordAddIn1.BrowserHost
         private Point _pressAt;
         private bool _tabDragging;
         private bool _suppressClick;
+        private int _dropIndex = -1;
+        private int _cueIndex = -1;
+        private int _cueWidth;
+        private int _grabX;
+        private int _grabY;
+        private int _dragWidth;
+        private int _dragHeight;
+        private float[] _slideLeft;
+        private Timer _slideTimer;
+        private YiWriteTabGhost _ghost;
 
         public YiWriteBrowserTabStrip(float dpiScale)
         {
             _dpi = dpiScale <= 0 ? 1f : dpiScale;
             _tabFont = new Font("Segoe UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
+            Disposed += (s, e) =>
+            {
+                if (_slideTimer != null)
+                {
+                    _slideTimer.Stop();
+                    _slideTimer.Dispose();
+                    _slideTimer = null;
+                }
+
+                if (_ghost != null)
+                {
+                    _ghost.Close();
+                    _ghost = null;
+                }
+            };
 
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint
@@ -176,12 +201,23 @@ namespace WordAddIn1.BrowserHost
             }
 
             LayoutTabs(out List<Rectangle> tabs, out Rectangle plus);
-            for (int i = 0; i < tabs.Count; i++)
+            if (_tabDragging || _cueIndex >= 0)
             {
-                DrawTab(g, i, tabs[i]);
+                DrawSlidingTabs(g, tabs);
+            }
+            else
+            {
+                for (int i = 0; i < tabs.Count; i++)
+                {
+                    DrawTab(g, i, tabs[i]);
+                }
             }
 
-            DrawTabSeparators(g, tabs);
+            if (!_tabDragging && _cueIndex < 0)
+            {
+                DrawTabSeparators(g, tabs);
+            }
+
             DrawPlus(g, plus);
         }
 
@@ -194,15 +230,7 @@ namespace WordAddIn1.BrowserHost
                 int dy = e.Y - _pressAt.Y;
                 if (!_tabDragging && dx * dx + dy * dy >= 16)
                 {
-                    if (_pages == null || _pages.Count <= 1)
-                    {
-                        _pressTab = -1;
-                        Capture = false;
-                        BeginCaptionDrag();
-                        return;
-                    }
-
-                    _tabDragging = true;
+                    BeginTabDrag();
                 }
 
                 if (_tabDragging)
@@ -354,19 +382,50 @@ namespace WordAddIn1.BrowserHost
             if (_tabDragging && _pressTab >= 0)
             {
                 int index = _pressTab;
-                bool outside = !TabStripScreenBounds().Contains(Cursor.Position);
+                Point screen = Cursor.Position;
+                YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
+                YiWriteBrowserForm landed = null;
+                int insert = 0;
+                if (self != null)
+                {
+                    YiWriteBrowserHost.ForEach(candidate =>
+                    {
+                        if (landed != null)
+                        {
+                            return;
+                        }
+
+                        int ignore = ReferenceEquals(candidate, self) ? index : -1;
+                        int slot;
+                        if (candidate.TryTabStripInsert(screen, ignore, out slot))
+                        {
+                            landed = candidate;
+                            insert = slot;
+                        }
+                    });
+                }
+
+                EndTabDrag();
                 _suppressClick = true;
                 _pressTab = -1;
-                _tabDragging = false;
                 _captionAwaitDrag = false;
                 Capture = false;
-                if (outside)
+                if (self == null)
                 {
-                    YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
-                    if (form != null)
-                    {
-                        form.TearOffTab(index, Cursor.Position);
-                    }
+                    return;
+                }
+
+                if (landed != null && !ReferenceEquals(landed, self))
+                {
+                    self.TransferTab(index, landed, insert);
+                }
+                else if (landed != null)
+                {
+                    self.MoveTab(index, insert);
+                }
+                else if (self.PageCount > 1)
+                {
+                    self.TearOffTab(index, screen);
                 }
 
                 return;
@@ -378,37 +437,282 @@ namespace WordAddIn1.BrowserHost
             Capture = false;
         }
 
-        private void DragTab(Point location)
+        private void BeginTabDrag()
         {
-            YiWriteBrowserForm form = FindForm() as YiWriteBrowserForm;
-            if (form == null || !TabStripScreenBounds().Contains(Cursor.Position))
+            _tabDragging = true;
+            LayoutTabs(out List<Rectangle> tabs, out _);
+            if (_pressTab < 0 || _pressTab >= tabs.Count)
             {
                 return;
+            }
+
+            Rectangle tab = tabs[_pressTab];
+            _dragWidth = tab.Width;
+            _dragHeight = tab.Height;
+            _grabX = _pressAt.X - tab.Left;
+            _grabY = _pressAt.Y - tab.Top;
+            _slideLeft = new float[tabs.Count];
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                _slideLeft[i] = tabs[i].Left;
+            }
+
+            if (_ghost == null)
+            {
+                _ghost = new YiWriteTabGhost();
+            }
+
+            Point screen = PointToScreen(tab.Location);
+            YiWriteBrowserPage page = _pages[_pressTab];
+            _ghost.ShowTab(page, screen, tab.Width, tab.Height);
+            Capture = true;
+            EnsureSlideTimer();
+        }
+
+        private void DragTab(Point location)
+        {
+            Point screen = Cursor.Position;
+            if (_ghost != null)
+            {
+                _ghost.Location = new Point(screen.X - _grabX, screen.Y - _grabY);
+            }
+
+            YiWriteBrowserForm self = FindForm() as YiWriteBrowserForm;
+            YiWriteBrowserForm landed = null;
+            int insert = 0;
+            if (self != null)
+            {
+                YiWriteBrowserHost.ForEach(candidate =>
+                {
+                    if (landed != null)
+                    {
+                        return;
+                    }
+
+                    int ignore = ReferenceEquals(candidate, self) ? _pressTab : -1;
+                    int slot;
+                    if (candidate.TryTabStripInsert(screen, ignore, out slot))
+                    {
+                        landed = candidate;
+                        insert = slot;
+                    }
+                });
+            }
+
+            YiWriteBrowserHost.ForEach(candidate =>
+            {
+                if (!ReferenceEquals(candidate, landed) || ReferenceEquals(candidate, self))
+                {
+                    candidate.ClearDropCue();
+                }
+            });
+
+            if (landed != null && self != null && !ReferenceEquals(landed, self))
+            {
+                _dropIndex = -1;
+                landed.SetDropCue(insert, _dragWidth);
+            }
+            else if (self != null && self.TryTabStripInsert(screen, _pressTab, out insert))
+            {
+                _dropIndex = insert;
+            }
+            else
+            {
+                _dropIndex = -1;
+            }
+
+            EnsureSlideTimer();
+            Invalidate();
+        }
+
+        private void EndTabDrag()
+        {
+            _tabDragging = false;
+            _dropIndex = -1;
+            if (_ghost != null)
+            {
+                _ghost.HideTab();
+            }
+
+            YiWriteBrowserHost.ForEach(candidate => candidate.ClearDropCue());
+            Invalidate();
+        }
+
+        private void EnsureSlideTimer()
+        {
+            if (_slideTimer == null)
+            {
+                _slideTimer = new Timer { Interval = 16 };
+                _slideTimer.Tick += (s, e) =>
+                {
+                    Invalidate();
+                    if (!_tabDragging && _cueIndex < 0 && SlidesSettled())
+                    {
+                        _slideTimer.Stop();
+                    }
+                };
+            }
+
+            if (!_slideTimer.Enabled)
+            {
+                _slideTimer.Start();
+            }
+        }
+
+        private bool SlidesSettled()
+        {
+            if (_slideLeft == null)
+            {
+                return true;
             }
 
             LayoutTabs(out List<Rectangle> tabs, out _);
-            if (tabs.Count == 0 || _pressTab < 0 || _pressTab >= tabs.Count)
+            if (tabs.Count != _slideLeft.Length)
             {
-                return;
+                return true;
             }
 
-            int target = tabs.Count - 1;
             for (int i = 0; i < tabs.Count; i++)
             {
-                if (location.X < tabs[i].Left + tabs[i].Width / 2)
+                if (Math.Abs(_slideLeft[i] - tabs[i].Left) > 0.8f)
                 {
-                    target = i;
-                    break;
+                    return false;
                 }
             }
 
-            if (target == _pressTab)
+            return true;
+        }
+
+        private void DrawSlidingTabs(Graphics g, List<Rectangle> tabs)
+        {
+            if (tabs.Count == 0)
             {
                 return;
             }
 
-            form.MoveTab(_pressTab, target);
-            _pressTab = target;
+            if (_slideLeft == null || _slideLeft.Length != tabs.Count)
+            {
+                _slideLeft = new float[tabs.Count];
+                for (int i = 0; i < tabs.Count; i++)
+                {
+                    _slideLeft[i] = tabs[i].Left;
+                }
+            }
+
+            int drag = _tabDragging ? _pressTab : -1;
+            int hole = _tabDragging ? _dropIndex : _cueIndex;
+            int holeW = drag >= 0 && drag < tabs.Count ? tabs[drag].Width : _cueWidth;
+            int x = tabs[0].Left;
+            int slot = 0;
+            int holeX = x;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                if (i == drag)
+                {
+                    continue;
+                }
+
+                if (slot == hole)
+                {
+                    holeX = x;
+                    x += holeW;
+                }
+
+                float current = _slideLeft[i];
+                float next = current + (x - current) * 0.38f;
+                if (Math.Abs(next - x) < 0.8f)
+                {
+                    next = x;
+                }
+
+                _slideLeft[i] = next;
+                var rect = new Rectangle((int)Math.Round(next), tabs[i].Y, tabs[i].Width, tabs[i].Height);
+                DrawTab(g, i, rect);
+                x += tabs[i].Width;
+                slot++;
+            }
+
+            if (slot == hole)
+            {
+                holeX = x;
+            }
+
+            if (hole >= 0 && holeW > 8)
+            {
+                var gap = new Rectangle(holeX, tabs[0].Y, holeW, tabs[0].Height);
+                using (GraphicsPath path = RoundedTopRect(gap, Scale(8)))
+                using (var brush = new SolidBrush(Color.FromArgb(40, 0x1A, 0x73, 0xE8)))
+                {
+                    g.FillPath(brush, path);
+                }
+            }
+        }
+
+        internal bool TryInsertIndex(Point screen, int ignoreIndex, out int insertIndex)
+        {
+            insertIndex = 0;
+            if (!IsHandleCreated)
+            {
+                return false;
+            }
+
+            Rectangle hit = TabStripScreenBounds();
+            if (!hit.Contains(screen))
+            {
+                return false;
+            }
+
+            Point local = PointToClient(screen);
+            LayoutTabs(out List<Rectangle> tabs, out _);
+            int visual = 0;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                if (i == ignoreIndex)
+                {
+                    continue;
+                }
+
+                if (local.X < tabs[i].Left + tabs[i].Width / 2)
+                {
+                    insertIndex = visual;
+                    return true;
+                }
+
+                visual++;
+            }
+
+            insertIndex = visual;
+            return true;
+        }
+
+        internal void SetDropCue(int index, int width)
+        {
+            if (index < 0)
+            {
+                index = 0;
+            }
+
+            if (_cueIndex == index && _cueWidth == width)
+            {
+                return;
+            }
+
+            _cueIndex = index;
+            _cueWidth = Math.Max(Scale(48), width);
+            EnsureSlideTimer();
+            Invalidate();
+        }
+
+        internal void ClearDropCue()
+        {
+            if (_cueIndex < 0 && _cueWidth == 0)
+            {
+                return;
+            }
+
+            _cueIndex = -1;
+            _cueWidth = 0;
+            Invalidate();
         }
 
         private Rectangle TabStripScreenBounds()
@@ -1429,6 +1733,118 @@ namespace WordAddIn1.BrowserHost
                 g.DrawLine(pen, x + s * 0.7f, y + s * 0.15f, x + s * 2f, y + s * 0.15f);
                 g.DrawRectangle(pen, x, y + s * 0.35f, s * 2f, s * 1.35f);
             }
+        }
+    }
+
+    internal sealed class YiWriteTabGhost : Form
+    {
+        private YiWriteBrowserPage _page;
+
+        public YiWriteTabGhost()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            ShowIcon = false;
+            TopMost = true;
+            BackColor = Color.White;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000;
+                return cp;
+            }
+        }
+
+        public void ShowTab(YiWriteBrowserPage page, Point screen, int width, int height)
+        {
+            _page = page;
+            Size = new Size(Math.Max(48, width), Math.Max(24, height));
+            Location = screen;
+            if (!Visible)
+            {
+                Show();
+            }
+
+            Invalidate();
+        }
+
+        public void HideTab()
+        {
+            _page = null;
+            if (Visible)
+            {
+                Hide();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.White);
+            var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath path = new GraphicsPath())
+            {
+                int radius = Math.Max(4, Height / 3);
+                int d = radius * 2;
+                path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+                path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+                path.AddLine(bounds.Right, bounds.Y + radius, bounds.Right, bounds.Bottom);
+                path.AddLine(bounds.Right, bounds.Bottom, bounds.X, bounds.Bottom);
+                path.CloseFigure();
+                using (var brush = new SolidBrush(Color.White))
+                {
+                    g.FillPath(brush, path);
+                }
+
+                using (var pen = new Pen(Color.FromArgb(0xC4, 0xC7, 0xC5)))
+                {
+                    g.DrawPath(pen, path);
+                }
+            }
+
+            YiWriteBrowserPage page = _page;
+            string title = page != null ? page.DisplayTitle : "";
+            int textLeft = 10;
+            if (page != null && !string.IsNullOrEmpty(page.AddressBarText))
+            {
+                var icon = new Rectangle(10, (Height - 16) / 2, 16, 16);
+                Image favicon = page.Favicon;
+                if (favicon != null)
+                {
+                    YiWriteBrowserGlyph.DrawCrisp(g, icon, favicon);
+                }
+                else
+                {
+                    YiWriteBrowserGlyph.DrawLetter(
+                        g,
+                        icon,
+                        YiWriteBrowserGlyph.Letter(page.DisplayTitle, page.CurrentUrl),
+                        YiWriteBrowserGlyph.ColorFor(page.CurrentUrl));
+                }
+
+                textLeft = icon.Right + 6;
+            }
+
+            TextRenderer.DrawText(
+                g,
+                title,
+                Font,
+                new Rectangle(textLeft, 0, Math.Max(8, Width - textLeft - 8), Height),
+                YiWriteBrowserChromeTheme.Text,
+                TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
         }
     }
 }

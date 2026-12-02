@@ -57,6 +57,29 @@ namespace WordAddIn1.BrowserHost
             return null;
         }
 
+        internal static void ForEach(Action<YiWriteBrowserForm> action)
+        {
+            if (action == null)
+            {
+                return;
+            }
+
+            YiWriteBrowserForm[] copy;
+            lock (Gate)
+            {
+                copy = _forms.ToArray();
+            }
+
+            for (int i = 0; i < copy.Length; i++)
+            {
+                YiWriteBrowserForm form = copy[i];
+                if (form != null && !form.IsDisposed)
+                {
+                    action(form);
+                }
+            }
+        }
+
         internal static void CancelActiveWaits()
         {
             YiWriteBrowserForm form;

@@ -748,22 +748,91 @@ namespace WordAddIn1.BrowserHost
             return page;
         }
 
-        internal void MoveTab(int from, int to)
+        internal void MoveTab(int from, int insertAfterRemoval)
         {
-            if (_closing || IsDisposed || from == to)
+            if (_closing || IsDisposed)
             {
                 return;
             }
 
-            if (from < 0 || to < 0 || from >= _pages.Count || to >= _pages.Count)
+            if (from < 0 || from >= _pages.Count)
             {
                 return;
             }
 
             YiWriteBrowserPage page = _pages[from];
             _pages.RemoveAt(from);
-            _pages.Insert(to, page);
+            if (insertAfterRemoval < 0)
+            {
+                insertAfterRemoval = 0;
+            }
+
+            if (insertAfterRemoval > _pages.Count)
+            {
+                insertAfterRemoval = _pages.Count;
+            }
+
+            if (insertAfterRemoval == from)
+            {
+                _pages.Insert(from, page);
+                return;
+            }
+
+            _pages.Insert(insertAfterRemoval, page);
             RebuildTabStrip();
+        }
+
+        internal bool TryTabStripInsert(Point screen, int ignoreIndex, out int insertIndex)
+        {
+            return _tabStrip.TryInsertIndex(screen, ignoreIndex, out insertIndex);
+        }
+
+        internal void SetDropCue(int index, int width)
+        {
+            _tabStrip.SetDropCue(index, width);
+        }
+
+        internal void ClearDropCue()
+        {
+            _tabStrip.ClearDropCue();
+        }
+
+        internal void TransferTab(int index, YiWriteBrowserForm target, int insertIndex)
+        {
+            if (_closing || IsDisposed || target == null || target.IsDisposed || ReferenceEquals(target, this))
+            {
+                return;
+            }
+
+            if (index < 0 || index >= _pages.Count || target.PageCount >= MaxTabCount)
+            {
+                return;
+            }
+
+            YiWriteBrowserPage page = DetachPage(index);
+            if (page == null)
+            {
+                return;
+            }
+
+            target.InsertPage(page, insertIndex);
+            try
+            {
+                if (!target.Visible)
+                {
+                    target.ShowTorn(target.Location);
+                }
+
+                target.Activate();
+            }
+            catch
+            {
+            }
+
+            if (_pages.Count == 0)
+            {
+                Close();
+            }
         }
 
         internal void TearOffTab(int index, Point screen)
@@ -818,6 +887,35 @@ namespace WordAddIn1.BrowserHost
             _client.Controls.Add(page.WebView);
             HookPage(page);
             _pages.Add(page);
+            ActivateTab(page.TabUuid);
+        }
+
+        internal void InsertPage(YiWriteBrowserPage page, int index)
+        {
+            if (page == null || page.WebView == null)
+            {
+                return;
+            }
+
+            if (page.WebView.Parent != null)
+            {
+                page.WebView.Parent.Controls.Remove(page.WebView);
+            }
+
+            page.WebView.Dock = DockStyle.Fill;
+            _client.Controls.Add(page.WebView);
+            HookPage(page);
+            if (index < 0)
+            {
+                index = 0;
+            }
+
+            if (index > _pages.Count)
+            {
+                index = _pages.Count;
+            }
+
+            _pages.Insert(index, page);
             ActivateTab(page.TabUuid);
         }
 
