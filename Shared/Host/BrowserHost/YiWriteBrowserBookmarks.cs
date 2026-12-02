@@ -1445,6 +1445,8 @@ namespace WordAddIn1.BrowserHost
             _tree.DrawNode += DrawFolderNode;
             _tree.MouseDown += ToggleChevron;
             _tree.MouseUp += ShowFolderMenu;
+            _tree.AfterExpand += (s, e) => AlignFolderRows();
+            _tree.AfterCollapse += (s, e) => AlignFolderRows();
             treeHost.Controls.Add(_tree);
             treeHost.Resize += (s, e) =>
             {
@@ -1553,6 +1555,11 @@ namespace WordAddIn1.BrowserHost
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.FillRectangle(Brushes.White, e.Bounds);
+            if (e.Bounds.Top < 0 || e.Bounds.Height < _tree.ItemHeight - 2)
+            {
+                return;
+            }
+
             int mid = e.Bounds.Y + e.Bounds.Height / 2;
             int x = e.Bounds.X + Scale(10) + e.Node.Level * Scale(18);
             if (e.Node.Nodes.Count > 0)
@@ -1606,6 +1613,38 @@ namespace WordAddIn1.BrowserHost
                 Color.FromArgb(0x1F, 0x1F, 0x1F),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
+
+        private void AlignFolderRows()
+        {
+            if (_tree == null || _tree.IsDisposed)
+            {
+                return;
+            }
+
+            _tree.BeginInvoke(new Action(() =>
+            {
+                if (_tree.IsDisposed)
+                {
+                    return;
+                }
+
+                for (int i = 0; i < 6; i++)
+                {
+                    TreeNode top = _tree.GetNodeAt(4, 4);
+                    if (top == null || top.Bounds.Top >= 0)
+                    {
+                        break;
+                    }
+
+                    SendMessage(_tree.Handle, 0x0115, (IntPtr)0, IntPtr.Zero);
+                }
+
+                _tree.Invalidate();
+            }));
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         private void ToggleChevron(object sender, MouseEventArgs e)
         {
@@ -2157,6 +2196,15 @@ namespace WordAddIn1.BrowserHost
         {
             if (m.Msg == 0x0014)
             {
+                IntPtr hdc = m.WParam;
+                if (hdc != IntPtr.Zero)
+                {
+                    using (Graphics g = Graphics.FromHdc(hdc))
+                    {
+                        g.Clear(BackColor);
+                    }
+                }
+
                 m.Result = (IntPtr)1;
                 return;
             }
