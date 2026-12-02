@@ -38,6 +38,9 @@
     <EmbeddedResource Include="Host\BrowserHost\sidebar.png">
       <LogicalName>WordAddIn1.BrowserHost.sidebar.png</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Host\BrowserHost\download.png">
+      <LogicalName>WordAddIn1.BrowserHost.download.png</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>

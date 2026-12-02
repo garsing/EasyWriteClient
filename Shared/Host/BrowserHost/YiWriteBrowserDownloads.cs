@@ -783,7 +783,42 @@ namespace WordAddIn1.BrowserHost
         internal static string BuildPageHtml()
         {
             string data = ListJson().Replace("<", "\\u003c");
-            return PageMarkup.Replace("/*DATA*/", data);
+            return PageMarkup.Replace("/*DATA*/", data).Replace("/*ICON*/", PageIconDataUri());
+        }
+
+        internal static byte[] PageIconPng()
+        {
+            try
+            {
+                using (Stream stream = typeof(YiWriteBrowserDownloads).Assembly.GetManifestResourceStream("WordAddIn1.BrowserHost.download.png"))
+                {
+                    if (stream == null)
+                    {
+                        return null;
+                    }
+
+                    using (var copy = new MemoryStream())
+                    {
+                        stream.CopyTo(copy);
+                        return copy.ToArray();
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string PageIconDataUri()
+        {
+            byte[] png = PageIconPng();
+            if (png == null || png.Length == 0)
+            {
+                return "";
+            }
+
+            return "data:image/png;base64," + Convert.ToBase64String(png);
         }
 
         internal static string ListJson()
@@ -898,6 +933,7 @@ namespace WordAddIn1.BrowserHost
 html,body{margin:0;background:#fff;color:#202124;font-family:'Microsoft YaHei UI','Segoe UI',sans-serif;}
 .wrap{max-width:860px;margin:0 auto;padding:28px 24px 48px;}
 .head{display:flex;align-items:center;gap:16px;}
+.logo{width:28px;height:28px;flex:none;}
 h1{font-size:22px;font-weight:400;margin:0;white-space:nowrap;}
 .search{flex:1;height:40px;border:0;border-radius:20px;background:#f1f3f4;padding:0 18px;font-size:14px;outline:none;}
 .clear{height:36px;border:1px solid #dadce0;border-radius:18px;background:#fff;color:#1a73e8;padding:0 16px;font-size:13px;cursor:pointer;}
@@ -917,6 +953,7 @@ h1{font-size:22px;font-weight:400;margin:0;white-space:nowrap;}
 </style></head><body>
 <div class=""wrap"">
   <div class=""head"">
+    <img class=""logo"" src=""/*ICON*/"" alt="""">
     <h1>下载记录</h1>
     <input id=""q"" class=""search"" placeholder=""搜索下载记录"">
     <button id=""clear"" class=""clear"">全部清除</button>

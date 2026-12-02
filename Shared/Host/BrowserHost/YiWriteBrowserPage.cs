@@ -268,6 +268,7 @@ namespace WordAddIn1.BrowserHost
                 core.NavigateToString(YiWriteBrowserDownloads.BuildPageHtml());
                 await tcs.Task.ConfigureAwait(true);
                 RefreshUrlAndTitle();
+                ApplyDownloadsIcon();
                 return;
             }
 
@@ -491,6 +492,13 @@ namespace WordAddIn1.BrowserHost
         private void OnSourceChanged(object sender, CoreWebView2SourceChangedEventArgs e)
         {
             _iconEpoch++;
+            if (_downloadsPage)
+            {
+                ApplyDownloadsIcon();
+                RefreshUrlAndTitle();
+                return;
+            }
+
             ClearFavicon();
             RefreshUrlAndTitle();
         }
@@ -623,6 +631,11 @@ namespace WordAddIn1.BrowserHost
 
         private async void OnFaviconChanged(object sender, object e)
         {
+            if (_downloadsPage)
+            {
+                return;
+            }
+
             CoreWebView2 core = Core;
             if (_disposed || core == null)
             {
@@ -1031,6 +1044,27 @@ namespace WordAddIn1.BrowserHost
             }
 
             YiWriteBrowserDownloads.HandleMessage(raw);
+        }
+
+        private void ApplyDownloadsIcon()
+        {
+            byte[] png = YiWriteBrowserDownloads.PageIconPng();
+            if (png == null || png.Length == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                using (var copy = new MemoryStream(png, false))
+                using (Image raw = Image.FromStream(copy))
+                {
+                    AssignFavicon(new Bitmap(raw), png);
+                }
+            }
+            catch
+            {
+            }
         }
 
         internal void PushDownloads(string json)
