@@ -1913,11 +1913,30 @@ render();
     {
         internal readonly string Text;
         internal readonly Action Run;
+        internal readonly bool Separator;
+        internal readonly bool Enabled;
 
         internal YiWriteDownloadMenuEntry(string text, Action run)
+            : this(text, run, true)
+        {
+        }
+
+        internal YiWriteDownloadMenuEntry(string text, Action run, bool enabled)
         {
             Text = text ?? "";
             Run = run;
+            Enabled = enabled;
+        }
+
+        private YiWriteDownloadMenuEntry()
+        {
+            Text = "";
+            Separator = true;
+        }
+
+        internal static YiWriteDownloadMenuEntry Line()
+        {
+            return new YiWriteDownloadMenuEntry();
         }
     }
 
@@ -1925,6 +1944,7 @@ render();
     {
         private readonly float _dpi;
         private readonly List<YiWriteDownloadMenuEntry> _entries;
+        private readonly List<Rectangle> _slots = new List<Rectangle>();
         private readonly int _row;
         private readonly int _pad;
         private int _hot = -1;
@@ -1946,13 +1966,26 @@ render();
             {
                 for (int i = 0; i < _entries.Count; i++)
                 {
+                    if (_entries[i].Separator)
+                    {
+                        continue;
+                    }
+
                     int text = (int)Math.Ceiling(g.MeasureString(_entries[i].Text, font).Width);
                     width = Math.Max(width, text + Scale(40));
                 }
             }
 
             int shadow = Scale(10);
-            ClientSize = new Size(width + shadow * 2, _pad * 2 + _row * Math.Max(1, _entries.Count) + shadow * 2);
+            int y = shadow + _pad;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                int height = _entries[i].Separator ? Scale(13) : _row;
+                _slots.Add(new Rectangle(shadow, y, width, height));
+                y += height;
+            }
+
+            ClientSize = new Size(width + shadow * 2, y + _pad + shadow);
         }
 
         internal void ShowAt(Form owner, Point screen)
@@ -2035,7 +2068,12 @@ render();
             }
 
             int index = Hit(e.Location);
-            Action run = index >= 0 ? _entries[index].Run : null;
+            if (index < 0)
+            {
+                return;
+            }
+
+            Action run = _entries[index].Run;
             Close();
             if (run != null)
             {
@@ -2066,20 +2104,17 @@ render();
 
         private int Hit(Point point)
         {
-            int shadow = Scale(10);
-            var card = new Rectangle(shadow, shadow, Width - shadow * 2, Height - shadow * 2);
-            if (!card.Contains(point))
+            for (int i = 0; i < _slots.Count; i++)
             {
-                return -1;
+                if (!_slots[i].Contains(point) || _entries[i].Separator || !_entries[i].Enabled)
+                {
+                    continue;
+                }
+
+                return i;
             }
 
-            int index = (point.Y - shadow - _pad) / _row;
-            if (index < 0 || index >= _entries.Count)
-            {
-                return -1;
-            }
-
-            return index;
+            return -1;
         }
 
         private void Present()
@@ -2137,12 +2172,23 @@ render();
 
             using (Font font = MenuFont())
             {
-                for (int i = 0; i < _entries.Count; i++)
+                for (int i = 0; i < _entries.Count && i < _slots.Count; i++)
                 {
-                    var row = new Rectangle(card.X + Scale(4), card.Y + _pad + i * _row, card.Width - Scale(8), _row);
+                    Rectangle slot = _slots[i];
+                    if (_entries[i].Separator)
+                    {
+                        int mid = slot.Y + slot.Height / 2;
+                        using (var pen = new Pen(Color.FromArgb(0xE8, 0xEA, 0xED)))
+                        {
+                            g.DrawLine(pen, slot.X + Scale(12), mid, slot.Right - Scale(12), mid);
+                        }
+
+                        continue;
+                    }
+
                     if (i == _hot)
                     {
-                        var pill = new Rectangle(row.X, row.Y + Scale(2), row.Width, row.Height - Scale(4));
+                        var pill = new Rectangle(slot.X + Scale(4), slot.Y + Scale(2), slot.Width - Scale(8), slot.Height - Scale(4));
                         using (GraphicsPath path = Round(pill, Scale(8)))
                         using (var brush = new SolidBrush(Color.FromArgb(0xF1, 0xF3, 0xF4)))
                         {
@@ -2150,8 +2196,11 @@ render();
                         }
                     }
 
-                    var text = new Rectangle(row.X + Scale(12), row.Y, row.Width - Scale(20), row.Height);
-                    using (var brush = new SolidBrush(Color.FromArgb(0x20, 0x21, 0x24)))
+                    var text = new Rectangle(slot.X + Scale(16), slot.Y, slot.Width - Scale(28), slot.Height);
+                    Color color = _entries[i].Enabled
+                        ? Color.FromArgb(0x20, 0x21, 0x24)
+                        : Color.FromArgb(0x9A, 0xA0, 0xA6);
+                    using (var brush = new SolidBrush(color))
                     using (var format = new StringFormat())
                     {
                         format.LineAlignment = StringAlignment.Center;

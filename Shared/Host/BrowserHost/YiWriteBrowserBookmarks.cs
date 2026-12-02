@@ -17,7 +17,7 @@ namespace WordAddIn1.BrowserHost
         private readonly YiWriteBookmarkSidebar _sidebar;
         private readonly Panel _undoBar;
         private readonly Timer _undoTimer;
-        private readonly ContextMenuStrip _context;
+        private List<YiWriteDownloadMenuEntry> _contextEntries;
         private List<YiWriteBrowserBookmarkNode> _undoSnap;
         private int _mute;
         private string _contextNodeId;
@@ -34,8 +34,6 @@ namespace WordAddIn1.BrowserHost
             _undoBar = BuildUndoBar();
             _undoTimer = new Timer { Interval = 6000 };
             _undoTimer.Tick += (s, e) => ClearUndo();
-            _context = new ContextMenuStrip { Font = YiWriteBrowserGlyph.UiFont(9f) };
-            _context.Opening += (s, e) => FillContext();
         }
 
         public Control Sidebar
@@ -432,12 +430,27 @@ namespace WordAddIn1.BrowserHost
         {
             _contextNodeId = nodeId;
             _contextParentId = parentId;
-            _context.Show(owner, owner.PointToClient(screen));
+            _contextEntries = new List<YiWriteDownloadMenuEntry>();
+            FillContext();
+            List<YiWriteDownloadMenuEntry> entries = _contextEntries;
+            _contextEntries = null;
+            if (entries.Count == 0)
+            {
+                return;
+            }
+
+            Form host = owner != null ? owner.FindForm() : null;
+            if (host == null)
+            {
+                host = _form;
+            }
+
+            var menu = new YiWriteDownloadRowMenu(_dpi, entries);
+            menu.ShowAt(host, screen);
         }
 
         private void FillContext()
         {
-            _context.Items.Clear();
             YiWriteBrowserLibrary library = Library;
             YiWriteBrowserBookmarkNode node = library != null ? library.FindNode(_contextNodeId) : null;
             if (node != null && !node.IsFolder)
@@ -446,11 +459,11 @@ namespace WordAddIn1.BrowserHost
                 AddItem("在新标签页中打开", () => OpenNew(node.Url));
                 AddItem("修改", () => Edit(node.Id));
                 AddItem("删除", () => DeleteNode(node.Id));
-                _context.Items.Add(new ToolStripSeparator());
+                AddSeparator();
                 AddItem("剪切", () => Cut(node.Id));
                 AddItem("复制", () => Copy(node.Id));
                 AddPaste(node.ParentId);
-                _context.Items.Add(new ToolStripSeparator());
+                AddSeparator();
                 AddItem("添加新书签", () => AddBookmark(node.ParentId));
                 AddItem("添加新文件夹", () => AddFolder(node.ParentId));
                 return;
@@ -461,11 +474,11 @@ namespace WordAddIn1.BrowserHost
                 AddItem("打开全部", () => OpenAll(node.Id));
                 AddItem("重命名", () => Rename(node.Id));
                 AddItem("删除", () => DeleteNode(node.Id));
-                _context.Items.Add(new ToolStripSeparator());
+                AddSeparator();
                 AddItem("剪切", () => Cut(node.Id));
                 AddItem("复制", () => Copy(node.Id));
                 AddPaste(node.Id);
-                _context.Items.Add(new ToolStripSeparator());
+                AddSeparator();
                 AddItem("添加新书签", () => AddBookmark(node.Id));
                 AddItem("添加新文件夹", () => AddFolder(node.Id));
                 return;
@@ -479,16 +492,18 @@ namespace WordAddIn1.BrowserHost
         private void AddPaste(string parentId)
         {
             YiWriteBrowserLibrary library = Library;
-            ToolStripItem item = AddItem("粘贴", () => Paste(parentId));
-            item.Enabled = library != null && library.CanPaste;
+            bool enabled = library != null && library.CanPaste;
+            _contextEntries.Add(new YiWriteDownloadMenuEntry("粘贴", () => Paste(parentId), enabled));
         }
 
-        private ToolStripItem AddItem(string text, Action action)
+        private void AddSeparator()
         {
-            var item = new ToolStripMenuItem(text);
-            item.Click += (s, e) => action();
-            _context.Items.Add(item);
-            return item;
+            _contextEntries.Add(YiWriteDownloadMenuEntry.Line());
+        }
+
+        private void AddItem(string text, Action action)
+        {
+            _contextEntries.Add(new YiWriteDownloadMenuEntry(text, action));
         }
 
         private Panel BuildUndoBar()
