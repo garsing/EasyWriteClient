@@ -1322,34 +1322,35 @@ render();
 
         private void ShowRowMenu(YiWriteBrowserDownloadItem item, Point location)
         {
-            var menu = new ContextMenuStrip();
+            var entries = new List<YiWriteDownloadMenuEntry>();
             if (item.State == "complete")
             {
-                menu.Items.Add("打开", null, (s, e) => YiWriteBrowserDownloads.Open(item));
+                entries.Add(new YiWriteDownloadMenuEntry("打开", () => YiWriteBrowserDownloads.Open(item)));
             }
 
             if (item.State == "active")
             {
-                menu.Items.Add("暂停", null, (s, e) => YiWriteBrowserDownloads.Pause(item));
+                entries.Add(new YiWriteDownloadMenuEntry("暂停", () => YiWriteBrowserDownloads.Pause(item)));
             }
             else if (item.State == "paused")
             {
-                menu.Items.Add("继续", null, (s, e) => YiWriteBrowserDownloads.Resume(item));
+                entries.Add(new YiWriteDownloadMenuEntry("继续", () => YiWriteBrowserDownloads.Resume(item)));
             }
 
-            menu.Items.Add("在文件夹中显示", null, (s, e) => YiWriteBrowserDownloads.ShowInFolder(item));
-            menu.Items.Add("从列表中移除", null, (s, e) => YiWriteBrowserDownloads.Dismiss(item));
-            menu.Items.Add("删除文件", null, (s, e) => YiWriteBrowserDownloads.DeleteFile(item));
+            entries.Add(new YiWriteDownloadMenuEntry("在文件夹中显示", () => YiWriteBrowserDownloads.ShowInFolder(item)));
+            entries.Add(new YiWriteDownloadMenuEntry("从列表中移除", () => YiWriteBrowserDownloads.Dismiss(item)));
+            entries.Add(new YiWriteDownloadMenuEntry("删除文件", () => YiWriteBrowserDownloads.DeleteFile(item)));
             _menuOpen = true;
-            menu.Closed += (s, e) =>
+            var menu = new YiWriteDownloadRowMenu(_dpi, entries);
+            menu.FormClosed += (s, e) =>
             {
                 _menuOpen = false;
-                if (!Bounds.Contains(Cursor.Position))
+                if (!IsDisposed && !Bounds.Contains(Cursor.Position))
                 {
                     Hide();
                 }
             };
-            menu.Show(this, location);
+            menu.ShowAt(this, PointToScreen(location));
         }
 
         private void DrawSurface(Graphics g)
@@ -1905,6 +1906,438 @@ render();
             public string szDisplayName;
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
             public string szTypeName;
+        }
+    }
+
+    internal sealed class YiWriteDownloadMenuEntry
+    {
+        internal readonly string Text;
+        internal readonly Action Run;
+
+        internal YiWriteDownloadMenuEntry(string text, Action run)
+        {
+            Text = text ?? "";
+            Run = run;
+        }
+    }
+
+    internal sealed class YiWriteDownloadRowMenu : Form
+    {
+        private readonly float _dpi;
+        private readonly List<YiWriteDownloadMenuEntry> _entries;
+        private readonly int _row;
+        private readonly int _pad;
+        private int _hot = -1;
+        private bool _presenting;
+
+        internal YiWriteDownloadRowMenu(float dpi, List<YiWriteDownloadMenuEntry> entries)
+        {
+            _dpi = dpi <= 0 ? 1f : dpi;
+            _entries = entries ?? new List<YiWriteDownloadMenuEntry>();
+            _row = Scale(40);
+            _pad = Scale(6);
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            int width = Scale(168);
+            using (var bitmap = new Bitmap(1, 1))
+            using (Graphics g = Graphics.FromImage(bitmap))
+            using (Font font = MenuFont())
+            {
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    int text = (int)Math.Ceiling(g.MeasureString(_entries[i].Text, font).Width);
+                    width = Math.Max(width, text + Scale(40));
+                }
+            }
+
+            int shadow = Scale(10);
+            ClientSize = new Size(width + shadow * 2, _pad * 2 + _row * Math.Max(1, _entries.Count) + shadow * 2);
+        }
+
+        internal void ShowAt(Form owner, Point screen)
+        {
+            Rectangle area = Screen.FromPoint(screen).WorkingArea;
+            int x = screen.X - Scale(10);
+            int y = screen.Y - Scale(8);
+            if (x + Width > area.Right)
+            {
+                x = area.Right - Width;
+            }
+
+            if (y + Height > area.Bottom)
+            {
+                y = area.Bottom - Height;
+            }
+
+            if (x < area.Left)
+            {
+                x = area.Left;
+            }
+
+            if (y < area.Top)
+            {
+                y = area.Top;
+            }
+
+            Location = new Point(x, y);
+            Show(owner);
+            Present();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000;
+                return cp;
+            }
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (!IsDisposed)
+            {
+                Close();
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int index = Hit(e.Location);
+            if (index == _hot)
+            {
+                return;
+            }
+
+            _hot = index;
+            Cursor = index >= 0 ? Cursors.Hand : Cursors.Default;
+            Present();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hot = -1;
+            Cursor = Cursors.Default;
+            Present();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left)
+            {
+                return;
+            }
+
+            int index = Hit(e.Location);
+            Action run = index >= 0 ? _entries[index].Run : null;
+            Close();
+            if (run != null)
+            {
+                run();
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape)
+            {
+                Close();
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x000F && IsHandleCreated)
+            {
+                ValidateRect(Handle, IntPtr.Zero);
+                Present();
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+
+        private int Hit(Point point)
+        {
+            int shadow = Scale(10);
+            var card = new Rectangle(shadow, shadow, Width - shadow * 2, Height - shadow * 2);
+            if (!card.Contains(point))
+            {
+                return -1;
+            }
+
+            int index = (point.Y - shadow - _pad) / _row;
+            if (index < 0 || index >= _entries.Count)
+            {
+                return -1;
+            }
+
+            return index;
+        }
+
+        private void Present()
+        {
+            if (_presenting || !IsHandleCreated || Width < 2 || Height < 2)
+            {
+                return;
+            }
+
+            _presenting = true;
+            try
+            {
+                using (var bitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bitmap))
+                    {
+                        Draw(g);
+                    }
+
+                    PushLayer(bitmap);
+                }
+            }
+            finally
+            {
+                _presenting = false;
+            }
+        }
+
+        private void Draw(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.Transparent);
+            int shadow = Scale(10);
+            var card = new Rectangle(shadow, shadow, Width - shadow * 2 - 1, Height - shadow * 2 - 1);
+            int radius = Scale(12);
+            for (int i = 4; i >= 1; i--)
+            {
+                var shade = new Rectangle(card.X - i, card.Y - i + 1, card.Width + i * 2, card.Height + i * 2);
+                using (GraphicsPath path = Round(shade, radius + i))
+                using (var brush = new SolidBrush(Color.FromArgb(10, 0x20, 0x21, 0x24)))
+                {
+                    g.FillPath(brush, path);
+                }
+            }
+
+            using (GraphicsPath shape = Round(card, radius))
+            using (var fill = new SolidBrush(Color.White))
+            using (var border = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+            {
+                g.FillPath(fill, shape);
+                g.DrawPath(border, shape);
+            }
+
+            using (Font font = MenuFont())
+            {
+                for (int i = 0; i < _entries.Count; i++)
+                {
+                    var row = new Rectangle(card.X + Scale(4), card.Y + _pad + i * _row, card.Width - Scale(8), _row);
+                    if (i == _hot)
+                    {
+                        var pill = new Rectangle(row.X, row.Y + Scale(2), row.Width, row.Height - Scale(4));
+                        using (GraphicsPath path = Round(pill, Scale(8)))
+                        using (var brush = new SolidBrush(Color.FromArgb(0xF1, 0xF3, 0xF4)))
+                        {
+                            g.FillPath(brush, path);
+                        }
+                    }
+
+                    var text = new Rectangle(row.X + Scale(12), row.Y, row.Width - Scale(20), row.Height);
+                    using (var brush = new SolidBrush(Color.FromArgb(0x20, 0x21, 0x24)))
+                    using (var format = new StringFormat())
+                    {
+                        format.LineAlignment = StringAlignment.Center;
+                        format.FormatFlags = StringFormatFlags.NoWrap;
+                        format.Trimming = StringTrimming.EllipsisCharacter;
+                        g.DrawString(_entries[i].Text, font, brush, text, format);
+                    }
+                }
+            }
+        }
+
+        private Font MenuFont()
+        {
+            return new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
+        }
+
+        private int Scale(int value)
+        {
+            return (int)Math.Round(value * _dpi);
+        }
+
+        private static GraphicsPath Round(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private void PushLayer(Bitmap bitmap)
+        {
+            int width = bitmap.Width;
+            int height = bitmap.Height;
+            var info = new BITMAPINFO
+            {
+                bmiHeader = new BITMAPINFOHEADER
+                {
+                    biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
+                    biWidth = width,
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0
+                }
+            };
+            IntPtr bits;
+            IntPtr section = CreateDIBSection(IntPtr.Zero, ref info, 0, out bits, IntPtr.Zero, 0);
+            if (section == IntPtr.Zero)
+            {
+                return;
+            }
+
+            System.Drawing.Imaging.BitmapData data = bitmap.LockBits(
+                new Rectangle(0, 0, width, height),
+                System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                int length = Math.Abs(data.Stride) * height;
+                byte[] buffer = new byte[length];
+                Marshal.Copy(data.Scan0, buffer, 0, length);
+                for (int i = 0; i < length; i += 4)
+                {
+                    byte alpha = buffer[i + 3];
+                    if (alpha == 0)
+                    {
+                        buffer[i] = 0;
+                        buffer[i + 1] = 0;
+                        buffer[i + 2] = 0;
+                    }
+                    else if (alpha < 255)
+                    {
+                        buffer[i] = (byte)(buffer[i] * alpha / 255);
+                        buffer[i + 1] = (byte)(buffer[i + 1] * alpha / 255);
+                        buffer[i + 2] = (byte)(buffer[i + 2] * alpha / 255);
+                    }
+                }
+
+                Marshal.Copy(buffer, 0, bits, length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            IntPtr old = SelectObject(memDc, section);
+            try
+            {
+                var size = new LwSize { cx = width, cy = height };
+                var src = new LwPoint();
+                var dst = new LwPoint { x = Left, y = Top };
+                var blend = new BLENDFUNCTION
+                {
+                    BlendOp = 0,
+                    BlendFlags = 0,
+                    SourceConstantAlpha = 255,
+                    AlphaFormat = 1
+                };
+                UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+            }
+            finally
+            {
+                SelectObject(memDc, old);
+                DeleteObject(section);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ValidateRect(IntPtr hWnd, IntPtr rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref LwPoint pptDst, ref LwSize psize, IntPtr hdcSrc, ref LwPoint pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr obj);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LwPoint
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LwSize
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER
+        {
+            public int biSize;
+            public int biWidth;
+            public int biHeight;
+            public short biPlanes;
+            public short biBitCount;
+            public int biCompression;
+            public int biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public int biClrUsed;
+            public int biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFO
+        {
+            public BITMAPINFOHEADER bmiHeader;
         }
     }
 }
