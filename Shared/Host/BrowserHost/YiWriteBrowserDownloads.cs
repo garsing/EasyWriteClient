@@ -17,6 +17,9 @@ namespace WordAddIn1.BrowserHost
 
         public string Path { get; set; }
 
+        [JsonIgnore]
+        public string TempPath { get; set; }
+
         public long Received { get; set; }
 
         public long Total { get; set; }
@@ -99,6 +102,7 @@ namespace WordAddIn1.BrowserHost
             {
                 Name = System.IO.Path.GetFileName(finalPath),
                 Path = finalPath,
+                TempPath = tempPath,
                 State = "active",
                 StartedUtc = DateTime.UtcNow,
                 Operation = args.DownloadOperation
@@ -154,6 +158,115 @@ namespace WordAddIn1.BrowserHost
             });
         }
 
+        internal static void Pause(YiWriteBrowserDownloadItem item)
+        {
+            if (item == null || item.Operation == null || item.State != "active")
+            {
+                return;
+            }
+
+            item.State = "paused";
+            try
+            {
+                item.Operation.Pause();
+            }
+            catch
+            {
+            }
+
+            Raise();
+        }
+
+        internal static void Resume(YiWriteBrowserDownloadItem item)
+        {
+            if (item == null || item.Operation == null || item.State != "paused")
+            {
+                return;
+            }
+
+            item.State = "active";
+            try
+            {
+                item.Operation.Resume();
+            }
+            catch
+            {
+            }
+
+            Raise();
+        }
+
+        internal static void Dismiss(YiWriteBrowserDownloadItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            item.State = "removing";
+            CoreWebView2DownloadOperation op = item.Operation;
+            if (op != null)
+            {
+                try
+                {
+                    op.Cancel();
+                }
+                catch
+                {
+                }
+            }
+
+            TryDelete(item.TempPath);
+            Remove(item);
+        }
+
+        internal static void DeleteFile(YiWriteBrowserDownloadItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            item.State = "removing";
+            if (item.Operation != null)
+            {
+                try
+                {
+                    item.Operation.Cancel();
+                }
+                catch
+                {
+                }
+            }
+
+            TryDelete(item.TempPath);
+            TryDelete(item.Path);
+            Remove(item);
+        }
+
+        internal static void ShowInFolder(YiWriteBrowserDownloadItem item)
+        {
+            if (item == null || string.IsNullOrEmpty(item.Path))
+            {
+                OpenFolder();
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = "/select,\"" + item.Path + "\"",
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+                OpenFolder();
+            }
+        }
+
         internal static void OpenFolder()
         {
             string dir = DownloadsDirectory();
@@ -195,6 +308,14 @@ namespace WordAddIn1.BrowserHost
             if (item == null)
             {
                 return "";
+            }
+
+            if (item.State == "paused")
+            {
+                string size = item.Total > 0
+                    ? FormatSize(item.Received) + "/" + FormatSize(item.Total)
+                    : FormatSize(item.Received);
+                return "已暂停 · " + size;
             }
 
             if (item.State == "active")
@@ -250,6 +371,17 @@ namespace WordAddIn1.BrowserHost
             {
             }
 
+            if (item.State == "removing")
+            {
+                return;
+            }
+
+            if (op.State == CoreWebView2DownloadState.Interrupted && item.State == "paused")
+            {
+                Raise();
+                return;
+            }
+
             if (op.State == CoreWebView2DownloadState.Completed)
             {
                 Unhook(op, tick);
@@ -287,6 +419,31 @@ namespace WordAddIn1.BrowserHost
             {
                 op.BytesReceivedChanged -= tick;
                 op.StateChanged -= tick;
+            }
+            catch
+            {
+            }
+        }
+
+        private static void Remove(YiWriteBrowserDownloadItem item)
+        {
+            lock (Gate)
+            {
+                Items.Remove(item);
+            }
+
+            Save();
+            Raise();
+        }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    File.Delete(path);
+                }
             }
             catch
             {
@@ -553,11 +710,19 @@ namespace WordAddIn1.BrowserHost
     {
         private readonly float _dpi;
         private readonly List<Rectangle> _rows = new List<Rectangle>();
+        private readonly List<Rectangle> _pauseRects = new List<Rectangle>();
+        private readonly List<Rectangle> _folderRects = new List<Rectangle>();
+        private readonly List<Rectangle> _dismissRects = new List<Rectangle>();
         private Rectangle _close;
         private Rectangle _all;
         private int _hotRow = -1;
         private bool _hotClose;
         private bool _hotAll;
+        private bool _hotPause;
+        private bool _hotFolder;
+        private bool _hotDismiss;
+        private bool _presenting;
+        private bool _menuOpen;
 
         public YiWriteBrowserDownloadBubble(float dpi)
         {
@@ -565,11 +730,18 @@ namespace WordAddIn1.BrowserHost
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.White;
             Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
-            DoubleBuffered = true;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Width = Scale(360);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000;
+                return cp;
+            }
         }
 
         public Func<bool> ClickedAnchor { get; set; }
@@ -606,12 +778,38 @@ namespace WordAddIn1.BrowserHost
                 Show();
             }
 
-            Invalidate();
+            Present();
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (IsHandleCreated && Visible)
+            {
+                Present();
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x000F && IsHandleCreated)
+            {
+                ValidateRect(Handle, IntPtr.Zero);
+                Present();
+                return;
+            }
+
+            base.WndProc(ref m);
         }
 
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
+            if (_menuOpen)
+            {
+                return;
+            }
+
             Func<bool> anchor = ClickedAnchor;
             if (anchor != null)
             {
@@ -643,7 +841,10 @@ namespace WordAddIn1.BrowserHost
 
             bool close = _close.Contains(e.Location);
             bool all = _all.Contains(e.Location);
-            if (row == _hotRow && close == _hotClose && all == _hotAll)
+            bool pause = Hit(_pauseRects, e.Location);
+            bool folder = Hit(_folderRects, e.Location);
+            bool dismiss = Hit(_dismissRects, e.Location);
+            if (row == _hotRow && close == _hotClose && all == _hotAll && pause == _hotPause && folder == _hotFolder && dismiss == _hotDismiss)
             {
                 return;
             }
@@ -651,8 +852,11 @@ namespace WordAddIn1.BrowserHost
             _hotRow = row;
             _hotClose = close;
             _hotAll = all;
-            Cursor = row >= 0 || all ? Cursors.Hand : Cursors.Default;
-            Invalidate();
+            _hotPause = pause;
+            _hotFolder = folder;
+            _hotDismiss = dismiss;
+            Cursor = row >= 0 || all || pause || folder || dismiss ? Cursors.Hand : Cursors.Default;
+            Present();
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -661,8 +865,11 @@ namespace WordAddIn1.BrowserHost
             _hotRow = -1;
             _hotClose = false;
             _hotAll = false;
+            _hotPause = false;
+            _hotFolder = false;
+            _hotDismiss = false;
             Cursor = Cursors.Default;
-            Invalidate();
+            Present();
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
@@ -686,9 +893,35 @@ namespace WordAddIn1.BrowserHost
             }
 
             List<YiWriteBrowserDownloadItem> items = YiWriteBrowserDownloads.Recent(5);
-            for (int i = 0; i < _rows.Count && i < items.Count; i++)
+            for (int i = 0; i < items.Count; i++)
             {
-                if (_rows[i].Contains(e.Location))
+                if (i < _pauseRects.Count && _pauseRects[i].Contains(e.Location))
+                {
+                    if (items[i].State == "paused")
+                    {
+                        YiWriteBrowserDownloads.Resume(items[i]);
+                    }
+                    else
+                    {
+                        YiWriteBrowserDownloads.Pause(items[i]);
+                    }
+
+                    return;
+                }
+
+                if (i < _folderRects.Count && _folderRects[i].Contains(e.Location))
+                {
+                    YiWriteBrowserDownloads.ShowInFolder(items[i]);
+                    return;
+                }
+
+                if (i < _dismissRects.Count && _dismissRects[i].Contains(e.Location))
+                {
+                    YiWriteBrowserDownloads.Dismiss(items[i]);
+                    return;
+                }
+
+                if (i < _rows.Count && _rows[i].Contains(e.Location))
                 {
                     YiWriteBrowserDownloads.Open(items[i]);
                     return;
@@ -696,15 +929,71 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnMouseUp(MouseEventArgs e)
         {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Color.White);
-            using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Right)
             {
-                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                return;
+            }
+
+            List<YiWriteBrowserDownloadItem> items = YiWriteBrowserDownloads.Recent(5);
+            for (int i = 0; i < _rows.Count && i < items.Count; i++)
+            {
+                if (!_rows[i].Contains(e.Location))
+                {
+                    continue;
+                }
+
+                ShowRowMenu(items[i], e.Location);
+                return;
+            }
+        }
+
+        private void ShowRowMenu(YiWriteBrowserDownloadItem item, Point location)
+        {
+            var menu = new ContextMenuStrip();
+            if (item.State == "complete")
+            {
+                menu.Items.Add("打开", null, (s, e) => YiWriteBrowserDownloads.Open(item));
+            }
+
+            if (item.State == "active")
+            {
+                menu.Items.Add("暂停", null, (s, e) => YiWriteBrowserDownloads.Pause(item));
+            }
+            else if (item.State == "paused")
+            {
+                menu.Items.Add("继续", null, (s, e) => YiWriteBrowserDownloads.Resume(item));
+            }
+
+            menu.Items.Add("在文件夹中显示", null, (s, e) => YiWriteBrowserDownloads.ShowInFolder(item));
+            menu.Items.Add("从列表中移除", null, (s, e) => YiWriteBrowserDownloads.Dismiss(item));
+            menu.Items.Add("删除文件", null, (s, e) => YiWriteBrowserDownloads.DeleteFile(item));
+            _menuOpen = true;
+            menu.Closed += (s, e) =>
+            {
+                _menuOpen = false;
+                if (!Bounds.Contains(Cursor.Position))
+                {
+                    Hide();
+                }
+            };
+            menu.Show(this, location);
+        }
+
+        private void DrawSurface(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.Transparent);
+            var card = new Rectangle(1, 1, Width - 3, Height - 3);
+            using (GraphicsPath shape = RoundRect(card, Scale(16)))
+            using (var fill = new SolidBrush(Color.White))
+            {
+                g.FillPath(fill, shape);
+                g.SetClip(shape);
             }
 
             using (var titleFont = new Font("Microsoft YaHei UI", 12f, FontStyle.Regular, GraphicsUnit.Point))
@@ -732,6 +1021,9 @@ namespace WordAddIn1.BrowserHost
             }
 
             _rows.Clear();
+            _pauseRects.Clear();
+            _folderRects.Clear();
+            _dismissRects.Clear();
             List<YiWriteBrowserDownloadItem> items = YiWriteBrowserDownloads.Recent(5);
             int y = Scale(52);
             using (var nameFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point))
@@ -741,21 +1033,59 @@ namespace WordAddIn1.BrowserHost
                 {
                     var row = new Rectangle(Scale(8), y, Width - Scale(16), Scale(54));
                     _rows.Add(row);
+                    bool running = items[i].State == "active" || items[i].State == "paused";
+                    bool showActions = running || i == _hotRow;
                     if (i == _hotRow)
                     {
+                        var hi = row;
+                        hi.Inflate(-Scale(4), -Scale(2));
+                        using (GraphicsPath path = RoundRect(hi, Scale(10)))
                         using (var brush = new SolidBrush(Color.FromArgb(0xF1, 0xF3, 0xF4)))
                         {
-                            g.FillRectangle(brush, row);
+                            g.FillPath(brush, path);
                         }
                     }
 
+                    int action = Scale(26);
+                    Rectangle dismiss = Rectangle.Empty;
+                    Rectangle extra = Rectangle.Empty;
+                    if (showActions)
+                    {
+                        dismiss = new Rectangle(row.Right - Scale(8) - action, row.Y + (row.Height - action) / 2, action, action);
+                        extra = new Rectangle(dismiss.X - Scale(4) - action, dismiss.Y, action, action);
+                    }
+
+                    if (running)
+                    {
+                        _pauseRects.Add(extra);
+                        _folderRects.Add(Rectangle.Empty);
+                    }
+                    else
+                    {
+                        _pauseRects.Add(Rectangle.Empty);
+                        _folderRects.Add(showActions ? extra : Rectangle.Empty);
+                    }
+
+                    _dismissRects.Add(dismiss);
                     var icon = new Rectangle(row.X + Scale(8), row.Y + Scale(8), Scale(32), Scale(32));
                     DrawFileIcon(g, icon, items[i].Name);
-                    var name = new Rectangle(icon.Right + Scale(10), row.Y + Scale(4), row.Right - icon.Right - Scale(18), Scale(20));
-                    TextRenderer.DrawText(g, items[i].Name ?? "", nameFont, name, Color.FromArgb(0x20, 0x21, 0x24), TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    int textRight = showActions ? extra.X - Scale(6) : row.Right - Scale(8);
+                    var name = new Rectangle(icon.Right + Scale(10), row.Y + Scale(4), Math.Max(8, textRight - icon.Right - Scale(10)), Scale(20));
+                    DrawLine(g, items[i].Name ?? "", nameFont, name, Color.FromArgb(0x20, 0x21, 0x24));
                     var sub = new Rectangle(name.X, name.Bottom, name.Width, Scale(16));
-                    TextRenderer.DrawText(g, YiWriteBrowserDownloads.StatusText(items[i]), subFont, sub, Color.FromArgb(0x5F, 0x63, 0x68), TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                    if (items[i].State == "active" && items[i].Total > 0)
+                    DrawLine(g, YiWriteBrowserDownloads.StatusText(items[i]), subFont, sub, Color.FromArgb(0x5F, 0x63, 0x68));
+                    if (running)
+                    {
+                        DrawIconButton(g, extra, i == _hotRow && _hotPause, items[i].State == "paused" ? "play" : "pause");
+                        DrawIconButton(g, dismiss, i == _hotRow && _hotDismiss, "close");
+                    }
+                    else if (showActions)
+                    {
+                        DrawIconButton(g, extra, i == _hotRow && _hotFolder, "folder");
+                        DrawIconButton(g, dismiss, i == _hotRow && _hotDismiss, "close");
+                    }
+
+                    if (running && items[i].Total > 0)
                     {
                         var track = new Rectangle(name.X, row.Bottom - Scale(8), name.Width, Scale(4));
                         using (var brush = new SolidBrush(Color.FromArgb(0xE8, 0xEA, 0xED)))
@@ -783,13 +1113,12 @@ namespace WordAddIn1.BrowserHost
                 }
             }
 
-            TextRenderer.DrawText(
+            DrawLine(
                 g,
                 "完整的下载记录",
                 Font,
                 new Rectangle(_all.X + Scale(16), _all.Y, _all.Width - Scale(48), _all.Height),
-                Color.FromArgb(0x20, 0x21, 0x24),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                Color.FromArgb(0x20, 0x21, 0x24));
             using (var pen = new Pen(Color.FromArgb(0x5F, 0x63, 0x68), 1.3f))
             {
                 int s = Scale(12);
@@ -798,6 +1127,13 @@ namespace WordAddIn1.BrowserHost
                 g.DrawRectangle(pen, x, top, s, s);
                 g.DrawLine(pen, x + s / 2, top + 2, x + s - 2, top + 2);
                 g.DrawLine(pen, x + s - 2, top + 2, x + s - 2, top + s / 2);
+            }
+
+            g.ResetClip();
+            using (GraphicsPath shape = RoundRect(card, Scale(16)))
+            using (var border = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
+            {
+                g.DrawPath(border, shape);
             }
         }
 
@@ -842,6 +1178,283 @@ namespace WordAddIn1.BrowserHost
         private int Scale(int value)
         {
             return (int)Math.Round(value * _dpi);
+        }
+
+        public void Relayout()
+        {
+            int count = Math.Min(5, YiWriteBrowserDownloads.Recent(5).Count);
+            int height = Scale(52) + count * Scale(58) + Scale(48);
+            if (Height != height)
+            {
+                Height = height;
+            }
+
+            Present();
+        }
+
+        private static bool Hit(List<Rectangle> rects, Point point)
+        {
+            for (int i = 0; i < rects.Count; i++)
+            {
+                if (rects[i].Width > 0 && rects[i].Contains(point))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void DrawLine(Graphics g, string text, Font font, Rectangle bounds, Color color)
+        {
+            using (var brush = new SolidBrush(color))
+            using (var format = new StringFormat())
+            {
+                format.Trimming = StringTrimming.EllipsisCharacter;
+                format.FormatFlags = StringFormatFlags.NoWrap;
+                format.LineAlignment = StringAlignment.Center;
+                g.DrawString(text ?? "", font, brush, bounds, format);
+            }
+        }
+
+        private static GraphicsPath RoundRect(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            int r = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+            int d = r * 2;
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private void DrawIconButton(Graphics g, Rectangle box, bool hot, string kind)
+        {
+            if (box.Width < 4)
+            {
+                return;
+            }
+
+            if (hot)
+            {
+                using (var brush = new SolidBrush(Color.FromArgb(0xE8, 0xEA, 0xED)))
+                {
+                    g.FillEllipse(brush, box);
+                }
+            }
+
+            using (var pen = new Pen(Color.FromArgb(0x3C, 0x40, 0x43), 1.4f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                float cx = box.X + box.Width / 2f;
+                float cy = box.Y + box.Height / 2f;
+                if (kind == "pause")
+                {
+                    g.DrawLine(pen, cx - 3, cy - 5, cx - 3, cy + 5);
+                    g.DrawLine(pen, cx + 3, cy - 5, cx + 3, cy + 5);
+                }
+                else if (kind == "play")
+                {
+                    g.DrawLine(pen, cx - 4, cy - 5, cx + 4, cy);
+                    g.DrawLine(pen, cx - 4, cy + 5, cx + 4, cy);
+                    g.DrawLine(pen, cx - 4, cy - 5, cx - 4, cy + 5);
+                }
+                else if (kind == "folder")
+                {
+                    g.DrawRectangle(pen, cx - 5, cy - 2, 10, 7);
+                    g.DrawLine(pen, cx - 5, cy - 2, cx - 2, cy - 5);
+                    g.DrawLine(pen, cx - 2, cy - 5, cx + 1, cy - 5);
+                    g.DrawLine(pen, cx + 1, cy - 5, cx + 1, cy - 2);
+                }
+                else
+                {
+                    g.DrawLine(pen, cx - 4, cy - 4, cx + 4, cy + 4);
+                    g.DrawLine(pen, cx + 4, cy - 4, cx - 4, cy + 4);
+                }
+            }
+        }
+
+        private void Present()
+        {
+            if (_presenting || !IsHandleCreated || Width < 2 || Height < 2)
+            {
+                return;
+            }
+
+            _presenting = true;
+            try
+            {
+                using (var bitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bitmap))
+                    {
+                        DrawSurface(g);
+                    }
+
+                    PushLayer(bitmap);
+                }
+            }
+            finally
+            {
+                _presenting = false;
+            }
+        }
+
+        private void PushLayer(Bitmap bitmap)
+        {
+            int width = bitmap.Width;
+            int height = bitmap.Height;
+            var info = new BITMAPINFO
+            {
+                bmiHeader = new BITMAPINFOHEADER
+                {
+                    biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
+                    biWidth = width,
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0
+                }
+            };
+            IntPtr bits;
+            IntPtr section = CreateDIBSection(IntPtr.Zero, ref info, 0, out bits, IntPtr.Zero, 0);
+            if (section == IntPtr.Zero)
+            {
+                return;
+            }
+
+            System.Drawing.Imaging.BitmapData data = bitmap.LockBits(
+                new Rectangle(0, 0, width, height),
+                System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                int length = Math.Abs(data.Stride) * height;
+                byte[] buffer = new byte[length];
+                Marshal.Copy(data.Scan0, buffer, 0, length);
+                for (int i = 0; i < length; i += 4)
+                {
+                    byte alpha = buffer[i + 3];
+                    if (alpha == 0)
+                    {
+                        buffer[i] = 0;
+                        buffer[i + 1] = 0;
+                        buffer[i + 2] = 0;
+                    }
+                    else if (alpha < 255)
+                    {
+                        buffer[i] = (byte)(buffer[i] * alpha / 255);
+                        buffer[i + 1] = (byte)(buffer[i + 1] * alpha / 255);
+                        buffer[i + 2] = (byte)(buffer[i + 2] * alpha / 255);
+                    }
+                }
+
+                Marshal.Copy(buffer, 0, bits, length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            IntPtr old = SelectObject(memDc, section);
+            try
+            {
+                var size = new LwSize { cx = width, cy = height };
+                var src = new LwPoint();
+                var dst = new LwPoint { x = Left, y = Top };
+                var blend = new BLENDFUNCTION
+                {
+                    BlendOp = 0,
+                    BlendFlags = 0,
+                    SourceConstantAlpha = 255,
+                    AlphaFormat = 1
+                };
+                UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+            }
+            finally
+            {
+                SelectObject(memDc, old);
+                DeleteObject(section);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ValidateRect(IntPtr hWnd, IntPtr rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref LwPoint pptDst, ref LwSize psize, IntPtr hdcSrc, ref LwPoint pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr obj);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LwPoint
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LwSize
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER
+        {
+            public int biSize;
+            public int biWidth;
+            public int biHeight;
+            public short biPlanes;
+            public short biBitCount;
+            public int biCompression;
+            public int biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public int biClrUsed;
+            public int biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFO
+        {
+            public BITMAPINFOHEADER bmiHeader;
         }
     }
 }

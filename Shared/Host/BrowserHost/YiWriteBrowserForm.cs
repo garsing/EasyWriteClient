@@ -1810,7 +1810,7 @@ namespace WordAddIn1.BrowserHost
             _addressBar.SetDownloadsState(YiWriteBrowserDownloads.Any, YiWriteBrowserDownloads.AnyActive, open);
             if (open)
             {
-                _downloadBubble.Invalidate();
+                _downloadBubble.Relayout();
             }
         }
 

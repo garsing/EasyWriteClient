@@ -1877,7 +1877,7 @@ namespace WordAddIn1.BrowserHost
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(YiWriteBrowserChromeTheme.Toolbar);
+            PaintBar(g);
             var circle = new Rectangle(2, 2, Width - 4, Height - 4);
             if (_hover || Opened)
             {
@@ -1900,6 +1900,31 @@ namespace WordAddIn1.BrowserHost
                 g.DrawLine(pen, cx - wing, bottom - wing, cx, bottom);
                 g.DrawLine(pen, cx + wing, bottom - wing, cx, bottom);
                 g.DrawLine(pen, cx - wing * 1.35f, bottom + wing * 0.55f, cx + wing * 1.35f, bottom + wing * 0.55f);
+            }
+        }
+
+        private void PaintBar(Graphics g)
+        {
+            if (Parent == null)
+            {
+                g.Clear(BackColor);
+                return;
+            }
+
+            GraphicsState state = g.Save();
+            try
+            {
+                g.ResetClip();
+                g.TranslateTransform(-Left, -Top);
+                var area = new Rectangle(Left, Top, Width, Height);
+                g.SetClip(area);
+                var args = new PaintEventArgs(g, area);
+                InvokePaintBackground(Parent, args);
+                InvokePaint(Parent, args);
+            }
+            finally
+            {
+                g.Restore(state);
             }
         }
     }
