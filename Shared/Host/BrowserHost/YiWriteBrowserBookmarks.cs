@@ -1355,7 +1355,7 @@ namespace WordAddIn1.BrowserHost
             _bookmarkId = bookmarkId;
             _dpi = dpi <= 0 ? 1f : dpi;
             FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterParent;
+            StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             BackColor = Color.White;
             DoubleBuffered = true;
@@ -1513,6 +1513,17 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle area = Owner != null && !Owner.IsDisposed
+                ? Screen.FromControl(Owner).WorkingArea
+                : Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(
+                area.Left + Math.Max(0, (area.Width - Width) / 2),
+                area.Top + Math.Max(0, (area.Height - Height) / 2));
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -1643,17 +1654,9 @@ namespace WordAddIn1.BrowserHost
         {
             _tree.BeginUpdate();
             _tree.Nodes.Clear();
-            var root = new TreeNode("书签") { Tag = "" };
-            _tree.Nodes.Add(root);
-            AddFolderNodes(root.Nodes, null);
-            root.Expand();
+            AddFolderNodes(_tree.Nodes, null);
             TreeNode selected = FindNode(_tree.Nodes, folderId ?? "");
-            if (selected == null)
-            {
-                selected = root;
-            }
-
-            TreeNode parent = selected.Parent;
+            TreeNode parent = selected != null ? selected.Parent : null;
             while (parent != null)
             {
                 parent.Expand();
@@ -1661,7 +1664,11 @@ namespace WordAddIn1.BrowserHost
             }
 
             _tree.SelectedNode = selected;
-            selected.EnsureVisible();
+            if (selected != null)
+            {
+                selected.EnsureVisible();
+            }
+
             _tree.EndUpdate();
         }
 
@@ -1692,7 +1699,7 @@ namespace WordAddIn1.BrowserHost
                 return;
             }
 
-            TreeNode parent = _tree.SelectedNode ?? (_tree.Nodes.Count > 0 ? _tree.Nodes[0] : null);
+            TreeNode parent = _tree.SelectedNode;
             string parentId = parent != null ? parent.Tag as string : null;
             if (string.IsNullOrEmpty(parentId))
             {
@@ -1700,14 +1707,21 @@ namespace WordAddIn1.BrowserHost
             }
 
             string id = _library.AddFolder(parentId, "新建文件夹");
-            if (string.IsNullOrEmpty(id) || parent == null)
+            if (string.IsNullOrEmpty(id))
             {
                 return;
             }
 
             var node = new TreeNode("新建文件夹") { Tag = id };
-            parent.Nodes.Add(node);
-            parent.Expand();
+            if (parent == null)
+            {
+                _tree.Nodes.Add(node);
+            }
+            else
+            {
+                parent.Nodes.Add(node);
+                parent.Expand();
+            }
             _tree.SelectedNode = node;
             node.EnsureVisible();
         }
