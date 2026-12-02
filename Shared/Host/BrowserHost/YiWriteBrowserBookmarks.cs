@@ -2173,7 +2173,7 @@ namespace WordAddIn1.BrowserHost
         }
     }
 
-    internal sealed class YiWriteBookmarkMenu : Form
+    internal sealed class YiWriteBookmarkMenu : Form, IMessageFilter
     {
         private readonly YiWriteBrowserBookmarkController _controller;
         private readonly string _parentId;
@@ -2186,6 +2186,7 @@ namespace WordAddIn1.BrowserHost
         private int _press = -1;
         private Point _pressAt;
         private bool _dragged;
+        private bool _filter;
         private YiWriteBookmarkMenu _child;
 
         private YiWriteBookmarkMenu(YiWriteBrowserBookmarkController controller, string parentId, bool root, float dpi)
@@ -2216,6 +2217,12 @@ namespace WordAddIn1.BrowserHost
 
         public void CloseFromRoot()
         {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            DetachFilter();
             if (_child != null)
             {
                 _child.CloseFromRoot();
@@ -2287,7 +2294,58 @@ namespace WordAddIn1.BrowserHost
             {
                 Show(owner);
                 Present();
+                AttachFilter();
             }
+        }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            const int WmLButtonDown = 0x0201;
+            const int WmRButtonDown = 0x0204;
+            const int WmMButtonDown = 0x0207;
+            const int WmNcLButtonDown = 0x00A1;
+            if (!_root
+                || !Visible
+                || (m.Msg != WmLButtonDown && m.Msg != WmRButtonDown && m.Msg != WmMButtonDown && m.Msg != WmNcLButtonDown))
+            {
+                return false;
+            }
+
+            if (HitMenu(Cursor.Position))
+            {
+                return false;
+            }
+
+            BeginInvoke(new Action(() =>
+            {
+                if (!IsDisposed)
+                {
+                    CloseFromRoot();
+                }
+            }));
+            return false;
+        }
+
+        private void AttachFilter()
+        {
+            if (!_root || _filter)
+            {
+                return;
+            }
+
+            Application.AddMessageFilter(this);
+            _filter = true;
+        }
+
+        private void DetachFilter()
+        {
+            if (!_filter)
+            {
+                return;
+            }
+
+            Application.RemoveMessageFilter(this);
+            _filter = false;
         }
 
         protected override bool ShowWithoutActivation
@@ -2755,6 +2813,7 @@ namespace WordAddIn1.BrowserHost
         {
             if (disposing)
             {
+                DetachFilter();
                 _hoverTimer.Dispose();
                 _font.Dispose();
             }
@@ -2782,7 +2841,7 @@ namespace WordAddIn1.BrowserHost
 
         private void CloseIfStillInactive()
         {
-            if (IsDisposed || ContainsFocus || CursorOverMenu())
+            if (IsDisposed || HitMenu(Cursor.Position))
             {
                 return;
             }
@@ -2790,14 +2849,14 @@ namespace WordAddIn1.BrowserHost
             CloseFromRoot();
         }
 
-        private bool CursorOverMenu()
+        private bool HitMenu(Point screen)
         {
-            if (Bounds.Contains(Cursor.Position))
+            if (!IsDisposed && Visible && Bounds.Contains(screen))
             {
                 return true;
             }
 
-            return _child != null && !_child.IsDisposed && _child.CursorOverMenu();
+            return _child != null && !_child.IsDisposed && _child.HitMenu(screen);
         }
 
         private int IndexAt(int y)
