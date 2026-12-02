@@ -1209,6 +1209,39 @@ namespace WordAddIn1.BrowserHost
 
         private static Bitmap _folderIcon;
 
+        public static Bitmap SidebarIcon()
+        {
+            if (_sidebarIcon != null)
+            {
+                return _sidebarIcon;
+            }
+
+            try
+            {
+                using (Stream stream = typeof(YiWriteBrowserGlyph).Assembly
+                    .GetManifestResourceStream("WordAddIn1.BrowserHost.sidebar.png"))
+                {
+                    if (stream == null)
+                    {
+                        return null;
+                    }
+
+                    using (Image image = Image.FromStream(stream))
+                    {
+                        _sidebarIcon = new Bitmap(image);
+                    }
+                }
+            }
+            catch
+            {
+                _sidebarIcon = null;
+            }
+
+            return _sidebarIcon;
+        }
+
+        private static Bitmap _sidebarIcon;
+
         public static string Letter(string title, string url)
         {
             string text = (title ?? "").Trim();

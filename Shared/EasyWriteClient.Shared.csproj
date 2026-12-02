@@ -35,6 +35,9 @@
     <EmbeddedResource Include="Host\BrowserHost\folder.png">
       <LogicalName>WordAddIn1.BrowserHost.folder.png</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Host\BrowserHost\sidebar.png">
+      <LogicalName>WordAddIn1.BrowserHost.sidebar.png</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
