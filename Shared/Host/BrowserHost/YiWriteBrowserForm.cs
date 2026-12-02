@@ -1744,34 +1744,37 @@ namespace WordAddIn1.BrowserHost
         {
             Opacity = 1;
             ShowInTaskbar = true;
+            bool steal = HostCallbacks.ShouldStealForeground();
 
-            if (!HostCallbacks.ShouldStealForeground())
+            if (WindowState == FormWindowState.Minimized)
             {
-                if (WindowState == FormWindowState.Minimized)
-                {
-                    return;
-                }
-
-                if (!Visible)
-                {
-                    NativeWindowActivate.ShowWithoutForeground(Handle);
-                }
-
-                return;
+                WindowState = FormWindowState.Normal;
             }
 
             if (!Visible)
             {
-                Show();
+                if (steal || !IsHandleCreated)
+                {
+                    Show();
+                }
+                else
+                {
+                    NativeWindowActivate.ShowWithoutForeground(Handle);
+                }
+            }
+
+            if (!_customMaximized)
+            {
+                ToggleMaximizeRestore();
+            }
+
+            if (!steal)
+            {
+                return;
             }
 
             try
             {
-                if (!_customMaximized)
-                {
-                    ToggleMaximizeRestore();
-                }
-
                 BringToFront();
                 Activate();
             }
