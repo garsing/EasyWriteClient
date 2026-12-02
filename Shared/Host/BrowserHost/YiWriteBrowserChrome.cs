@@ -603,7 +603,6 @@ namespace WordAddIn1.BrowserHost
             int holeW = drag >= 0 && drag < tabs.Count ? tabs[drag].Width : _cueWidth;
             int x = tabs[0].Left;
             int slot = 0;
-            int holeX = x;
             for (int i = 0; i < tabs.Count; i++)
             {
                 if (i == drag)
@@ -613,7 +612,6 @@ namespace WordAddIn1.BrowserHost
 
                 if (slot == hole)
                 {
-                    holeX = x;
                     x += holeW;
                 }
 
@@ -629,21 +627,6 @@ namespace WordAddIn1.BrowserHost
                 DrawTab(g, i, rect);
                 x += tabs[i].Width;
                 slot++;
-            }
-
-            if (slot == hole)
-            {
-                holeX = x;
-            }
-
-            if (hole >= 0 && holeW > 8)
-            {
-                var gap = new Rectangle(holeX, tabs[0].Y, holeW, tabs[0].Height);
-                using (GraphicsPath path = RoundedTopRect(gap, Scale(8)))
-                using (var brush = new SolidBrush(Color.FromArgb(40, 0x1A, 0x73, 0xE8)))
-                {
-                    g.FillPath(brush, path);
-                }
             }
         }
 
@@ -758,7 +741,25 @@ namespace WordAddIn1.BrowserHost
         internal void PaintDraggedTab(Graphics g, int index, Rectangle bounds)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(YiWriteBrowserChromeTheme.Toolbar);
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.Transparent);
+            if (index >= 0 && index < _pages.Count)
+            {
+                YiWriteBrowserPage page = _pages[index];
+                bool selected = page != null && page == _front;
+                Color fill = selected
+                    ? YiWriteBrowserChromeTheme.TabSelected
+                    : index == _hotTab
+                        ? YiWriteBrowserChromeTheme.TabHover
+                        : YiWriteBrowserChromeTheme.Frame;
+                using (GraphicsPath path = RoundedTopRect(bounds, Scale(8)))
+                using (var brush = new SolidBrush(fill))
+                {
+                    g.FillPath(brush, path);
+                }
+            }
+
             DrawTab(g, index, bounds);
         }
 
@@ -1746,6 +1747,7 @@ namespace WordAddIn1.BrowserHost
     {
         private YiWriteBrowserTabStrip _strip;
         private int _index;
+        private bool _presenting;
 
         public YiWriteTabGhost()
         {
@@ -1754,9 +1756,6 @@ namespace WordAddIn1.BrowserHost
             StartPosition = FormStartPosition.Manual;
             ShowIcon = false;
             TopMost = true;
-            BackColor = YiWriteBrowserChromeTheme.Toolbar;
-            DoubleBuffered = true;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         }
 
         protected override bool ShowWithoutActivation
@@ -1769,7 +1768,7 @@ namespace WordAddIn1.BrowserHost
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x08000000;
+                cp.ExStyle |= 0x00080000 | 0x08000000;
                 return cp;
             }
         }
@@ -1785,7 +1784,7 @@ namespace WordAddIn1.BrowserHost
                 Show();
             }
 
-            Invalidate();
+            Present();
         }
 
         public void HideTab()
@@ -1798,15 +1797,205 @@ namespace WordAddIn1.BrowserHost
             }
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnLocationChanged(EventArgs e)
         {
-            YiWriteBrowserTabStrip strip = _strip;
-            if (strip == null)
+            base.OnLocationChanged(e);
+            if (IsHandleCreated && Visible)
+            {
+                Present();
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x000F && IsHandleCreated)
+            {
+                ValidateRect(Handle, IntPtr.Zero);
+                Present();
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+
+        private void Present()
+        {
+            if (_presenting || _strip == null || !IsHandleCreated || Width < 2 || Height < 2)
             {
                 return;
             }
 
-            strip.PaintDraggedTab(e.Graphics, _index, new Rectangle(0, 0, Width, Height));
+            _presenting = true;
+            try
+            {
+                using (var bitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bitmap))
+                    {
+                        _strip.PaintDraggedTab(g, _index, new Rectangle(0, 0, Width, Height));
+                    }
+
+                    PushLayer(bitmap);
+                }
+            }
+            finally
+            {
+                _presenting = false;
+            }
+        }
+
+        private void PushLayer(Bitmap bitmap)
+        {
+            int width = bitmap.Width;
+            int height = bitmap.Height;
+            var info = new BITMAPINFO
+            {
+                bmiHeader = new BITMAPINFOHEADER
+                {
+                    biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
+                    biWidth = width,
+                    biHeight = -height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0
+                }
+            };
+            IntPtr bits;
+            IntPtr section = CreateDIBSection(IntPtr.Zero, ref info, 0, out bits, IntPtr.Zero, 0);
+            if (section == IntPtr.Zero)
+            {
+                return;
+            }
+
+            System.Drawing.Imaging.BitmapData data = bitmap.LockBits(
+                new Rectangle(0, 0, width, height),
+                System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                int length = Math.Abs(data.Stride) * height;
+                byte[] buffer = new byte[length];
+                Marshal.Copy(data.Scan0, buffer, 0, length);
+                for (int i = 0; i < length; i += 4)
+                {
+                    byte alpha = buffer[i + 3];
+                    if (alpha == 0)
+                    {
+                        buffer[i] = 0;
+                        buffer[i + 1] = 0;
+                        buffer[i + 2] = 0;
+                    }
+                    else if (alpha < 255)
+                    {
+                        buffer[i] = (byte)(buffer[i] * alpha / 255);
+                        buffer[i + 1] = (byte)(buffer[i + 1] * alpha / 255);
+                        buffer[i + 2] = (byte)(buffer[i + 2] * alpha / 255);
+                    }
+                }
+
+                Marshal.Copy(buffer, 0, bits, length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            IntPtr old = SelectObject(memDc, section);
+            try
+            {
+                var size = new LwSize { cx = width, cy = height };
+                var src = new LwPoint();
+                var dst = new LwPoint { x = Left, y = Top };
+                var blend = new BLENDFUNCTION
+                {
+                    BlendOp = 0,
+                    BlendFlags = 0,
+                    SourceConstantAlpha = 255,
+                    AlphaFormat = 1
+                };
+                UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
+            }
+            finally
+            {
+                SelectObject(memDc, old);
+                DeleteObject(section);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ValidateRect(IntPtr hWnd, IntPtr rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref LwPoint pptDst, ref LwSize psize, IntPtr hdcSrc, ref LwPoint pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr obj);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LwPoint
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LwSize
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER
+        {
+            public int biSize;
+            public int biWidth;
+            public int biHeight;
+            public short biPlanes;
+            public short biBitCount;
+            public int biCompression;
+            public int biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public int biClrUsed;
+            public int biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFO
+        {
+            public BITMAPINFOHEADER bmiHeader;
         }
     }
 }
