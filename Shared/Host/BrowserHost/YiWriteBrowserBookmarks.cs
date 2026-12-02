@@ -991,11 +991,22 @@ namespace WordAddIn1.BrowserHost
             _pickerOpen = true;
             Hide();
             Form host = Owner != null && !Owner.IsDisposed ? Owner : this;
+            Form mask = null;
             try
             {
+                mask = new Form
+                {
+                    FormBorderStyle = FormBorderStyle.None,
+                    ShowInTaskbar = false,
+                    StartPosition = FormStartPosition.Manual,
+                    BackColor = Color.FromArgb(0x80, 0x86, 0x8B),
+                    Opacity = 0.35,
+                    Bounds = host.Bounds
+                };
+                mask.Show(host);
                 using (var dialog = new YiWriteBookmarkFolderDialog(_library, _bookmarkId, _name.Text, _url, FolderId, _dpi))
                 {
-                    if (dialog.ShowDialog(host) == DialogResult.OK)
+                    if (dialog.ShowDialog(mask) == DialogResult.OK)
                     {
                         _name.Text = dialog.ChosenName;
                         EnsureFolder(dialog.ChosenFolderId, dialog.ChosenFolderLabel);
@@ -1004,6 +1015,12 @@ namespace WordAddIn1.BrowserHost
             }
             finally
             {
+                if (mask != null)
+                {
+                    mask.Close();
+                    mask.Dispose();
+                }
+
                 _pickerOpen = false;
                 _folderOpen = false;
                 Commit(false);
@@ -1531,15 +1548,7 @@ namespace WordAddIn1.BrowserHost
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.White);
-            var edge = new Rectangle(Scale(1), Scale(1), Math.Max(2, Width - Scale(3)), Math.Max(2, Height - Scale(3)));
-            using (GraphicsPath path = Round(edge, Scale(16)))
-            using (var pen = new Pen(Color.FromArgb(0xDA, 0xDC, 0xE0)))
-            {
-                g.DrawPath(pen, path);
-            }
+            e.Graphics.Clear(Color.White);
         }
 
         private void DrawFolderNode(object sender, DrawTreeNodeEventArgs e)
