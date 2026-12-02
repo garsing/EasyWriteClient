@@ -44,6 +44,12 @@ namespace WordAddIn1.BrowserHost
         private readonly YiWriteBrowserHomePanel _home;
         private readonly YiWriteBrowserSuggestPopup _suggest;
         private readonly YiWriteBrowserBookmarkController _bookmarks;
+
+        internal YiWriteBrowserBookmarkController Bookmarks
+        {
+            get { return _bookmarks; }
+        }
+
         private readonly float _dpiScale;
         private readonly int _resizeBorder;
         private readonly int _cornerRadius;

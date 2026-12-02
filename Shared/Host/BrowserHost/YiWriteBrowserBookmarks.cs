@@ -1348,6 +1348,9 @@ namespace WordAddIn1.BrowserHost
         private readonly TextBox _url;
         private readonly TreeView _tree;
         private readonly float _dpi;
+        private TextBox _renameBox;
+        private string _renameId;
+        private bool _renameCancel;
 
         public YiWriteBookmarkFolderDialog(YiWriteBrowserLibrary library, string bookmarkId, string name, string url, string folderId, float dpi)
         {
@@ -1440,6 +1443,7 @@ namespace WordAddIn1.BrowserHost
             };
             _tree.DrawNode += DrawFolderNode;
             _tree.MouseDown += ToggleChevron;
+            _tree.MouseUp += ShowFolderMenu;
             treeHost.Controls.Add(_tree);
             treeHost.Resize += (s, e) =>
             {
@@ -1564,6 +1568,11 @@ namespace WordAddIn1.BrowserHost
                 YiWriteBrowserGlyph.DrawCrisp(g, glyph, folder);
             }
 
+            if (e.Node.Tag as string == _renameId)
+            {
+                return;
+            }
+
             int textX = glyph.Right + Scale(8);
             Size textSize = TextRenderer.MeasureText(g, e.Node.Text ?? "", _tree.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             if (e.Node == _tree.SelectedNode)
@@ -1648,6 +1657,213 @@ namespace WordAddIn1.BrowserHost
                     });
                 }
             }
+        }
+
+        private void ShowFolderMenu(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right || _library == null)
+            {
+                return;
+            }
+
+            TreeNode at = _tree.GetNodeAt(e.Location);
+            if (at != null)
+            {
+                _tree.SelectedNode = at;
+            }
+
+            string id = at != null ? at.Tag as string : null;
+            YiWriteBrowserBookmarkNode node = _library.FindNode(id);
+            var entries = new List<YiWriteDownloadMenuEntry>();
+            if (node != null && node.IsFolder)
+            {
+                entries.Add(new YiWriteDownloadMenuEntry("打开全部", () => OpenFolderLinks(node.Id)));
+                entries.Add(new YiWriteDownloadMenuEntry("重命名", () => BeginRename(node.Id)));
+                entries.Add(new YiWriteDownloadMenuEntry("删除", () => DeleteFolder(node.Id)));
+                entries.Add(YiWriteDownloadMenuEntry.Line());
+                entries.Add(new YiWriteDownloadMenuEntry("剪切", () => _library.Cut(new[] { node.Id })));
+                entries.Add(new YiWriteDownloadMenuEntry("复制", () => _library.Copy(new[] { node.Id })));
+                entries.Add(new YiWriteDownloadMenuEntry("粘贴", () => { _library.Paste(node.Id); FillTree(node.Id); }, _library.CanPaste));
+                entries.Add(YiWriteDownloadMenuEntry.Line());
+                entries.Add(new YiWriteDownloadMenuEntry("添加新文件夹", () => AddFolderUnder(node.Id)));
+            }
+            else
+            {
+                entries.Add(new YiWriteDownloadMenuEntry("添加新文件夹", () => AddFolderUnder(null)));
+                entries.Add(new YiWriteDownloadMenuEntry("粘贴", () => { _library.Paste(null); FillTree(null); }, _library.CanPaste));
+            }
+
+            var menu = new YiWriteDownloadRowMenu(_dpi, entries);
+            menu.ShowAt(this, _tree.PointToScreen(e.Location));
+        }
+
+        private void OpenFolderLinks(string id)
+        {
+            YiWriteBrowserForm form = BrowserForm();
+            if (form == null || _library == null)
+            {
+                return;
+            }
+
+            form.BeginOpenAll(_library.CollectLinks(id));
+        }
+
+        private void DeleteFolder(string id)
+        {
+            YiWriteBrowserForm form = BrowserForm();
+            if (form != null && form.Bookmarks != null)
+            {
+                form.Bookmarks.DeleteNode(id);
+            }
+            else if (_library != null)
+            {
+                _library.RemoveSubtree(id);
+            }
+
+            if (string.Equals(_renameId, id, StringComparison.Ordinal))
+            {
+                HideRename();
+            }
+
+            FillTree(null);
+        }
+
+        private void AddFolderUnder(string parentId)
+        {
+            if (parentId != null)
+            {
+                TreeNode parent = FindNode(_tree.Nodes, parentId);
+                _tree.SelectedNode = parent;
+            }
+            else
+            {
+                _tree.SelectedNode = null;
+            }
+
+            CreateFolder();
+            TreeNode created = _tree.SelectedNode;
+            string id = created != null ? created.Tag as string : null;
+            if (!string.IsNullOrEmpty(id))
+            {
+                BeginRename(id);
+            }
+        }
+
+        private void BeginRename(string id)
+        {
+            TreeNode node = FindNode(_tree.Nodes, id);
+            YiWriteBrowserBookmarkNode folder = _library != null ? _library.FindNode(id) : null;
+            if (node == null || folder == null || !folder.IsFolder)
+            {
+                return;
+            }
+
+            if (_renameBox == null)
+            {
+                _renameBox = new TextBox
+                {
+                    BorderStyle = BorderStyle.FixedSingle,
+                    BackColor = Color.White,
+                    ForeColor = Color.FromArgb(0x1F, 0x1F, 0x1F)
+                };
+                _renameBox.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.Enter)
+                    {
+                        e.SuppressKeyPress = true;
+                        CommitRename();
+                    }
+                    else if (e.KeyCode == Keys.Escape)
+                    {
+                        e.SuppressKeyPress = true;
+                        _renameCancel = true;
+                        HideRename();
+                        _tree.Focus();
+                    }
+                };
+                _renameBox.LostFocus += (s, e) =>
+                {
+                    if (_renameCancel)
+                    {
+                        _renameCancel = false;
+                        return;
+                    }
+
+                    CommitRename();
+                };
+                _tree.Controls.Add(_renameBox);
+            }
+
+            _renameId = id;
+            _renameCancel = false;
+            _tree.SelectedNode = node;
+            node.EnsureVisible();
+            _renameBox.Font = _tree.Font;
+            _renameBox.Text = folder.Title ?? "";
+            _renameBox.Visible = true;
+            int x = Scale(10) + node.Level * Scale(18) + Scale(40);
+            int width = Math.Max(Scale(80), _tree.ClientSize.Width - x - Scale(12));
+            int height = Math.Max(Scale(18), _renameBox.PreferredHeight);
+            _renameBox.SetBounds(x, node.Bounds.Y + (node.Bounds.Height - height) / 2, width, height);
+            _renameBox.BringToFront();
+            _renameBox.Focus();
+            _renameBox.SelectAll();
+            _tree.Invalidate();
+        }
+
+        private void CommitRename()
+        {
+            if (_renameBox == null || !_renameBox.Visible || string.IsNullOrEmpty(_renameId) || _library == null)
+            {
+                return;
+            }
+
+            string id = _renameId;
+            string text = (_renameBox.Text ?? "").Trim();
+            HideRename();
+            if (text.Length == 0)
+            {
+                return;
+            }
+
+            _library.Rename(id, text);
+            TreeNode node = FindNode(_tree.Nodes, id);
+            if (node != null)
+            {
+                node.Text = text;
+                _tree.Invalidate();
+            }
+        }
+
+        private void HideRename()
+        {
+            _renameId = null;
+            if (_renameBox != null)
+            {
+                _renameBox.Visible = false;
+            }
+
+            if (_tree != null)
+            {
+                _tree.Invalidate();
+            }
+        }
+
+        private YiWriteBrowserForm BrowserForm()
+        {
+            Form owner = Owner;
+            while (owner != null)
+            {
+                YiWriteBrowserForm browser = owner as YiWriteBrowserForm;
+                if (browser != null)
+                {
+                    return browser;
+                }
+
+                owner = owner.Owner;
+            }
+
+            return null;
         }
 
         private void FillTree(string folderId)
