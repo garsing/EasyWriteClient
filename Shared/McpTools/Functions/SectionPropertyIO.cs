@@ -99,8 +99,27 @@ namespace WordAddIn1
             List<Dictionary<string, object>> failed)
         {
             Word.Section section = doc.Sections[sectionIndex];
+            bool typeFirst = args.TryGetValue("type", out object typeValue)
+                && IsContinuousOrColumn(typeValue);
+            if (typeFirst)
+            {
+                try
+                {
+                    WriteKey(doc, ref section, sectionIndex, "type", typeValue, succeeded, failed);
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "type", ex.Message);
+                }
+            }
+
             foreach (KeyValuePair<string, object> pair in args)
             {
+                if (typeFirst && pair.Key == "type")
+                {
+                    continue;
+                }
+
                 if (Reserved.Contains(pair.Key))
                 {
                     continue;
@@ -114,13 +133,18 @@ namespace WordAddIn1
 
                 try
                 {
-                    WriteKey(doc, section, sectionIndex, pair.Key, pair.Value, succeeded, failed);
+                    WriteKey(doc, ref section, sectionIndex, pair.Key, pair.Value, succeeded, failed);
                 }
                 catch (Exception ex)
                 {
                     Fail(failed, pair.Key, ex.Message);
                 }
             }
+        }
+
+        private static bool IsContinuousOrColumn(object value)
+        {
+            return value is string type && (type == "continuous" || type == "nextColumn");
         }
 
         public static void CopyExceptDocumentFlags(
@@ -144,7 +168,7 @@ namespace WordAddIn1
 
         private static void WriteKey(
             Word.Document doc,
-            Word.Section section,
+            ref Word.Section section,
             int sectionIndex,
             string key,
             object value,
@@ -154,7 +178,20 @@ namespace WordAddIn1
             switch (key)
             {
                 case "type":
-                    section.PageSetup.SectionStart = TypeToSectionStart(RequireString(value, key));
+                    Word.WdSectionStart desired = TypeToSectionStart(RequireString(value, key));
+                    if (section.PageSetup.SectionStart != desired)
+                    {
+                        section.PageSetup.SectionStart = desired;
+                    }
+
+                    if (sectionIndex > 1
+                        && (desired == Word.WdSectionStart.wdSectionContinuous
+                            || desired == Word.WdSectionStart.wdSectionNewColumn)
+                        && section.PageSetup.SectionStart != desired)
+                    {
+                        section = ReplaceSectionBreak(doc, sectionIndex, desired);
+                    }
+
                     succeeded.Add(key);
                     return;
                 case "pgSz":
@@ -258,7 +295,13 @@ namespace WordAddIn1
             {
                 try
                 {
-                    setup.PaperSize = (Word.WdPaperSize)RequireInt(value["code"], "pgSz.code");
+                    int code = RequireInt(value["code"], "pgSz.code");
+                    // 纸型没变就不要再赋。Word 上只要赋过 PaperSize，这一节之后再设连续或分栏会被弹回下一页。
+                    if ((int)setup.PaperSize != code)
+                    {
+                        setup.PaperSize = (Word.WdPaperSize)code;
+                    }
+
                     succeeded.Add("pgSz.code");
                 }
                 catch (Exception ex)
@@ -1484,6 +1527,36 @@ namespace WordAddIn1
         private static string ValOf(XElement element)
         {
             return element == null ? null : (string)element.Attribute(W + "val");
+        }
+
+        private static Word.Section ReplaceSectionBreak(
+            Word.Document doc,
+            int sectionIndex,
+            Word.WdSectionStart start)
+        {
+            Word.Section section = doc.Sections[sectionIndex];
+            int startPos = section.Range.Start;
+            if (startPos <= doc.Content.Start)
+            {
+                throw new InvalidOperationException("找不到这一节开头的分节符");
+            }
+
+            doc.Range(startPos - 1, startPos).Delete();
+            Word.Range point = doc.Range(startPos - 1, startPos - 1);
+            object kind = Word.WdBreakType.wdSectionBreakContinuous;
+            point.InsertBreak(ref kind);
+            Word.Section refreshed = doc.Sections[sectionIndex];
+            if (start == Word.WdSectionStart.wdSectionNewColumn)
+            {
+                refreshed.PageSetup.SectionStart = start;
+            }
+
+            if (refreshed.PageSetup.SectionStart != start)
+            {
+                throw new InvalidOperationException("分节类型没有写上");
+            }
+
+            return refreshed;
         }
 
         private static string SectionStartToType(Word.WdSectionStart start)

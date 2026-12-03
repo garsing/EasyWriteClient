@@ -46,6 +46,20 @@ namespace WordDocumentRoundtripTest
                 return 1;
             }
 
+            if (IsTypeOnly(filter))
+            {
+                int typeCount = 0;
+                foreach (string id in TypeIds)
+                {
+                    if (Selected(filter, id))
+                    {
+                        typeCount++;
+                    }
+                }
+
+                return typeCount;
+            }
+
             if (IsBorderOnly(filter))
             {
                 int borderCount = 0;
@@ -91,6 +105,12 @@ namespace WordDocumentRoundtripTest
                 return;
             }
 
+            if (IsTypeOnly(filter))
+            {
+                RunTypes(run, host, filter);
+                return;
+            }
+
             if (IsBorderOnly(filter))
             {
                 RunBorders(run, host, filter);
@@ -106,10 +126,50 @@ namespace WordDocumentRoundtripTest
             RunAll(run, host);
         }
 
+        private static readonly string[] TypeIds =
+        {
+            "sc-type-cont", "sc-type-col"
+        };
+
         private static readonly string[] BorderIds =
         {
             "sc-bd-val", "sc-bd-sz"
         };
+
+        private static bool IsTypeOnly(string filter)
+        {
+            if (string.IsNullOrEmpty(filter))
+            {
+                return false;
+            }
+
+            string[] parts = filter.Split(',');
+            if (parts.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string part in parts)
+            {
+                string id = part.Trim();
+                bool known = false;
+                foreach (string item in TypeIds)
+                {
+                    if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+
+                if (!known)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         private static bool IsBorderOnly(string filter)
         {
@@ -391,6 +451,56 @@ namespace WordDocumentRoundtripTest
             finally
             {
                 s.CloseDocByPath(path);
+            }
+        }
+
+        private static void RunTypes(TestRun run, string host, string filter)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                FailTypes(run, filter, "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    FailTypes(run, filter, "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    FailTypes(run, filter, "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                Expect(run, s, id, "sc-type-cont", Map("type", "continuous"), "type", "continuous", filter);
+                Expect(run, s, id, "sc-type-col", Map("type", "nextColumn"), "type", "nextColumn", filter);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void FailTypes(TestRun run, string filter, string reason)
+        {
+            foreach (string id in TypeIds)
+            {
+                if (Selected(filter, id))
+                {
+                    run.CaseFail(id, reason);
+                }
             }
         }
 
