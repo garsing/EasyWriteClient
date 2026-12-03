@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using WordAddIn1.DocumentHost;
+using WordAddIn1.DocumentMapping;
 using WordAddIn1.DocumentMapping.CodeResolve;
 
 namespace WordAddIn1
@@ -193,7 +194,7 @@ namespace WordAddIn1
                         : DocumentState.ChunkParagraphDisplayContents;
                     if (paraDisplays != null && paraDisplays.Count > 0)
                     {
-                        return PrefixDocumentStart(paraDisplays[0]);
+                        return PrefixDocumentStart(SectionDisplayMarks.Insert(paraDisplays[0]));
                     }
 
                     return "";

@@ -36,7 +36,7 @@ namespace WordDocumentRoundtripTest
                 "必须提供 path");
             fail += Check(
                 "page_setup",
-                "F_apply_page_setup",
+                "F_apply_header_footer",
                 new Dictionary<string, object>
                 {
                     ["apply_page_setup"] = false,

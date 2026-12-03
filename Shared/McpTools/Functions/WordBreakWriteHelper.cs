@@ -87,6 +87,11 @@ namespace WordAddIn1
             InsertBreak(range, Word.WdBreakType.wdSectionBreakNextPage, WdSectionBreakNextPage);
         }
 
+        public static void InsertSectionBreak(Word.Range range, Word.WdBreakType kind)
+        {
+            InsertBreak(range, kind, (int)kind);
+        }
+
         private static void InsertBreak(Word.Range range, Word.WdBreakType kind, int fallback)
         {
             try

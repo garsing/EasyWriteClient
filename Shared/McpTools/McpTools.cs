@@ -86,6 +86,7 @@ namespace WordAddIn1
             // F_GetCurrDocChunkParagraphDisplayContentTool.Register(toolRegistry, wordApplication);
             F_FormatTransferTool.Register(toolRegistry, wordApplication);
             F_ApplyPageSetupTool.Register(toolRegistry, wordApplication);
+            F_SectionTool.Register(toolRegistry, wordApplication);
             F_ProcessDocumentActionsTool.Register(toolRegistry, wordApplication);
             // F_SetTrackRevisionsTool 已下线注册（2026-08）：实现保留，勿再 Register；WS 映射已移除
             // F_SetTrackRevisionsTool.Register(toolRegistry, wordApplication);

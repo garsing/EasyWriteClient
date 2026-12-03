@@ -186,7 +186,7 @@ namespace WordDocumentRoundtripTest
         public ToolResult ApplyPageSetup(Dictionary<string, object> args)
         {
             return DesktopToolPipe.Call(
-                "F_apply_page_setup",
+                "F_apply_header_footer",
                 args ?? new Dictionary<string, object>());
         }
 

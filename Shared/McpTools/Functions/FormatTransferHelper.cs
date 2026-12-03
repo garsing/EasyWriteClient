@@ -264,9 +264,13 @@ namespace WordAddIn1
                             contentMode,
                             new PageLayoutApplyOptions
                             {
-                                ApplyPageSetup = applyPageSetup,
+                                ApplyPageSetup = false,
                                 ApplyHeadersFooters = true,
                             });
+                        if (applyPageSetup)
+                        {
+                            warnings.Add("版心已改由 F_section 按节设置，本次未写节属性");
+                        }
                         pageLayoutApplied = plResult.Success;
                         pageSetupApplied = plResult.PageSetupApplied;
                         sectionsProcessed = plResult.SectionsProcessed;

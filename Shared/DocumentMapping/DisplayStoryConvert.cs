@@ -29,6 +29,9 @@ namespace WordAddIn1.DocumentMapping
         private static readonly Regex Chart = new Regex(
             @"<Chart\b[^>]*>[\s\S]*?</Chart\s*>|<Chart\b[^>]*/>",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex SectionMark = new Regex(
+            @"\[节 \d+\]",
+            RegexOptions.Compiled);
         private static readonly Regex AttrInt = new Regex(
             @"(colspan|rowspan)\s*=\s*""?(\d+)""?",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -72,6 +75,7 @@ namespace WordAddIn1.DocumentMapping
             s = Image.Replace(s, "");
             s = AutonumConvert.StripTags(s);
             s = DeletionMark.StripTags(s);
+            s = SectionMark.Replace(s, "");
             return FormFeedText.UnescapeToChar12(s);
         }
 

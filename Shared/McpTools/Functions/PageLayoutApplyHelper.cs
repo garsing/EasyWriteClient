@@ -204,7 +204,7 @@ namespace WordAddIn1
 
                     try
                     {
-                        bool needSync = options.ApplyPageSetup || options.ApplyHeadersFooters;
+                        bool needSync = options.ApplyPageSetup;
                         if (needSync && printerReadyForSync)
                         {
                             FtLog($"section[{i}/{sectionCount}] SyncStorySwitches…");

@@ -18,7 +18,8 @@ namespace WordAddIn1
             "F_apply_source_table_format",
             "F_set_track_revisions",
             "F_format_transfer",
-            "F_apply_page_setup",
+            "F_apply_header_footer",
+            "F_section",
             "F_create_table_from_xml",
             "F_apply_table_format_from_xml",
             "F_apply_table_data_from_xml",
@@ -111,6 +112,23 @@ namespace WordAddIn1
                 return action == "add" || action == "update" || action == "clear";
             }
 
+            if (string.Equals(toolName, "F_section", StringComparison.Ordinal))
+            {
+                string action = null;
+                if (parameters != null && parameters.TryGetValue("action", out object raw) && raw != null)
+                {
+                    action = Convert.ToString(raw);
+                }
+
+                if (string.IsNullOrWhiteSpace(action))
+                {
+                    return false;
+                }
+
+                action = action.Trim().ToLowerInvariant();
+                return action == "insert" || action == "set" || action == "delete";
+            }
+
             if (string.Equals(toolName, "F_ppt_background", StringComparison.Ordinal))
             {
                 string action = null;
@@ -172,8 +190,10 @@ namespace WordAddIn1
                     return ParagraphFormatApplyHelper.TryGetContractParseFailure(args, out failure);
                 case "F_apply_source_table_format":
                     return F_ApplySourceTableFormatTool.TryGetContractParseFailure(args, out failure);
-                case "F_apply_page_setup":
+                case "F_apply_header_footer":
                     return F_ApplyPageSetupTool.TryGetContractParseFailure(args, out failure);
+                case "F_section":
+                    return F_SectionTool.TryGetContractParseFailure(args, out failure);
                 case "F_create_table_from_xml":
                     return F_CreateTableFromXmlTool.TryGetContractParseFailure(args, out failure);
                 case "F_apply_table_format_from_xml":

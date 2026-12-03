@@ -89,7 +89,8 @@ namespace WordAddIn1
                 // { "document.getChunkParagraphDisplayContent", "F_get_curr_doc_chunk_paragraph_display_content" },
                 // { "document.findPosition", "F_find_position" }, // 暂不下线 WS 映射（代码保留）
                 { "document.formatTransfer", "F_format_transfer" },
-                { "document.applyPageSetup", "F_apply_page_setup" },
+                { "document.applyHeaderFooter", "F_apply_header_footer" },
+                { "document.section", "F_section" },
                 { "document.captureDocumentPageImage", "F_capture_document_page_image" },
                 { "presentation.capturePptShape", "F_capture_ppt_shape" },
                 { "document.getPageInfo", "F_get_document_page_info" },

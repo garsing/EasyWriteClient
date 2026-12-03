@@ -17,7 +17,7 @@ namespace WordAddIn1
             Dictionary<string, Func<Dictionary<string, object>, Task<ToolResult>>> toolRegistry,
             object wordApplication)
         {
-            toolRegistry["F_apply_page_setup"] = async (args) =>
+            toolRegistry["F_apply_header_footer"] = async (args) =>
             {
                 try
                 {
@@ -45,22 +45,17 @@ namespace WordAddIn1
                     System.Diagnostics.Debug.WriteLine(
                         $"[F_apply_page_setup] host={docHandle.HostName}, channel_id={docHandle.ChannelId}");
 
-                    bool applyPageSetup = GetBoolArg(args, "apply_page_setup", true);
                     bool applyHeadersFooters = GetBoolArg(args, "apply_headers_footers", true);
+                    List<Dictionary<string, object>> stripped = CollectStrippedSectionArgs(args);
+                    if (!applyHeadersFooters)
+                    {
+                        return Fail("节属性已改由 F_section 设置。本工具只写页眉页脚内容");
+                    }
 
                     string contentMode = GetStringArg(args, "page_layout_content_mode");
                     if (string.IsNullOrEmpty(contentMode))
                     {
                         contentMode = "auto";
-                    }
-
-                    int? sectionIndex = null;
-                    if (args != null && args.TryGetValue("section_index", out object secObj) && secObj != null)
-                    {
-                        if (TryToInt(secObj, out int sec) && sec >= 1)
-                        {
-                            sectionIndex = sec;
-                        }
                     }
 
                     if (!FormatSourceResolver.TryResolve(
@@ -114,28 +109,12 @@ namespace WordAddIn1
                     Dictionary<string, object> pageSetup = GetOrCreateDict(mode, "page_setup");
                     MergeExplicitPageSetupArgs(args, pageSetup);
 
-                    if (applyHeadersFooters
-                        && !mode.ContainsKey("headers")
+                    if (!mode.ContainsKey("headers")
                         && !mode.ContainsKey("footers")
                         && string.IsNullOrEmpty(storageUuid)
                         && string.IsNullOrEmpty(docName))
                     {
-                        if (!applyPageSetup || pageSetup.Count == 0)
-                        {
-                            return Fail("未提供 KB 定位且无可用 page_setup / headers/footers");
-                        }
-
-                        // 仅显式边距：关闭 HF
-                        applyHeadersFooters = false;
-                    }
-
-                    if (applyPageSetup && pageSetup.Count == 0 && applyHeadersFooters)
-                    {
-                        // 仅 HF：允许 page_setup 为空（开关可能仍从空 dict 读 false）
-                    }
-                    else if (applyPageSetup && pageSetup.Count == 0 && !applyHeadersFooters)
-                    {
-                        return Fail("未指定 page_setup 字段且未提供 KB mode");
+                        return Fail("未提供知识库或已打开源，无法写页眉页脚");
                     }
 
                     mode["page_setup"] = pageSetup;
@@ -146,14 +125,13 @@ namespace WordAddIn1
                         contentMode,
                         new PageLayoutApplyOptions
                         {
-                            ApplyPageSetup = applyPageSetup,
-                            ApplyHeadersFooters = applyHeadersFooters,
-                            SectionIndex = sectionIndex,
+                            ApplyPageSetup = false,
+                            ApplyHeadersFooters = true,
                         });
 
                     bool success = EvaluateSuccess(
-                        applyPageSetup,
-                        applyHeadersFooters,
+                        false,
+                        true,
                         plResult);
 
                     var data = new Dictionary<string, object>
@@ -163,16 +141,15 @@ namespace WordAddIn1
                         { "sections_processed", plResult.SectionsProcessed },
                         { "printer_switched", plResult.PrinterSwitched },
                         { "printer_ready", plResult.PrinterReady },
-                        { "apply_page_setup", applyPageSetup },
-                        { "apply_headers_footers", applyHeadersFooters },
+                        { "apply_headers_footers", true },
                         { "page_layout_content_mode", contentMode },
                         { "hf_content_modes", plResult.HfContentModes ?? new List<string>() },
                         { "hf_content_full_count", plResult.HfContentFullCount },
                         { "hf_content_format_only_count", plResult.HfContentFormatOnlyCount },
                     };
-                    if (sectionIndex.HasValue)
+                    if (stripped.Count > 0)
                     {
-                        data["section_index"] = sectionIndex.Value;
+                        data["failed"] = stripped;
                     }
 
                     if (plResult.Warnings != null && plResult.Warnings.Count > 0)
@@ -196,7 +173,7 @@ namespace WordAddIn1
                 }
                 catch (Exception ex)
                 {
-                    return Fail($"F_apply_page_setup 异常: {ex.Message}");
+                    return Fail($"F_apply_header_footer 异常: {ex.Message}");
                 }
             };
         }
@@ -231,6 +208,38 @@ namespace WordAddIn1
             }
 
             return hfOk;
+        }
+
+        private static readonly string[] StrippedSectionKeys =
+        {
+            "apply_page_setup", "section_index", "top_margin", "bottom_margin", "left_margin", "right_margin",
+            "page_width", "page_height", "header_distance", "footer_distance", "orientation",
+            "different_first_page_header_footer", "odd_and_even_pages_header_footer"
+        };
+
+        private static List<Dictionary<string, object>> CollectStrippedSectionArgs(Dictionary<string, object> args)
+        {
+            var failed = new List<Dictionary<string, object>>();
+            if (args == null)
+            {
+                return failed;
+            }
+
+            foreach (string key in StrippedSectionKeys)
+            {
+                if (!args.ContainsKey(key) || args[key] == null)
+                {
+                    continue;
+                }
+
+                failed.Add(new Dictionary<string, object>
+                {
+                    ["key"] = key,
+                    ["message"] = "节属性已改由 F_section 设置"
+                });
+            }
+
+            return failed;
         }
 
         private static void MergeExplicitPageSetupArgs(
