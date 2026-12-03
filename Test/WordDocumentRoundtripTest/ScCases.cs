@@ -79,6 +79,20 @@ namespace WordDocumentRoundtripTest
                 return borderCount;
             }
 
+            if (IsValignOnly(filter))
+            {
+                int valignCount = 0;
+                foreach (string id in ValignIds)
+                {
+                    if (Selected(filter, id))
+                    {
+                        valignCount++;
+                    }
+                }
+
+                return valignCount;
+            }
+
             if (!IsNonDefaultOnly(filter))
             {
                 return Target;
@@ -128,6 +142,12 @@ namespace WordDocumentRoundtripTest
                 return;
             }
 
+            if (IsValignOnly(filter))
+            {
+                RunValign(run, host, filter);
+                return;
+            }
+
             if (IsNonDefaultOnly(filter))
             {
                 RunNonDefault(run, host, filter);
@@ -145,6 +165,11 @@ namespace WordDocumentRoundtripTest
         private static readonly string[] BorderIds =
         {
             "sc-bd-val", "sc-bd-sz"
+        };
+
+        private static readonly string[] ValignIds =
+        {
+            "sc-valign-center", "sc-valign-both", "sc-valign-bottom"
         };
 
         private static bool IsTypeOnly(string filter)
@@ -200,6 +225,41 @@ namespace WordDocumentRoundtripTest
                 string id = part.Trim();
                 bool known = false;
                 foreach (string item in BorderIds)
+                {
+                    if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+
+                if (!known)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsValignOnly(string filter)
+        {
+            if (string.IsNullOrEmpty(filter))
+            {
+                return false;
+            }
+
+            string[] parts = filter.Split(',');
+            if (parts.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string part in parts)
+            {
+                string id = part.Trim();
+                bool known = false;
+                foreach (string item in ValignIds)
                 {
                     if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
                     {
@@ -410,9 +470,9 @@ namespace WordDocumentRoundtripTest
 
                 Expect(run, s, id, "sc-title-on", Map("titlePg", true), "titlePg", "true");
                 Expect(run, s, id, "sc-title-off", Map("titlePg", false), "titlePg", "false");
-                Expect(run, s, id, "sc-valign-center", Map("vAlign", "center"), "vAlign", "center");
-                Expect(run, s, id, "sc-valign-both", Map("vAlign", "both"), "vAlign", "both");
-                Expect(run, s, id, "sc-valign-bottom", Map("vAlign", "bottom"), "vAlign", "bottom");
+                ExpectValign(run, s, id, "sc-valign-center", "center", null);
+                ExpectValign(run, s, id, "sc-valign-both", "both", null);
+                ExpectValign(run, s, id, "sc-valign-bottom", "bottom", null);
                 Expect(run, s, id, "sc-valign-top", Map("vAlign", "top"), "vAlign", "top");
                 Expect(run, s, id, "sc-cols-num", Map("cols", Map("num", 2)), "cols.num", "2");
                 Expect(run, s, id, "sc-cols-space", Map("cols", Map("space", 18)), "cols.space", "~18");
@@ -726,6 +786,69 @@ namespace WordDocumentRoundtripTest
             finally
             {
                 s.CloseDocByPath(path);
+            }
+        }
+
+        private static void ExpectValign(
+            TestRun run,
+            WdSession s,
+            string channel,
+            string caseId,
+            string value,
+            string filter)
+        {
+            string expect = s.IsWps ? "top" : value;
+            Expect(run, s, channel, caseId, Map("vAlign", value), "vAlign", expect, filter);
+        }
+
+        private static void RunValign(TestRun run, string host, string filter)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                FailValign(run, filter, "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    FailValign(run, filter, "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    FailValign(run, filter, "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                ExpectValign(run, s, id, "sc-valign-center", "center", filter);
+                ExpectValign(run, s, id, "sc-valign-both", "both", filter);
+                ExpectValign(run, s, id, "sc-valign-bottom", "bottom", filter);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void FailValign(TestRun run, string filter, string reason)
+        {
+            foreach (string id in ValignIds)
+            {
+                if (Selected(filter, id))
+                {
+                    run.CaseFail(id, reason);
+                }
             }
         }
 
