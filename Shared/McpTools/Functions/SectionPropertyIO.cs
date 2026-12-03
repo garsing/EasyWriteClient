@@ -708,6 +708,7 @@ namespace WordAddIn1
             {
                 try
                 {
+                    // start 是页边显示号。COM 按这个数写，文件里的 w:start 会少 1。
                     lines.StartingNumber = RequireInt(value["start"], "lnNumType.start");
                     succeeded.Add("lnNumType.start");
                 }
@@ -1139,7 +1140,7 @@ namespace WordAddIn1
 
             PutIf(result, "paperSrc", ReadAttrs(sect.Element(W + "paperSrc"), Twips: false, Eighth: false, zeroOneIsBool: false));
             PutIf(result, "pgBorders", ReadBorders(sect.Element(W + "pgBorders")));
-            PutIf(result, "lnNumType", ReadMeasureElement(sect.Element(W + "lnNumType")));
+            PutIf(result, "lnNumType", ReadLineNumbering(sect.Element(W + "lnNumType")));
             PutIf(result, "pgNumType", ReadAttrs(sect.Element(W + "pgNumType"), Twips: false, Eighth: false));
             PutIf(result, "textDirection", ValOf(sect.Element(W + "textDirection")));
             PutBoolElement(result, "bidi", sect.Element(W + "bidi"));
@@ -1283,6 +1284,26 @@ namespace WordAddIn1
         private static Dictionary<string, object> ReadMeasureElement(XElement element)
         {
             return ReadAttrs(element, Twips: true, Eighth: false);
+        }
+
+        private static Dictionary<string, object> ReadLineNumbering(XElement element)
+        {
+            Dictionary<string, object> result = ReadAttrs(element, Twips: true, Eighth: false, zeroOneIsBool: false);
+            if (result == null)
+            {
+                return null;
+            }
+
+            if (result.TryGetValue("start", out object start) && start is int stored)
+            {
+                result["start"] = stored + 1;
+            }
+            else
+            {
+                result["start"] = 1;
+            }
+
+            return result;
         }
 
         private static Dictionary<string, object> ReadNote(XElement element, bool endnote)
