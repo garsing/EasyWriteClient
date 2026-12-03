@@ -91,7 +91,8 @@ namespace WordDocumentRoundtripTest
                 Ok(run, "sc-ins-next", inserted.Success && Eq(ins, "section", "2"), Dump(ins) + inserted.Error);
 
                 body = ReadBody(s, id);
-                Ok(run, "sc-disp-b", body.IndexOf("封面日期^b", StringComparison.Ordinal) >= 0, body);
+                string story = DisplayStoryConvert.ToStory(body);
+                Ok(run, "sc-disp-b", story.IndexOf("封面日期\r\f正文第一段\r", StringComparison.Ordinal) >= 0, story);
                 Ok(run, "sc-disp-two", Regex.IsMatch(body, @"\[P_[A-Za-z0-9_]+ end\]\[节 2\]"), body);
                 string bare = Regex.Replace(body, @"\[节 \d+\]", "");
                 Ok(run, "sc-story", DisplayStoryConvert.ToStory(body) == DisplayStoryConvert.ToStory(bare), "剥标记后故事流变了");
