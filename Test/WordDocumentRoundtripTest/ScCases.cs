@@ -93,6 +93,20 @@ namespace WordDocumentRoundtripTest
                 return valignCount;
             }
 
+            if (IsComMissOnly(filter))
+            {
+                int comMissCount = 0;
+                foreach (string id in ComMissIds)
+                {
+                    if (Selected(filter, id))
+                    {
+                        comMissCount++;
+                    }
+                }
+
+                return comMissCount;
+            }
+
             if (!IsNonDefaultOnly(filter))
             {
                 return Target;
@@ -148,6 +162,12 @@ namespace WordDocumentRoundtripTest
                 return;
             }
 
+            if (IsComMissOnly(filter))
+            {
+                RunComMiss(run, host, filter);
+                return;
+            }
+
             if (IsNonDefaultOnly(filter))
             {
                 RunNonDefault(run, host, filter);
@@ -170,6 +190,11 @@ namespace WordDocumentRoundtripTest
         private static readonly string[] ValignIds =
         {
             "sc-valign-center", "sc-valign-both", "sc-valign-bottom"
+        };
+
+        private static readonly string[] ComMissIds =
+        {
+            "sc-tdir", "sc-bidi", "sc-noend"
         };
 
         private static bool IsTypeOnly(string filter)
@@ -260,6 +285,41 @@ namespace WordDocumentRoundtripTest
                 string id = part.Trim();
                 bool known = false;
                 foreach (string item in ValignIds)
+                {
+                    if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+
+                if (!known)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsComMissOnly(string filter)
+        {
+            if (string.IsNullOrEmpty(filter))
+            {
+                return false;
+            }
+
+            string[] parts = filter.Split(',');
+            if (parts.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string part in parts)
+            {
+                string id = part.Trim();
+                bool known = false;
+                foreach (string item in ComMissIds)
                 {
                     if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
                     {
@@ -484,11 +544,11 @@ namespace WordDocumentRoundtripTest
                 ExpectChapSep(run, s, id);
                 Expect(run, s, id, "sc-pg-clear", Map("pgNumType", Map("start", null)), "pgNumType.start", "absent");
 
-                Expect(run, s, id, "sc-tdir", Map("textDirection", "tbRl"), "textDirection", "tbRl");
-                Expect(run, s, id, "sc-bidi", Map("bidi", true), "bidi", "true");
+                ExpectComMiss(run, s, id, "sc-tdir", "textDirection", "tbRl", "textDirection", "lrTb");
+                ExpectComMiss(run, s, id, "sc-bidi", "bidi", true, "bidi", "false");
                 Expect(run, s, id, "sc-rtl", Map("rtlGutter", true), "rtlGutter", "true");
                 ExpectFormRejected(run, s, id);
-                Expect(run, s, id, "sc-noend", Map("noEndnote", true), "noEndnote", "true");
+                ExpectComMiss(run, s, id, "sc-noend", "noEndnote", true, "noEndnote", "false");
                 Expect(run, s, id, "sc-grid-type", Map("docGrid", Map("type", "lines")), "docGrid.type", "lines");
                 Expect(run, s, id, "sc-grid-pitch", Map("docGrid", Map("linePitch", 18)), "docGrid.linePitch", "~18");
                 Expect(run, s, id, "sc-ln-count", Map("lnNumType", Map("countBy", 5)), "lnNumType.countBy", "5");
@@ -786,6 +846,89 @@ namespace WordDocumentRoundtripTest
             finally
             {
                 s.CloseDocByPath(path);
+            }
+        }
+
+        private static void ExpectComMiss(
+            TestRun run,
+            WdSession s,
+            string channel,
+            string caseId,
+            string key,
+            object value,
+            string readPath,
+            string readExpect)
+        {
+            ToolResult wrote = Call(s, channel, "set", 2, Map(key, value));
+            JObject data = Data(wrote);
+            JObject props = Props(s, channel, 2);
+            string failedText = data == null || data["failed"] == null ? "" : data["failed"].ToString();
+            bool ok = wrote.Success
+                && HasName(data, "failed", key)
+                && failedText.IndexOf("COM 没有对应属性", StringComparison.Ordinal) >= 0
+                && Match(props, readPath, readExpect);
+            Ok(run, caseId, ok, Dump(data) + Dump(props));
+        }
+
+        private static void RunComMiss(TestRun run, string host, string filter)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                FailComMiss(run, filter, "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    FailComMiss(run, filter, "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    FailComMiss(run, filter, "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                if (Selected(filter, "sc-tdir"))
+                {
+                    ExpectComMiss(run, s, id, "sc-tdir", "textDirection", "tbRl", "textDirection", "lrTb");
+                }
+
+                if (Selected(filter, "sc-bidi"))
+                {
+                    ExpectComMiss(run, s, id, "sc-bidi", "bidi", true, "bidi", "false");
+                }
+
+                if (Selected(filter, "sc-noend"))
+                {
+                    ExpectComMiss(run, s, id, "sc-noend", "noEndnote", true, "noEndnote", "false");
+                }
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void FailComMiss(TestRun run, string filter, string reason)
+        {
+            foreach (string id in ComMissIds)
+            {
+                if (Selected(filter, id))
+                {
+                    run.CaseFail(id, reason);
+                }
             }
         }
 
