@@ -86,7 +86,7 @@ namespace WordDocumentRoundtripTest
                 string code = ParaCode(body, "封面日期");
                 ToolResult inserted = Call(s, id, "insert", 0, Map(
                     "type", "nextPage",
-                    "target", Map("paragraph_codes", new List<string> { code })));
+                    "target", Map("paragraph_codes", code)));
                 JObject ins = Data(inserted);
                 Ok(run, "sc-ins-next", inserted.Success && Eq(ins, "section", "2"), Dump(ins) + inserted.Error);
 
