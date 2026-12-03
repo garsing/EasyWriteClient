@@ -41,6 +41,11 @@ namespace WordDocumentRoundtripTest
                 return 1;
             }
 
+            if (string.Equals(filter, "sc-form", StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+
             if (IsBorderOnly(filter))
             {
                 int borderCount = 0;
@@ -77,6 +82,12 @@ namespace WordDocumentRoundtripTest
             if (string.Equals(filter, "sc-edn-pos", StringComparison.OrdinalIgnoreCase))
             {
                 RunEndnote(run, host);
+                return;
+            }
+
+            if (string.Equals(filter, "sc-form", StringComparison.OrdinalIgnoreCase))
+            {
+                RunForm(run, host);
                 return;
             }
 
@@ -345,7 +356,7 @@ namespace WordDocumentRoundtripTest
                 Expect(run, s, id, "sc-tdir", Map("textDirection", "tbRl"), "textDirection", "tbRl");
                 Expect(run, s, id, "sc-bidi", Map("bidi", true), "bidi", "true");
                 Expect(run, s, id, "sc-rtl", Map("rtlGutter", true), "rtlGutter", "true");
-                Expect(run, s, id, "sc-form", Map("formProt", true), "formProt", "true");
+                ExpectFormRejected(run, s, id);
                 Expect(run, s, id, "sc-noend", Map("noEndnote", true), "noEndnote", "true");
                 Expect(run, s, id, "sc-grid-type", Map("docGrid", Map("type", "lines")), "docGrid.type", "lines");
                 Expect(run, s, id, "sc-grid-pitch", Map("docGrid", Map("linePitch", 18)), "docGrid.linePitch", "~18");
@@ -459,6 +470,55 @@ namespace WordDocumentRoundtripTest
             JObject props = Data(got) == null ? null : Data(got)["properties"] as JObject;
             Console.WriteLine("         get success=" + got.Success + " error=" + (got.Error ?? ""));
             Ok(run, caseId, got.Success && Match(props, path, expect), Dump(props));
+        }
+
+        private static void ExpectFormRejected(TestRun run, WdSession s, string channel)
+        {
+            ToolResult wrote = Call(s, channel, "set", 2, Map("formProt", true));
+            JObject data = Data(wrote);
+            JObject props = Props(s, channel, 2);
+            bool rejected = wrote.Success
+                && HasName(data, "failed", "formProt")
+                && !Has(props, "formProt");
+            Ok(run, "sc-form", rejected, Dump(data) + Dump(props));
+        }
+
+        private static void RunForm(TestRun run, string host)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                run.CaseFail("sc-form", "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    run.CaseFail("sc-form", "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    run.CaseFail("sc-form", "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                ExpectFormRejected(run, s, id);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
         }
 
         private static void ExpectEndnote(TestRun run, WdSession s, string channel)

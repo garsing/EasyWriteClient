@@ -25,7 +25,7 @@ namespace WordAddIn1
         private static readonly HashSet<string> KnownKeys = new HashSet<string>(StringComparer.Ordinal)
         {
             "type", "pgSz", "pgMar", "paperSrc", "pgBorders", "lnNumType", "pgNumType", "cols",
-            "vAlign", "titlePg", "textDirection", "bidi", "rtlGutter", "formProt", "noEndnote",
+            "vAlign", "titlePg", "textDirection", "bidi", "rtlGutter", "noEndnote",
             "docGrid", "footnotePr", "endnotePr", "headerReference", "footerReference", "evenAndOddHeaders"
         };
 
@@ -200,10 +200,6 @@ namespace WordAddIn1
                     section.PageSetup.GutterPos = RequireBool(value, key)
                         ? Word.WdGutterStyle.wdGutterPosRight
                         : Word.WdGutterStyle.wdGutterPosLeft;
-                    succeeded.Add(key);
-                    return;
-                case "formProt":
-                    section.ProtectedForForms = RequireBool(value, key);
                     succeeded.Add(key);
                     return;
                 case "docGrid":
@@ -1164,7 +1160,6 @@ namespace WordAddIn1
             PutIf(result, "textDirection", ValOf(sect.Element(W + "textDirection")));
             PutBoolElement(result, "bidi", sect.Element(W + "bidi"));
             PutBoolElement(result, "rtlGutter", sect.Element(W + "rtlGutter"));
-            PutBoolElement(result, "formProt", sect.Element(W + "formProt"));
             PutBoolElement(result, "noEndnote", sect.Element(W + "noEndnote"));
             PutIf(result, "docGrid", ReadMeasureElement(sect.Element(W + "docGrid")));
             PutIf(result, "footnotePr", ReadNote(sect.Element(W + "footnotePr"), endnote: false));
@@ -1236,7 +1231,6 @@ namespace WordAddIn1
 
             EnsureBool(result, "bidi", false);
             EnsureBool(result, "rtlGutter", false);
-            EnsureBool(result, "formProt", false);
             EnsureBool(result, "noEndnote", false);
             if (!result.ContainsKey("docGrid"))
             {
