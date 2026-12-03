@@ -1338,7 +1338,8 @@ namespace WordAddIn1
                 return null;
             }
 
-            Dictionary<string, object> result = ReadAttrs(borders, Twips: false, Eighth: false);
+            Dictionary<string, object> result = ReadAttrs(borders, Twips: false, Eighth: false)
+                ?? new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (string edge in new[] { "top", "left", "bottom", "right" })
             {
                 Dictionary<string, object> one = ReadAttrs(borders.Element(W + edge), Twips: false, Eighth: true);
