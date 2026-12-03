@@ -148,7 +148,7 @@ namespace WordDocumentRoundtripTest
                 }
 
                 Expect(run, s, id, "sc-pg-fmt", Map("pgNumType", Map("fmt", "upperRoman")), "pgNumType.fmt", "upperRoman", filter);
-                Expect(run, s, id, "sc-pg-sep", Map("pgNumType", Map("chapSep", "enDash")), "pgNumType.chapSep", "enDash", filter);
+                ExpectChapSep(run, s, id, filter);
                 Expect(run, s, id, "sc-ln-start", Map("lnNumType", Map("start", 4)), "lnNumType.start", "4", filter);
                 Expect(run, s, id, "sc-ftn-pos", Map("footnotePr", Map("pos", "beneathText")), "footnotePr.pos", "beneathText", filter);
                 Expect(run, s, id, "sc-ftn-fmt", Map("footnotePr", Map("numFmt", "upperRoman")), "footnotePr.numFmt", "upperRoman", filter);
@@ -268,7 +268,7 @@ namespace WordDocumentRoundtripTest
 
                 Expect(run, s, id, "sc-pg-start", Map("pgNumType", Map("start", 3)), "pgNumType.start", "3");
                 Expect(run, s, id, "sc-pg-fmt", Map("pgNumType", Map("fmt", "upperRoman")), "pgNumType.fmt", "upperRoman");
-                Expect(run, s, id, "sc-pg-sep", Map("pgNumType", Map("chapSep", "enDash")), "pgNumType.chapSep", "enDash");
+                ExpectChapSep(run, s, id);
                 Expect(run, s, id, "sc-pg-clear", Map("pgNumType", Map("start", null)), "pgNumType.start", "absent");
 
                 Expect(run, s, id, "sc-tdir", Map("textDirection", "tbRl"), "textDirection", "tbRl");
@@ -310,6 +310,35 @@ namespace WordDocumentRoundtripTest
             {
                 s.CloseDocByPath(path);
             }
+        }
+
+        private static void ExpectChapSep(TestRun run, WdSession s, string channel, string filter = null)
+        {
+            if (filter != null && !Selected(filter, "sc-pg-sep"))
+            {
+                return;
+            }
+
+            ToolResult wrote = Call(s, channel, "set", 2, Map("pgNumType", Map("chapSep", "enDash")));
+            if (!wrote.Success)
+            {
+                Ok(run, "sc-pg-sep", false, wrote.Error);
+                return;
+            }
+
+            if (s.IsWps)
+            {
+                string failed = Data(wrote)?["failed"]?.ToString() ?? "";
+                JObject props = Props(s, channel, 2);
+                bool rejected = failed.IndexOf("不支持", StringComparison.Ordinal) >= 0
+                    && failed.IndexOf("enDash", StringComparison.Ordinal) >= 0
+                    && !Match(props, "pgNumType.chapSep", "enDash");
+                Ok(run, "sc-pg-sep", rejected, failed + " " + Dump(props));
+                return;
+            }
+
+            JObject wordProps = Props(s, channel, 2);
+            Ok(run, "sc-pg-sep", Match(wordProps, "pgNumType.chapSep", "enDash"), Dump(wordProps));
         }
 
         private static void Expect(

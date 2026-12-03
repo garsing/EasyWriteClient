@@ -809,8 +809,11 @@ namespace WordAddIn1
             {
                 try
                 {
+                    bool wps = WpsChartExtract.IsWpsDocument(section.Range.Document);
+                    Word.WdSeparatorType separator = ChapterSeparator(
+                        RequireString(value["chapSep"], "pgNumType.chapSep"), wps);
                     pages.IncludeChapterNumber = true;
-                    pages.ChapterPageSeparator = ChapterSeparator(RequireString(value["chapSep"], "pgNumType.chapSep"));
+                    pages.ChapterPageSeparator = separator;
                     succeeded.Add("pgNumType.chapSep");
                 }
                 catch (Exception ex)
@@ -835,8 +838,23 @@ namespace WordAddIn1
             }
         }
 
-        private static Word.WdSeparatorType ChapterSeparator(string sep)
+        private static Word.WdSeparatorType ChapterSeparator(string sep, bool wps)
         {
+            if (wps)
+            {
+                switch (sep)
+                {
+                    case "hyphen": return (Word.WdSeparatorType)1;
+                    case "period": return (Word.WdSeparatorType)2;
+                    case "colon": return (Word.WdSeparatorType)3;
+                    case "emDash": return (Word.WdSeparatorType)4;
+                    case "enDash":
+                        throw new InvalidOperationException("WPS 不支持 pgNumType.chapSep=enDash");
+                    default:
+                        throw new InvalidOperationException("pgNumType.chapSep 无法对应到 COM：" + sep);
+                }
+            }
+
             switch (sep)
             {
                 case "hyphen": return Word.WdSeparatorType.wdSeparatorHyphen;
