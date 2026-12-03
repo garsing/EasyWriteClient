@@ -1547,7 +1547,7 @@ namespace WordDocumentRoundtripTest
                 }
                 else if (runSection)
                 {
-                    ScCases.Run(run, host);
+                    ScCases.Run(run, host, caseFilter);
                 }
                 else if (runParaFmt)
                 {
@@ -1726,7 +1726,7 @@ namespace WordDocumentRoundtripTest
 
             if (caseFilter != null && caseFilter.StartsWith("sc-", StringComparison.OrdinalIgnoreCase))
             {
-                return ScCases.Target;
+                return ScCases.Count(caseFilter);
             }
 
             if (caseFilter != null && caseFilter.StartsWith("pf-", StringComparison.OrdinalIgnoreCase))

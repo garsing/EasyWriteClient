@@ -34,7 +34,144 @@ namespace WordDocumentRoundtripTest
             "sc-partial", "sc-del-2"
         };
 
-        public static void Run(TestRun run, string host)
+        public static int Count(string filter)
+        {
+            if (!IsNonDefaultOnly(filter))
+            {
+                return Target;
+            }
+
+            int count = 0;
+            foreach (string id in NonDefaultIds)
+            {
+                if (Selected(filter, id))
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        public static void Run(TestRun run, string host, string filter)
+        {
+            if (IsNonDefaultOnly(filter))
+            {
+                RunNonDefault(run, host, filter);
+                return;
+            }
+
+            RunAll(run, host);
+        }
+
+        private static readonly string[] NonDefaultIds =
+        {
+            "sc-pg-fmt", "sc-pg-sep", "sc-ln-start", "sc-ftn-pos", "sc-ftn-fmt", "sc-ftn-start"
+        };
+
+        private static bool IsNonDefaultOnly(string filter)
+        {
+            if (string.IsNullOrEmpty(filter) || filter == "sc" || filter == "sc-")
+            {
+                return false;
+            }
+
+            string[] parts = filter.Split(',');
+            if (parts.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string part in parts)
+            {
+                string id = part.Trim();
+                bool known = false;
+                foreach (string item in NonDefaultIds)
+                {
+                    if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+
+                if (!known)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool Selected(string filter, string id)
+        {
+            foreach (string part in filter.Split(','))
+            {
+                if (string.Equals(part.Trim(), id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void RunNonDefault(TestRun run, string host, string filter)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                FailSelected(run, filter, "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    FailSelected(run, filter, "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    FailSelected(run, filter, "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                Expect(run, s, id, "sc-pg-fmt", Map("pgNumType", Map("fmt", "upperRoman")), "pgNumType.fmt", "upperRoman", filter);
+                Expect(run, s, id, "sc-pg-sep", Map("pgNumType", Map("chapSep", "enDash")), "pgNumType.chapSep", "enDash", filter);
+                Expect(run, s, id, "sc-ln-start", Map("lnNumType", Map("start", 4)), "lnNumType.start", "4", filter);
+                Expect(run, s, id, "sc-ftn-pos", Map("footnotePr", Map("pos", "beneathText")), "footnotePr.pos", "beneathText", filter);
+                Expect(run, s, id, "sc-ftn-fmt", Map("footnotePr", Map("numFmt", "upperRoman")), "footnotePr.numFmt", "upperRoman", filter);
+                Expect(run, s, id, "sc-ftn-start", Map("footnotePr", Map("numStart", 5)), "footnotePr.numStart", "5", filter);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void FailSelected(TestRun run, string filter, string reason)
+        {
+            foreach (string id in NonDefaultIds)
+            {
+                if (Selected(filter, id))
+                {
+                    run.CaseFail(id, reason);
+                }
+            }
+        }
+
+        private static void RunAll(TestRun run, string host)
         {
             if (Ids.Length != Target)
             {
@@ -130,8 +267,8 @@ namespace WordDocumentRoundtripTest
                 Expect(run, s, id, "sc-even", Map("evenAndOddHeaders", true), "evenAndOddHeaders", "true");
 
                 Expect(run, s, id, "sc-pg-start", Map("pgNumType", Map("start", 3)), "pgNumType.start", "3");
-                Expect(run, s, id, "sc-pg-fmt", Map("pgNumType", Map("fmt", "decimal")), "pgNumType.fmt", "decimal");
-                Expect(run, s, id, "sc-pg-sep", Map("pgNumType", Map("chapSep", "hyphen")), "pgNumType.chapSep", "hyphen");
+                Expect(run, s, id, "sc-pg-fmt", Map("pgNumType", Map("fmt", "upperRoman")), "pgNumType.fmt", "upperRoman");
+                Expect(run, s, id, "sc-pg-sep", Map("pgNumType", Map("chapSep", "enDash")), "pgNumType.chapSep", "enDash");
                 Expect(run, s, id, "sc-pg-clear", Map("pgNumType", Map("start", null)), "pgNumType.start", "absent");
 
                 Expect(run, s, id, "sc-tdir", Map("textDirection", "tbRl"), "textDirection", "tbRl");
@@ -142,13 +279,13 @@ namespace WordDocumentRoundtripTest
                 Expect(run, s, id, "sc-grid-type", Map("docGrid", Map("type", "lines")), "docGrid.type", "lines");
                 Expect(run, s, id, "sc-grid-pitch", Map("docGrid", Map("linePitch", 18)), "docGrid.linePitch", "~18");
                 Expect(run, s, id, "sc-ln-count", Map("lnNumType", Map("countBy", 5)), "lnNumType.countBy", "5");
-                Expect(run, s, id, "sc-ln-start", Map("lnNumType", Map("start", 1)), "lnNumType.start", "1");
+                Expect(run, s, id, "sc-ln-start", Map("lnNumType", Map("start", 4)), "lnNumType.start", "4");
                 Expect(run, s, id, "sc-ln-dist", Map("lnNumType", Map("distance", 12)), "lnNumType.distance", "~12");
                 Expect(run, s, id, "sc-ln-restart", Map("lnNumType", Map("restart", "newSection")), "lnNumType.restart", "newSection");
                 Expect(run, s, id, "sc-paper", Map("paperSrc", Map("first", 1)), "paperSrc.first", "1");
-                Expect(run, s, id, "sc-ftn-pos", Map("footnotePr", Map("pos", "pageBottom")), "footnotePr.pos", "pageBottom");
-                Expect(run, s, id, "sc-ftn-fmt", Map("footnotePr", Map("numFmt", "decimal")), "footnotePr.numFmt", "decimal");
-                Expect(run, s, id, "sc-ftn-start", Map("footnotePr", Map("numStart", 1)), "footnotePr.numStart", "1");
+                Expect(run, s, id, "sc-ftn-pos", Map("footnotePr", Map("pos", "beneathText")), "footnotePr.pos", "beneathText");
+                Expect(run, s, id, "sc-ftn-fmt", Map("footnotePr", Map("numFmt", "upperRoman")), "footnotePr.numFmt", "upperRoman");
+                Expect(run, s, id, "sc-ftn-start", Map("footnotePr", Map("numStart", 5)), "footnotePr.numStart", "5");
                 Expect(run, s, id, "sc-edn-pos", Map("endnotePr", Map("pos", "sectEnd")), "endnotePr.pos", "sectEnd");
                 Expect(run, s, id, "sc-bd-val", Map("pgBorders", Map("top", Map("val", "single"))), "pgBorders.top.val", "single");
                 Expect(run, s, id, "sc-bd-sz", Map("pgBorders", Map("top", Map("sz", 1))), "pgBorders.top.sz", "~1");
@@ -182,8 +319,13 @@ namespace WordDocumentRoundtripTest
             string caseId,
             Dictionary<string, object> payload,
             string path,
-            string expect)
+            string expect,
+            string filter = null)
         {
+            if (filter != null && !Selected(filter, caseId))
+            {
+                return;
+            }
             ToolResult wrote = Call(s, channel, "set", 2, payload);
             if (!wrote.Success)
             {
