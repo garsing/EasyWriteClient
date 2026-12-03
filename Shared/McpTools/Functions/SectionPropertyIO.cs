@@ -10,7 +10,7 @@ using Word = Microsoft.Office.Interop.Word;
 namespace WordAddIn1
 {
     /// <summary>
-    /// 一节的 sectPr。COM 能写的走 PageSetup / TextColumns / HeaderFooter，其余改该节 WordOpenXML 里的 w:sectPr。
+    /// 一节的 sectPr。写入只走 COM。读取里 COM 没有的键从 WordOpenXML 的 w:sectPr 取。
     /// </summary>
     internal static class SectionPropertyIO
     {
@@ -98,9 +98,6 @@ namespace WordAddIn1
             List<Dictionary<string, object>> failed)
         {
             Word.Section section = doc.Sections[sectionIndex];
-            var xmlMutations = new List<Action<XElement>>();
-            var xmlKeys = new List<string>();
-
             foreach (KeyValuePair<string, object> pair in args)
             {
                 if (Reserved.Contains(pair.Key))
@@ -116,29 +113,11 @@ namespace WordAddIn1
 
                 try
                 {
-                    WriteKey(doc, section, sectionIndex, pair.Key, pair.Value, succeeded, failed, xmlMutations, xmlKeys);
+                    WriteKey(doc, section, sectionIndex, pair.Key, pair.Value, succeeded, failed);
                 }
                 catch (Exception ex)
                 {
                     Fail(failed, pair.Key, ex.Message);
-                }
-            }
-
-            if (xmlMutations.Count == 0)
-            {
-                return;
-            }
-
-            try
-            {
-                ApplyXml(section, xmlMutations);
-                succeeded.AddRange(xmlKeys);
-            }
-            catch (Exception ex)
-            {
-                foreach (string key in xmlKeys)
-                {
-                    Fail(failed, key, ex.Message);
                 }
             }
         }
@@ -169,9 +148,7 @@ namespace WordAddIn1
             string key,
             object value,
             List<string> succeeded,
-            List<Dictionary<string, object>> failed,
-            List<Action<XElement>> xmlMutations,
-            List<string> xmlKeys)
+            List<Dictionary<string, object>> failed)
         {
             switch (key)
             {
@@ -198,7 +175,7 @@ namespace WordAddIn1
                     succeeded.Add(key);
                     return;
                 case "cols":
-                    WriteCols(section.PageSetup, AsDict(value), succeeded, failed, xmlMutations, xmlKeys);
+                    WriteCols(section.PageSetup, AsDict(value), succeeded, failed);
                     return;
                 case "headerReference":
                     WriteReferences(section, sectionIndex, header: true, AsDict(value), succeeded, failed);
@@ -206,9 +183,44 @@ namespace WordAddIn1
                 case "footerReference":
                     WriteReferences(section, sectionIndex, header: false, AsDict(value), succeeded, failed);
                     return;
+                case "paperSrc":
+                    WritePaperSrc(section.PageSetup, AsDict(value), succeeded, failed);
+                    return;
+                case "pgBorders":
+                    WritePageBorders(section, AsDict(value), succeeded, failed);
+                    return;
+                case "lnNumType":
+                    WriteLineNumbers(section.PageSetup, AsDict(value), succeeded, failed);
+                    return;
+                case "pgNumType":
+                    WritePageNumbers(section, AsDict(value), succeeded, failed);
+                    return;
+                case "rtlGutter":
+                    section.PageSetup.GutterPos = RequireBool(value, key)
+                        ? Word.WdGutterStyle.wdGutterPosRight
+                        : Word.WdGutterStyle.wdGutterPosLeft;
+                    succeeded.Add(key);
+                    return;
+                case "formProt":
+                    section.ProtectedForForms = RequireBool(value, key);
+                    succeeded.Add(key);
+                    return;
+                case "docGrid":
+                    WriteDocGrid(section.PageSetup, AsDict(value), succeeded, failed);
+                    return;
+                case "footnotePr":
+                    WriteNotes(section, endnote: false, AsDict(value), succeeded, failed);
+                    return;
+                case "endnotePr":
+                    WriteNotes(section, endnote: true, AsDict(value), succeeded, failed);
+                    return;
+                case "textDirection":
+                case "bidi":
+                case "noEndnote":
+                    Fail(failed, key, "COM 没有对应属性");
+                    return;
                 default:
-                    xmlMutations.Add(sect => WriteXmlElement(sect, key, value));
-                    xmlKeys.Add(key);
+                    Fail(failed, key, "未知的节属性");
                     return;
             }
         }
@@ -309,9 +321,7 @@ namespace WordAddIn1
             Word.PageSetup setup,
             Dictionary<string, object> value,
             List<string> succeeded,
-            List<Dictionary<string, object>> failed,
-            List<Action<XElement>> xmlMutations,
-            List<string> xmlKeys)
+            List<Dictionary<string, object>> failed)
         {
             if (value == null)
             {
@@ -374,8 +384,43 @@ namespace WordAddIn1
 
             if (value.ContainsKey("col"))
             {
-                xmlMutations.Add(sect => WriteXmlElement(sect, "cols", value));
-                xmlKeys.Add("cols.col");
+                try
+                {
+                    List<object> cols = AsList(value["col"]);
+                    if (cols == null || cols.Count == 0)
+                    {
+                        Fail(failed, "cols.col", "需要数组");
+                        return;
+                    }
+
+                    columns.EvenlySpaced = 0;
+                    columns.SetCount(cols.Count);
+                    for (int i = 0; i < cols.Count; i++)
+                    {
+                        Dictionary<string, object> col = AsDict(cols[i]);
+                        if (col == null)
+                        {
+                            throw new InvalidOperationException("cols.col 需要对象");
+                        }
+
+                        Word.TextColumn one = columns[i + 1];
+                        if (col.ContainsKey("w"))
+                        {
+                            one.Width = (float)RequireNumber(col["w"], "cols.col.w");
+                        }
+
+                        if (col.ContainsKey("space"))
+                        {
+                            one.SpaceAfter = (float)RequireNumber(col["space"], "cols.col.space");
+                        }
+                    }
+
+                    succeeded.Add("cols.col");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "cols.col", ex.Message);
+                }
             }
         }
 
@@ -485,6 +530,605 @@ namespace WordAddIn1
             }
         }
 
+        private static void WritePaperSrc(
+            Word.PageSetup setup,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed)
+        {
+            if (value == null)
+            {
+                Fail(failed, "paperSrc", "需要对象");
+                return;
+            }
+
+            WriteTray(setup, value, succeeded, failed, "first", true);
+            WriteTray(setup, value, succeeded, failed, "other", false);
+        }
+
+        private static void WriteTray(
+            Word.PageSetup setup,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed,
+            string field,
+            bool first)
+        {
+            if (!value.ContainsKey(field))
+            {
+                return;
+            }
+
+            string path = "paperSrc." + field;
+            try
+            {
+                var tray = (Word.WdPaperTray)RequireInt(value[field], path);
+                if (first)
+                {
+                    setup.FirstPageTray = tray;
+                }
+                else
+                {
+                    setup.OtherPagesTray = tray;
+                }
+
+                succeeded.Add(path);
+            }
+            catch (Exception ex)
+            {
+                Fail(failed, path, ex.Message);
+            }
+        }
+
+        private static void WritePageBorders(
+            Word.Section section,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed)
+        {
+            if (value == null)
+            {
+                Fail(failed, "pgBorders", "需要对象");
+                return;
+            }
+
+            WriteOneBorder(section, value, succeeded, failed, "top", Word.WdBorderType.wdBorderTop);
+            WriteOneBorder(section, value, succeeded, failed, "left", Word.WdBorderType.wdBorderLeft);
+            WriteOneBorder(section, value, succeeded, failed, "bottom", Word.WdBorderType.wdBorderBottom);
+            WriteOneBorder(section, value, succeeded, failed, "right", Word.WdBorderType.wdBorderRight);
+        }
+
+        private static void WriteOneBorder(
+            Word.Section section,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed,
+            string edge,
+            Word.WdBorderType side)
+        {
+            if (!value.ContainsKey(edge))
+            {
+                return;
+            }
+
+            string path = "pgBorders." + edge;
+            try
+            {
+                Dictionary<string, object> one = AsDict(value[edge]);
+                if (one == null)
+                {
+                    throw new InvalidOperationException(path + " 需要对象");
+                }
+
+                Word.Border border = section.Borders[side];
+                if (one.ContainsKey("val"))
+                {
+                    border.LineStyle = BorderStyle(RequireString(one["val"], path + ".val"));
+                    succeeded.Add(path + ".val");
+                }
+
+                if (one.ContainsKey("sz"))
+                {
+                    border.LineWidth = BorderWidth(RequireNumber(one["sz"], path + ".sz"));
+                    succeeded.Add(path + ".sz");
+                }
+            }
+            catch (Exception ex)
+            {
+                Fail(failed, path, ex.Message);
+            }
+        }
+
+        private static Word.WdLineStyle BorderStyle(string val)
+        {
+            switch (val)
+            {
+                case "single": return Word.WdLineStyle.wdLineStyleSingle;
+                case "nil":
+                case "none": return Word.WdLineStyle.wdLineStyleNone;
+                case "dotted": return Word.WdLineStyle.wdLineStyleDot;
+                case "dashed": return Word.WdLineStyle.wdLineStyleDashSmallGap;
+                case "dashSmallGap": return Word.WdLineStyle.wdLineStyleDashSmallGap;
+                case "dashDot": return Word.WdLineStyle.wdLineStyleDashDot;
+                case "dashDotDot": return Word.WdLineStyle.wdLineStyleDashDotDot;
+                case "double": return Word.WdLineStyle.wdLineStyleDouble;
+                case "triple": return Word.WdLineStyle.wdLineStyleTriple;
+                case "wave": return Word.WdLineStyle.wdLineStyleSingleWavy;
+                default:
+                    throw new InvalidOperationException("页边框 val 无法对应到 COM：" + val);
+            }
+        }
+
+        private static Word.WdLineWidth BorderWidth(double points)
+        {
+            int eighths = (int)Math.Round(points * 8.0);
+            Word.WdLineWidth best = Word.WdLineWidth.wdLineWidth100pt;
+            int bestDelta = int.MaxValue;
+            foreach (Word.WdLineWidth width in Enum.GetValues(typeof(Word.WdLineWidth)))
+            {
+                int delta = Math.Abs((int)width - eighths);
+                if (delta < bestDelta)
+                {
+                    best = width;
+                    bestDelta = delta;
+                }
+            }
+
+            return best;
+        }
+
+        private static void WriteLineNumbers(
+            Word.PageSetup setup,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed)
+        {
+            if (value == null)
+            {
+                Fail(failed, "lnNumType", "需要对象");
+                return;
+            }
+
+            Word.LineNumbering lines = setup.LineNumbering;
+            lines.Active = -1;
+            if (value.ContainsKey("countBy"))
+            {
+                try
+                {
+                    lines.CountBy = RequireInt(value["countBy"], "lnNumType.countBy");
+                    succeeded.Add("lnNumType.countBy");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "lnNumType.countBy", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("start"))
+            {
+                try
+                {
+                    lines.StartingNumber = RequireInt(value["start"], "lnNumType.start");
+                    succeeded.Add("lnNumType.start");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "lnNumType.start", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("distance"))
+            {
+                try
+                {
+                    lines.DistanceFromText = (float)RequireNumber(value["distance"], "lnNumType.distance");
+                    succeeded.Add("lnNumType.distance");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "lnNumType.distance", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("restart"))
+            {
+                try
+                {
+                    lines.RestartMode = LineRestart(RequireString(value["restart"], "lnNumType.restart"));
+                    succeeded.Add("lnNumType.restart");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "lnNumType.restart", ex.Message);
+                }
+            }
+        }
+
+        private static Word.WdNumberingRule LineRestart(string restart)
+        {
+            switch (restart)
+            {
+                case "newPage": return Word.WdNumberingRule.wdRestartPage;
+                case "newSection": return Word.WdNumberingRule.wdRestartSection;
+                case "continuous": return Word.WdNumberingRule.wdRestartContinuous;
+                default:
+                    throw new InvalidOperationException("lnNumType.restart 只能是 newPage、newSection、continuous");
+            }
+        }
+
+        private static void WritePageNumbers(
+            Word.Section section,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed)
+        {
+            if (value == null)
+            {
+                Fail(failed, "pgNumType", "需要对象");
+                return;
+            }
+
+            Word.PageNumbers pages = section.Footers[Word.WdHeaderFooterIndex.wdHeaderFooterPrimary].PageNumbers;
+            if (value.ContainsKey("start"))
+            {
+                try
+                {
+                    if (IsNull(value["start"]))
+                    {
+                        pages.RestartNumberingAtSection = false;
+                    }
+                    else
+                    {
+                        pages.RestartNumberingAtSection = true;
+                        pages.StartingNumber = RequireInt(value["start"], "pgNumType.start");
+                    }
+
+                    succeeded.Add("pgNumType.start");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "pgNumType.start", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("fmt"))
+            {
+                try
+                {
+                    pages.NumberStyle = PageNumberStyle(RequireString(value["fmt"], "pgNumType.fmt"));
+                    succeeded.Add("pgNumType.fmt");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "pgNumType.fmt", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("chapSep"))
+            {
+                try
+                {
+                    pages.IncludeChapterNumber = true;
+                    pages.ChapterPageSeparator = ChapterSeparator(RequireString(value["chapSep"], "pgNumType.chapSep"));
+                    succeeded.Add("pgNumType.chapSep");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "pgNumType.chapSep", ex.Message);
+                }
+            }
+        }
+
+        private static Word.WdPageNumberStyle PageNumberStyle(string fmt)
+        {
+            switch (fmt)
+            {
+                case "decimal": return Word.WdPageNumberStyle.wdPageNumberStyleArabic;
+                case "upperRoman": return Word.WdPageNumberStyle.wdPageNumberStyleUppercaseRoman;
+                case "lowerRoman": return Word.WdPageNumberStyle.wdPageNumberStyleLowercaseRoman;
+                case "upperLetter": return Word.WdPageNumberStyle.wdPageNumberStyleUppercaseLetter;
+                case "lowerLetter": return Word.WdPageNumberStyle.wdPageNumberStyleLowercaseLetter;
+                case "decimalFullWidth": return Word.WdPageNumberStyle.wdPageNumberStyleArabicFullWidth;
+                default:
+                    throw new InvalidOperationException("pgNumType.fmt 无法对应到 COM：" + fmt);
+            }
+        }
+
+        private static Word.WdSeparatorType ChapterSeparator(string sep)
+        {
+            switch (sep)
+            {
+                case "hyphen": return Word.WdSeparatorType.wdSeparatorHyphen;
+                case "period": return Word.WdSeparatorType.wdSeparatorPeriod;
+                case "colon": return Word.WdSeparatorType.wdSeparatorColon;
+                case "emDash": return Word.WdSeparatorType.wdSeparatorEmDash;
+                case "enDash": return Word.WdSeparatorType.wdSeparatorEnDash;
+                default:
+                    throw new InvalidOperationException("pgNumType.chapSep 无法对应到 COM：" + sep);
+            }
+        }
+
+        private static void WriteDocGrid(
+            Word.PageSetup setup,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed)
+        {
+            if (value == null)
+            {
+                Fail(failed, "docGrid", "需要对象");
+                return;
+            }
+
+            if (value.ContainsKey("type"))
+            {
+                try
+                {
+                    setup.LayoutMode = GridMode(RequireString(value["type"], "docGrid.type"));
+                    succeeded.Add("docGrid.type");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "docGrid.type", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("linePitch"))
+            {
+                try
+                {
+                    double pitch = RequireNumber(value["linePitch"], "docGrid.linePitch");
+                    if (pitch <= 0)
+                    {
+                        throw new InvalidOperationException("docGrid.linePitch 必须大于 0");
+                    }
+
+                    if (setup.LayoutMode == Word.WdLayoutMode.wdLayoutModeDefault)
+                    {
+                        setup.LayoutMode = Word.WdLayoutMode.wdLayoutModeLineGrid;
+                    }
+
+                    double inner = setup.PageHeight - setup.TopMargin - setup.BottomMargin;
+                    if (inner < pitch)
+                    {
+                        inner = pitch;
+                    }
+
+                    setup.LinesPage = Math.Max(1, (int)Math.Round(inner / pitch));
+                    succeeded.Add("docGrid.linePitch");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "docGrid.linePitch", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("charSpace"))
+            {
+                Fail(failed, "docGrid.charSpace", "COM 没有对应属性");
+            }
+        }
+
+        private static Word.WdLayoutMode GridMode(string type)
+        {
+            switch (type)
+            {
+                case "default": return Word.WdLayoutMode.wdLayoutModeDefault;
+                case "lines": return Word.WdLayoutMode.wdLayoutModeLineGrid;
+                case "linesAndChars": return Word.WdLayoutMode.wdLayoutModeGenko;
+                case "snapToChars": return Word.WdLayoutMode.wdLayoutModeGrid;
+                default:
+                    throw new InvalidOperationException("docGrid.type 只能是 default、lines、linesAndChars、snapToChars");
+            }
+        }
+
+        private static void WriteNotes(
+            Word.Section section,
+            bool endnote,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed)
+        {
+            string group = endnote ? "endnotePr" : "footnotePr";
+            if (value == null)
+            {
+                Fail(failed, group, "需要对象");
+                return;
+            }
+
+            if (endnote)
+            {
+                Word.EndnoteOptions notes = section.Range.EndnoteOptions;
+                WriteNoteFields(group, value, succeeded, failed, notes.Location, notes);
+            }
+            else
+            {
+                Word.FootnoteOptions notes = section.Range.FootnoteOptions;
+                WriteFootnoteFields(value, succeeded, failed, notes);
+            }
+        }
+
+        private static void WriteFootnoteFields(
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed,
+            Word.FootnoteOptions notes)
+        {
+            if (value.ContainsKey("pos"))
+            {
+                try
+                {
+                    notes.Location = FootnotePos(RequireString(value["pos"], "footnotePr.pos"));
+                    succeeded.Add("footnotePr.pos");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, "footnotePr.pos", ex.Message);
+                }
+            }
+
+            WriteSharedNoteFields("footnotePr", value, succeeded, failed, notes.NumberStyle, notes.StartingNumber, notes.NumberingRule, notes);
+        }
+
+        private static void WriteNoteFields(
+            string group,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed,
+            Word.WdEndnoteLocation ignored,
+            Word.EndnoteOptions notes)
+        {
+            if (value.ContainsKey("pos"))
+            {
+                try
+                {
+                    notes.Location = EndnotePos(RequireString(value["pos"], group + ".pos"));
+                    succeeded.Add(group + ".pos");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".pos", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("numFmt"))
+            {
+                try
+                {
+                    notes.NumberStyle = NoteStyle(RequireString(value["numFmt"], group + ".numFmt"));
+                    succeeded.Add(group + ".numFmt");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".numFmt", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("numStart"))
+            {
+                try
+                {
+                    notes.StartingNumber = RequireInt(value["numStart"], group + ".numStart");
+                    succeeded.Add(group + ".numStart");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".numStart", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("numRestart"))
+            {
+                try
+                {
+                    notes.NumberingRule = NoteRestart(RequireString(value["numRestart"], group + ".numRestart"));
+                    succeeded.Add(group + ".numRestart");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".numRestart", ex.Message);
+                }
+            }
+        }
+
+        private static void WriteSharedNoteFields(
+            string group,
+            Dictionary<string, object> value,
+            List<string> succeeded,
+            List<Dictionary<string, object>> failed,
+            Word.WdNoteNumberStyle ignoredStyle,
+            int ignoredStart,
+            Word.WdNumberingRule ignoredRule,
+            Word.FootnoteOptions notes)
+        {
+            if (value.ContainsKey("numFmt"))
+            {
+                try
+                {
+                    notes.NumberStyle = NoteStyle(RequireString(value["numFmt"], group + ".numFmt"));
+                    succeeded.Add(group + ".numFmt");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".numFmt", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("numStart"))
+            {
+                try
+                {
+                    notes.StartingNumber = RequireInt(value["numStart"], group + ".numStart");
+                    succeeded.Add(group + ".numStart");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".numStart", ex.Message);
+                }
+            }
+
+            if (value.ContainsKey("numRestart"))
+            {
+                try
+                {
+                    notes.NumberingRule = NoteRestart(RequireString(value["numRestart"], group + ".numRestart"));
+                    succeeded.Add(group + ".numRestart");
+                }
+                catch (Exception ex)
+                {
+                    Fail(failed, group + ".numRestart", ex.Message);
+                }
+            }
+        }
+
+        private static Word.WdFootnoteLocation FootnotePos(string pos)
+        {
+            switch (pos)
+            {
+                case "pageBottom": return Word.WdFootnoteLocation.wdBottomOfPage;
+                case "beneathText": return Word.WdFootnoteLocation.wdBeneathText;
+                default:
+                    throw new InvalidOperationException("footnotePr.pos 只能是 pageBottom、beneathText");
+            }
+        }
+
+        private static Word.WdEndnoteLocation EndnotePos(string pos)
+        {
+            switch (pos)
+            {
+                case "sectEnd": return Word.WdEndnoteLocation.wdEndOfSection;
+                case "docEnd": return Word.WdEndnoteLocation.wdEndOfDocument;
+                default:
+                    throw new InvalidOperationException("endnotePr.pos 只能是 sectEnd、docEnd");
+            }
+        }
+
+        private static Word.WdNoteNumberStyle NoteStyle(string fmt)
+        {
+            switch (fmt)
+            {
+                case "decimal": return Word.WdNoteNumberStyle.wdNoteNumberStyleArabic;
+                case "upperRoman": return Word.WdNoteNumberStyle.wdNoteNumberStyleUppercaseRoman;
+                case "lowerRoman": return Word.WdNoteNumberStyle.wdNoteNumberStyleLowercaseRoman;
+                case "upperLetter": return Word.WdNoteNumberStyle.wdNoteNumberStyleUppercaseLetter;
+                case "lowerLetter": return Word.WdNoteNumberStyle.wdNoteNumberStyleLowercaseLetter;
+                default:
+                    throw new InvalidOperationException("numFmt 无法对应到 COM：" + fmt);
+            }
+        }
+
+        private static Word.WdNumberingRule NoteRestart(string restart)
+        {
+            switch (restart)
+            {
+                case "continuous": return Word.WdNumberingRule.wdRestartContinuous;
+                case "eachSect": return Word.WdNumberingRule.wdRestartSection;
+                case "eachPage": return Word.WdNumberingRule.wdRestartPage;
+                default:
+                    throw new InvalidOperationException("numRestart 只能是 continuous、eachSect、eachPage");
+            }
+        }
+
         private static void MergeXml(Word.Section section, Dictionary<string, object> result)
         {
             XElement sect = TryReadSectPr(section);
@@ -493,7 +1137,7 @@ namespace WordAddIn1
                 return;
             }
 
-            PutIf(result, "paperSrc", ReadAttrs(sect.Element(W + "paperSrc"), Twips: false, Eighth: false));
+            PutIf(result, "paperSrc", ReadAttrs(sect.Element(W + "paperSrc"), Twips: false, Eighth: false, zeroOneIsBool: false));
             PutIf(result, "pgBorders", ReadBorders(sect.Element(W + "pgBorders")));
             PutIf(result, "lnNumType", ReadMeasureElement(sect.Element(W + "lnNumType")));
             PutIf(result, "pgNumType", ReadAttrs(sect.Element(W + "pgNumType"), Twips: false, Eighth: false));
@@ -529,147 +1173,6 @@ namespace WordAddIn1
                 {
                     ["type"] = "default"
                 };
-            }
-        }
-
-        private static void ApplyXml(Word.Section section, List<Action<XElement>> mutations)
-        {
-            Word.Range range = FindSectPrRange(section);
-            string xml = range.WordOpenXML ?? "";
-            if (!TrySliceSectPr(xml, out int start, out int end, out string slice))
-            {
-                throw new InvalidOperationException("这一节的 XML 里没有 sectPr");
-            }
-
-            XElement box = XElement.Parse(
-                "<root xmlns:w=\"" + W.NamespaceName + "\">" + slice + "</root>");
-            XElement sect = box.Elements().First();
-            foreach (Action<XElement> mutation in mutations)
-            {
-                mutation(sect);
-            }
-
-            string rebuilt = sect.ToString(SaveOptions.DisableFormatting);
-            string patched = xml.Substring(0, start) + rebuilt + xml.Substring(end);
-            range.InsertXML(patched);
-        }
-
-        private static void WriteXmlElement(XElement sect, string key, object value)
-        {
-            if (key == "textDirection")
-            {
-                UpsertVal(sect, "textDirection", RequireString(value, key));
-                return;
-            }
-
-            if (key == "footnotePr" || key == "endnotePr")
-            {
-                WriteNote(sect, key, AsDict(value));
-                return;
-            }
-
-            if (key == "bidi" || key == "rtlGutter" || key == "formProt" || key == "noEndnote" || key == "titlePg")
-            {
-                UpsertOnOff(sect, key, RequireBool(value, key));
-                return;
-            }
-
-            Dictionary<string, object> dict = AsDict(value);
-            if (dict == null)
-            {
-                throw new InvalidOperationException(key + " 需要对象");
-            }
-
-            XElement element = sect.Element(W + key);
-            if (element == null)
-            {
-                element = new XElement(W + key);
-                sect.Add(element);
-            }
-
-            foreach (KeyValuePair<string, object> pair in dict)
-            {
-                if (pair.Key == "top" || pair.Key == "left" || pair.Key == "bottom" || pair.Key == "right")
-                {
-                    Dictionary<string, object> edge = AsDict(pair.Value);
-                    if (edge == null)
-                    {
-                        continue;
-                    }
-
-                    XElement edgeEl = element.Element(W + pair.Key);
-                    if (edgeEl == null)
-                    {
-                        edgeEl = new XElement(W + pair.Key);
-                        element.Add(edgeEl);
-                    }
-
-                    WriteAttrs(edgeEl, edge, eighth: true);
-                    continue;
-                }
-
-                if (pair.Key == "col")
-                {
-                    foreach (XElement old in element.Elements(W + "col").ToList())
-                    {
-                        old.Remove();
-                    }
-
-                    foreach (object item in AsList(pair.Value))
-                    {
-                        Dictionary<string, object> col = AsDict(item);
-                        if (col == null)
-                        {
-                            continue;
-                        }
-
-                        var colEl = new XElement(W + "col");
-                        WriteAttrs(colEl, col, eighth: false);
-                        element.Add(colEl);
-                    }
-
-                    continue;
-                }
-
-                if (IsNull(pair.Value))
-                {
-                    element.Attribute(W + pair.Key)?.Remove();
-                    continue;
-                }
-
-                WriteAttrs(element, new Dictionary<string, object> { [pair.Key] = pair.Value }, eighth: false);
-            }
-        }
-
-        private static void WriteAttrs(XElement element, Dictionary<string, object> attrs, bool eighth)
-        {
-            foreach (KeyValuePair<string, object> pair in attrs)
-            {
-                if (IsNull(pair.Value))
-                {
-                    element.Attribute(W + pair.Key)?.Remove();
-                    continue;
-                }
-
-                string raw;
-                if (eighth && (pair.Key == "sz" || pair.Key == "space"))
-                {
-                    raw = ToEighths(RequireNumber(pair.Value, pair.Key)).ToString(CultureInfo.InvariantCulture);
-                }
-                else if (!eighth && IsTwipName(pair.Key))
-                {
-                    raw = ToTwips(RequireNumber(pair.Value, pair.Key)).ToString(CultureInfo.InvariantCulture);
-                }
-                else if (pair.Value is bool flag)
-                {
-                    raw = flag ? "1" : "0";
-                }
-                else
-                {
-                    raw = Convert.ToString(pair.Value, CultureInfo.InvariantCulture);
-                }
-
-                element.SetAttributeValue(W + pair.Key, raw);
             }
         }
 
@@ -822,7 +1325,7 @@ namespace WordAddIn1
             return result.Count == 0 ? null : result;
         }
 
-        private static Dictionary<string, object> ReadAttrs(XElement element, bool Twips, bool Eighth)
+        private static Dictionary<string, object> ReadAttrs(XElement element, bool Twips, bool Eighth, bool zeroOneIsBool = true)
         {
             if (element == null)
             {
@@ -848,7 +1351,7 @@ namespace WordAddIn1
                 {
                     result[name] = Math.Round(twips / 20.0, 2);
                 }
-                else if (attr.Value == "0" || attr.Value == "1" || attr.Value == "true" || attr.Value == "false")
+                else if (zeroOneIsBool && (attr.Value == "0" || attr.Value == "1" || attr.Value == "true" || attr.Value == "false"))
                 {
                     result[name] = attr.Value == "1" || attr.Value == "true";
                 }
@@ -895,54 +1398,6 @@ namespace WordAddIn1
         private static string ValOf(XElement element)
         {
             return element == null ? null : (string)element.Attribute(W + "val");
-        }
-
-        private static void WriteNote(XElement sect, string key, Dictionary<string, object> value)
-        {
-            if (value == null)
-            {
-                throw new InvalidOperationException(key + " 需要对象");
-            }
-
-            XElement element = sect.Element(W + key);
-            if (element == null)
-            {
-                element = new XElement(W + key);
-                sect.Add(element);
-            }
-
-            foreach (string child in new[] { "pos", "numFmt", "numStart", "numRestart" })
-            {
-                if (!value.ContainsKey(child))
-                {
-                    continue;
-                }
-
-                if (IsNull(value[child]))
-                {
-                    element.Element(W + child)?.Remove();
-                    continue;
-                }
-
-                UpsertVal(element, child, Convert.ToString(value[child], CultureInfo.InvariantCulture));
-            }
-        }
-
-        private static void UpsertVal(XElement sect, string name, string val)
-        {
-            XElement element = sect.Element(W + name);
-            if (element == null)
-            {
-                element = new XElement(W + name);
-                sect.Add(element);
-            }
-
-            element.SetAttributeValue(W + "val", val);
-        }
-
-        private static void UpsertOnOff(XElement sect, string name, bool on)
-        {
-            UpsertVal(sect, name, on ? "1" : "0");
         }
 
         private static string SectionStartToType(Word.WdSectionStart start)
@@ -1050,16 +1505,6 @@ namespace WordAddIn1
             return name == "w" || name == "h" || name == "top" || name == "right" || name == "bottom"
                 || name == "left" || name == "header" || name == "footer" || name == "gutter"
                 || name == "space" || name == "distance" || name == "linePitch" || name == "charSpace";
-        }
-
-        private static int ToTwips(double points)
-        {
-            return (int)Math.Round(points * 20.0);
-        }
-
-        private static int ToEighths(double points)
-        {
-            return (int)Math.Round(points * 8.0);
         }
 
         private static double RoundPoint(float value)
