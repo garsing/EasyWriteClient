@@ -1385,8 +1385,11 @@ namespace WordDocumentRoundtripTest
                 && caseFilter.StartsWith("wl-", StringComparison.OrdinalIgnoreCase);
             bool runCharFmt = !runFindStale && !runLayout && !runActions && !runFromFile && !runWriteFmt
                 && caseFilter.StartsWith("cf-", StringComparison.OrdinalIgnoreCase);
-            bool runParaFmt = !runFindStale && !runLayout && !runActions && !runFromFile && !runWriteFmt
+            bool runSection = !runFindStale && !runLayout && !runActions && !runFromFile && !runWriteFmt
                 && !runCharFmt
+                && caseFilter.StartsWith("sc-", StringComparison.OrdinalIgnoreCase);
+            bool runParaFmt = !runFindStale && !runLayout && !runActions && !runFromFile && !runWriteFmt
+                && !runCharFmt && !runSection
                 && caseFilter.StartsWith("pf-", StringComparison.OrdinalIgnoreCase);
             bool runFormat = !runFindStale && !runLayout && !runActions && !runFromFile && !runWriteFmt
                 && !runCharFmt && !runParaFmt
@@ -1442,6 +1445,10 @@ namespace WordDocumentRoundtripTest
             else if (runCharFmt)
             {
                 Console.WriteLine("文字 字符格式读写（cf-）");
+            }
+            else if (runSection)
+            {
+                Console.WriteLine("文字 节处理（sc-）");
             }
             else if (runParaFmt)
             {
@@ -1537,6 +1544,10 @@ namespace WordDocumentRoundtripTest
                 else if (runCharFmt)
                 {
                     CfCases.Run(run, host);
+                }
+                else if (runSection)
+                {
+                    ScCases.Run(run, host);
                 }
                 else if (runParaFmt)
                 {
@@ -1711,6 +1722,11 @@ namespace WordDocumentRoundtripTest
             if (caseFilter != null && caseFilter.StartsWith("cf-", StringComparison.OrdinalIgnoreCase))
             {
                 return CfCases.Target;
+            }
+
+            if (caseFilter != null && caseFilter.StartsWith("sc-", StringComparison.OrdinalIgnoreCase))
+            {
+                return ScCases.Target;
             }
 
             if (caseFilter != null && caseFilter.StartsWith("pf-", StringComparison.OrdinalIgnoreCase))

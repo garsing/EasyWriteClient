@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using WordAddIn1;
+using WordAddIn1.DocumentMapping;
+
+namespace WordDocumentRoundtripTest
+{
+    /// <summary>
+    /// 节工具。对照 docs/测试/word测试/节处理。铺稿用打开空白稿后写入两段，读写走 F_section。
+    /// </summary>
+    internal static class ScCases
+    {
+        public const int Target = 68;
+
+        private static readonly string[] Ids =
+        {
+            "sc-disp-glue", "sc-disp-no-attr", "sc-get-bundle", "sc-get-no-type", "sc-get-orient",
+            "sc-set-empty", "sc-set-type1", "sc-del-1", "sc-ins-notarget", "sc-miss",
+            "sc-ins-next", "sc-disp-b", "sc-disp-two", "sc-story", "sc-ins-text",
+            "sc-type-cont", "sc-type-even", "sc-type-odd", "sc-type-col", "sc-type-next",
+            "sc-pgsz-w", "sc-pgsz-h", "sc-pgsz-land", "sc-pgsz-port", "sc-pgsz-code",
+            "sc-mar-top", "sc-mar-right", "sc-mar-bottom", "sc-mar-left",
+            "sc-mar-header", "sc-mar-footer", "sc-mar-gutter",
+            "sc-title-on", "sc-title-off", "sc-valign-center", "sc-valign-both", "sc-valign-bottom", "sc-valign-top",
+            "sc-cols-num", "sc-cols-space", "sc-cols-sep", "sc-even",
+            "sc-pg-start", "sc-pg-fmt", "sc-pg-sep", "sc-pg-clear",
+            "sc-tdir", "sc-bidi", "sc-rtl", "sc-form", "sc-noend",
+            "sc-grid-type", "sc-grid-pitch",             "sc-ln-count", "sc-ln-start", "sc-ln-dist", "sc-ln-restart", "sc-paper",
+            "sc-ftn-pos", "sc-ftn-fmt", "sc-ftn-start", "sc-edn-pos",
+            "sc-bd-val", "sc-bd-sz", "sc-href", "sc-fref",
+            "sc-partial", "sc-del-2"
+        };
+
+        public static void Run(TestRun run, string host)
+        {
+            if (Ids.Length != Target)
+            {
+                run.CaseFail("sc-disp-glue", "用例条数不是 " + Target);
+                return;
+            }
+
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                FailMany(run, "打开空白稿失败 " + opened.Error, Ids);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    FailMany(run, "写入两段失败", Ids);
+                    return;
+                }
+
+                string body = ReadBody(s, id);
+                Ok(run, "sc-disp-glue", body.StartsWith("[start][节 1][", StringComparison.Ordinal), body);
+                Ok(run, "sc-disp-no-attr", body.IndexOf("[节 1 ", StringComparison.Ordinal) < 0
+                    && body.IndexOf("[节 1]", StringComparison.Ordinal) == body.IndexOf("[start]", StringComparison.Ordinal) + "[start]".Length, body);
+
+                JObject props = Props(s, id, 1);
+                Ok(run, "sc-get-bundle", Has(props, "pgSz") && Has(props, "pgMar") && Has(props, "cols")
+                    && Has(props, "vAlign") && Has(props, "titlePg") && Has(props, "evenAndOddHeaders")
+                    && Has(props, "headerReference") && Has(props, "footerReference") && Has(props, "docGrid"), Dump(props));
+                Ok(run, "sc-get-no-type", props != null && !Has(props, "type"), Dump(props));
+                Ok(run, "sc-get-orient", Eq(props, "pgSz.orient", "portrait"), Dump(props));
+
+                ToolResult empty = Call(s, id, "set", 1, null);
+                Ok(run, "sc-set-empty", !empty.Success, empty.Error);
+                ToolResult type1 = Call(s, id, "set", 1, Map("type", "nextPage"));
+                Ok(run, "sc-set-type1", !type1.Success, type1.Error);
+                ToolResult del1 = Call(s, id, "delete", 1, null);
+                Ok(run, "sc-del-1", !del1.Success, del1.Error);
+                ToolResult noTarget = Call(s, id, "insert", 0, Map("type", "nextPage"));
+                Ok(run, "sc-ins-notarget", !noTarget.Success, noTarget.Error);
+                ToolResult miss = Call(s, id, "get", 9, null);
+                Ok(run, "sc-miss", !miss.Success, miss.Error);
+
+                string code = ParaCode(body, "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", new List<string> { code })));
+                JObject ins = Data(inserted);
+                Ok(run, "sc-ins-next", inserted.Success && Eq(ins, "section", "2"), Dump(ins) + inserted.Error);
+
+                body = ReadBody(s, id);
+                Ok(run, "sc-disp-b", body.IndexOf("封面日期^b", StringComparison.Ordinal) >= 0, body);
+                Ok(run, "sc-disp-two", Regex.IsMatch(body, @"\[P_[A-Za-z0-9_]+ end\]\[节 2\]"), body);
+                string bare = Regex.Replace(body, @"\[节 \d+\]", "");
+                Ok(run, "sc-story", DisplayStoryConvert.ToStory(body) == DisplayStoryConvert.ToStory(bare), "剥标记后故事流变了");
+                Ok(run, "sc-ins-text", body.IndexOf("正文第一段", StringComparison.Ordinal) >= 0, body);
+
+                Expect(run, s, id, "sc-type-cont", Map("type", "continuous"), "type", "continuous");
+                Expect(run, s, id, "sc-type-even", Map("type", "evenPage"), "type", "evenPage");
+                Expect(run, s, id, "sc-type-odd", Map("type", "oddPage"), "type", "oddPage");
+                Expect(run, s, id, "sc-type-col", Map("type", "nextColumn"), "type", "nextColumn");
+                Expect(run, s, id, "sc-type-next", Map("type", "nextPage"), "type", "nextPage");
+
+                Expect(run, s, id, "sc-pgsz-w", Map("pgSz", Map("w", 420)), "pgSz.w", "~420");
+                Expect(run, s, id, "sc-pgsz-h", Map("pgSz", Map("h", 600)), "pgSz.h", "~600");
+                Expect(run, s, id, "sc-pgsz-land", Map("pgSz", Map("orient", "landscape")), "pgSz.orient", "landscape");
+                Expect(run, s, id, "sc-pgsz-port", Map("pgSz", Map("orient", "portrait")), "pgSz.orient", "portrait");
+                Expect(run, s, id, "sc-pgsz-code", Map("pgSz", Map("code", 1)), "pgSz.code", "1");
+
+                Expect(run, s, id, "sc-mar-top", Map("pgMar", Map("top", 72)), "pgMar.top", "~72");
+                Expect(run, s, id, "sc-mar-right", Map("pgMar", Map("right", 54)), "pgMar.right", "~54");
+                Expect(run, s, id, "sc-mar-bottom", Map("pgMar", Map("bottom", 72)), "pgMar.bottom", "~72");
+                Expect(run, s, id, "sc-mar-left", Map("pgMar", Map("left", 90)), "pgMar.left", "~90");
+                Expect(run, s, id, "sc-mar-header", Map("pgMar", Map("header", 36)), "pgMar.header", "~36");
+                Expect(run, s, id, "sc-mar-footer", Map("pgMar", Map("footer", 36)), "pgMar.footer", "~36");
+                Expect(run, s, id, "sc-mar-gutter", Map("pgMar", Map("gutter", 18)), "pgMar.gutter", "~18");
+
+                Expect(run, s, id, "sc-title-on", Map("titlePg", true), "titlePg", "true");
+                Expect(run, s, id, "sc-title-off", Map("titlePg", false), "titlePg", "false");
+                Expect(run, s, id, "sc-valign-center", Map("vAlign", "center"), "vAlign", "center");
+                Expect(run, s, id, "sc-valign-both", Map("vAlign", "both"), "vAlign", "both");
+                Expect(run, s, id, "sc-valign-bottom", Map("vAlign", "bottom"), "vAlign", "bottom");
+                Expect(run, s, id, "sc-valign-top", Map("vAlign", "top"), "vAlign", "top");
+                Expect(run, s, id, "sc-cols-num", Map("cols", Map("num", 2)), "cols.num", "2");
+                Expect(run, s, id, "sc-cols-space", Map("cols", Map("space", 18)), "cols.space", "~18");
+                Expect(run, s, id, "sc-cols-sep", Map("cols", Map("sep", true)), "cols.sep", "true");
+                Expect(run, s, id, "sc-even", Map("evenAndOddHeaders", true), "evenAndOddHeaders", "true");
+
+                Expect(run, s, id, "sc-pg-start", Map("pgNumType", Map("start", 3)), "pgNumType.start", "3");
+                Expect(run, s, id, "sc-pg-fmt", Map("pgNumType", Map("fmt", "decimal")), "pgNumType.fmt", "decimal");
+                Expect(run, s, id, "sc-pg-sep", Map("pgNumType", Map("chapSep", "hyphen")), "pgNumType.chapSep", "hyphen");
+                Expect(run, s, id, "sc-pg-clear", Map("pgNumType", Map("start", null)), "pgNumType.start", "absent");
+
+                Expect(run, s, id, "sc-tdir", Map("textDirection", "tbRl"), "textDirection", "tbRl");
+                Expect(run, s, id, "sc-bidi", Map("bidi", true), "bidi", "true");
+                Expect(run, s, id, "sc-rtl", Map("rtlGutter", true), "rtlGutter", "true");
+                Expect(run, s, id, "sc-form", Map("formProt", true), "formProt", "true");
+                Expect(run, s, id, "sc-noend", Map("noEndnote", true), "noEndnote", "true");
+                Expect(run, s, id, "sc-grid-type", Map("docGrid", Map("type", "lines")), "docGrid.type", "lines");
+                Expect(run, s, id, "sc-grid-pitch", Map("docGrid", Map("linePitch", 18)), "docGrid.linePitch", "~18");
+                Expect(run, s, id, "sc-ln-count", Map("lnNumType", Map("countBy", 5)), "lnNumType.countBy", "5");
+                Expect(run, s, id, "sc-ln-start", Map("lnNumType", Map("start", 1)), "lnNumType.start", "1");
+                Expect(run, s, id, "sc-ln-dist", Map("lnNumType", Map("distance", 12)), "lnNumType.distance", "~12");
+                Expect(run, s, id, "sc-ln-restart", Map("lnNumType", Map("restart", "newSection")), "lnNumType.restart", "newSection");
+                Expect(run, s, id, "sc-paper", Map("paperSrc", Map("first", 1)), "paperSrc.first", "1");
+                Expect(run, s, id, "sc-ftn-pos", Map("footnotePr", Map("pos", "pageBottom")), "footnotePr.pos", "pageBottom");
+                Expect(run, s, id, "sc-ftn-fmt", Map("footnotePr", Map("numFmt", "decimal")), "footnotePr.numFmt", "decimal");
+                Expect(run, s, id, "sc-ftn-start", Map("footnotePr", Map("numStart", 1)), "footnotePr.numStart", "1");
+                Expect(run, s, id, "sc-edn-pos", Map("endnotePr", Map("pos", "sectEnd")), "endnotePr.pos", "sectEnd");
+                Expect(run, s, id, "sc-bd-val", Map("pgBorders", Map("top", Map("val", "single"))), "pgBorders.top.val", "single");
+                Expect(run, s, id, "sc-bd-sz", Map("pgBorders", Map("top", Map("sz", 1))), "pgBorders.top.sz", "~1");
+                Expect(run, s, id, "sc-href", Map("headerReference", Map("default", false)), "headerReference.default", "false");
+                Expect(run, s, id, "sc-fref", Map("footerReference", Map("default", false)), "footerReference.default", "false");
+
+                ToolResult mixed = Call(s, id, "set", 2, Map("pgSz", Map("orient", "landscape"), "orientation", "portrait"));
+                JObject mixedData = Data(mixed);
+                Ok(run, "sc-partial", mixed.Success
+                    && HasName(mixedData, "succeeded", "pgSz.orient")
+                    && HasName(mixedData, "failed", "orientation"), Dump(mixedData));
+
+                ToolResult deleted = Call(s, id, "delete", 2, null);
+                JObject del = Data(deleted);
+                string after = ReadBody(s, id);
+                Ok(run, "sc-del-2", deleted.Success
+                    && Eq(del, "kept_section", "1")
+                    && after.IndexOf("正文第一段", StringComparison.Ordinal) >= 0
+                    && after.IndexOf("[节 2]", StringComparison.Ordinal) < 0, Dump(del) + after);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void Expect(
+            TestRun run,
+            WdSession s,
+            string channel,
+            string caseId,
+            Dictionary<string, object> payload,
+            string path,
+            string expect)
+        {
+            ToolResult wrote = Call(s, channel, "set", 2, payload);
+            if (!wrote.Success)
+            {
+                Ok(run, caseId, false, wrote.Error);
+                return;
+            }
+
+            JObject props = Props(s, channel, 2);
+            Ok(run, caseId, Match(props, path, expect), Dump(props));
+        }
+
+        private static bool Match(JObject props, string path, string expect)
+        {
+            JToken token = Walk(props, path);
+            if (expect == "absent")
+            {
+                return token == null || token.Type == JTokenType.Null;
+            }
+
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                return false;
+            }
+
+            if (expect.StartsWith("~", StringComparison.Ordinal))
+            {
+                double want;
+                double got;
+                if (!double.TryParse(expect.Substring(1), out want) || !double.TryParse(token.ToString(), out got))
+                {
+                    return false;
+                }
+
+                return Math.Abs(want - got) <= 2.0;
+            }
+
+            if (expect == "true" || expect == "false")
+            {
+                bool flag;
+                return bool.TryParse(token.ToString(), out flag) && flag.ToString().ToLowerInvariant() == expect
+                    || (token.Type == JTokenType.Integer && ((token.Value<int>() != 0) == (expect == "true")));
+            }
+
+            return string.Equals(token.ToString(), expect, StringComparison.Ordinal);
+        }
+
+        private static JToken Walk(JObject root, string path)
+        {
+            JToken cur = root;
+            foreach (string part in path.Split('.'))
+            {
+                if (cur == null)
+                {
+                    return null;
+                }
+
+                cur = cur[part];
+            }
+
+            return cur;
+        }
+
+        private static bool HasName(JObject data, string arrayName, string name)
+        {
+            JArray array = data == null ? null : data[arrayName] as JArray;
+            if (array == null)
+            {
+                return false;
+            }
+
+            foreach (JToken item in array)
+            {
+                if (item.Type == JTokenType.String && item.ToString() == name)
+                {
+                    return true;
+                }
+
+                if (item["key"] != null && item["key"].ToString() == name)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static ToolResult Call(WdSession s, string channel, string action, int section, Dictionary<string, object> extra)
+        {
+            var args = new Dictionary<string, object>
+            {
+                ["channel_id"] = channel,
+                ["action"] = action
+            };
+            if (section > 0)
+            {
+                args["section"] = section;
+            }
+
+            if (extra != null)
+            {
+                foreach (KeyValuePair<string, object> pair in extra)
+                {
+                    args[pair.Key] = pair.Value;
+                }
+            }
+
+            return DesktopToolPipe.Call("F_section", args);
+        }
+
+        private static JObject Props(WdSession s, string channel, int section)
+        {
+            ToolResult result = Call(s, channel, "get", section, null);
+            JObject data = Data(result);
+            return data == null ? null : data["properties"] as JObject;
+        }
+
+        private static JObject Data(ToolResult result)
+        {
+            if (result == null || result.Data == null)
+            {
+                return null;
+            }
+
+            return JObject.Parse(JsonConvert.SerializeObject(result.Data));
+        }
+
+        private static string ReadBody(WdSession s, string channel)
+        {
+            ToolResult content = s.GetContent(channel, "paragraph");
+            return WdSession.Str(content, "document_content");
+        }
+
+        private static string ParaCode(string body, string text)
+        {
+            Match match = Regex.Match(body ?? "", @"\[(P_[A-Za-z0-9_]+) start\]" + Regex.Escape(text));
+            return match.Success ? match.Groups[1].Value : "";
+        }
+
+        private static bool Has(JObject o, string key)
+        {
+            return o != null && o[key] != null && o[key].Type != JTokenType.Null;
+        }
+
+        private static bool Eq(JObject o, string path, string expect)
+        {
+            return Match(o, path, expect);
+        }
+
+        private static Dictionary<string, object> Map(params object[] pairs)
+        {
+            var map = new Dictionary<string, object>();
+            for (int i = 0; i + 1 < pairs.Length; i += 2)
+            {
+                map[(string)pairs[i]] = pairs[i + 1];
+            }
+
+            return map;
+        }
+
+        private static string Dump(JToken token)
+        {
+            return token == null ? "(空)" : token.ToString(Formatting.None);
+        }
+
+        private static void Ok(TestRun run, string id, bool cond, string reason)
+        {
+            if (cond)
+            {
+                run.CaseOk(id);
+            }
+            else
+            {
+                run.CaseFail(id, reason ?? "");
+            }
+        }
+
+        private static void FailMany(TestRun run, string reason, params string[] ids)
+        {
+            foreach (string id in ids)
+            {
+                run.CaseFail(id, reason);
+            }
+        }
+    }
+}
