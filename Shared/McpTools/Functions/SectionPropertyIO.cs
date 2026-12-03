@@ -86,6 +86,7 @@ namespace WordAddIn1
             result["footerReference"] = ReadReferences(section, header: false);
 
             MergeXml(section, result);
+            ApplyDocumentEndnote(doc, result);
             FillDefaults(result, sectionIndex);
             return result;
         }
@@ -1168,6 +1169,57 @@ namespace WordAddIn1
             PutIf(result, "docGrid", ReadMeasureElement(sect.Element(W + "docGrid")));
             PutIf(result, "footnotePr", ReadNote(sect.Element(W + "footnotePr"), endnote: false));
             PutIf(result, "endnotePr", ReadNote(sect.Element(W + "endnotePr"), endnote: true));
+        }
+
+        private static void ApplyDocumentEndnote(Word.Document doc, Dictionary<string, object> result)
+        {
+            Dictionary<string, object> documentNote = ReadDocumentEndnote(doc);
+            if (documentNote == null)
+            {
+                return;
+            }
+
+            var merged = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object> pair in documentNote)
+            {
+                merged[pair.Key] = pair.Value;
+            }
+
+            if (result.TryGetValue("endnotePr", out object existing) && existing is Dictionary<string, object> sectionNote)
+            {
+                foreach (KeyValuePair<string, object> pair in sectionNote)
+                {
+                    merged[pair.Key] = pair.Value;
+                }
+            }
+
+            result["endnotePr"] = merged;
+        }
+
+        private static Dictionary<string, object> ReadDocumentEndnote(Word.Document doc)
+        {
+            try
+            {
+                XElement settings = OpenXmlPackage.LoadFull(doc).FindPartRoot("settings.xml", OpenXmlPackage.W + "settings");
+                if (settings == null)
+                {
+                    return null;
+                }
+
+                foreach (XElement note in settings.Elements(W + "endnotePr"))
+                {
+                    Dictionary<string, object> read = ReadNote(note, endnote: true);
+                    if (read != null)
+                    {
+                        return read;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return null;
         }
 
         private static void FillDefaults(Dictionary<string, object> result, int sectionIndex)

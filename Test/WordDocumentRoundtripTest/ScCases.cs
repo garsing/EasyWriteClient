@@ -36,6 +36,11 @@ namespace WordDocumentRoundtripTest
 
         public static int Count(string filter)
         {
+            if (string.Equals(filter, "sc-edn-pos", StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+
             if (!IsNonDefaultOnly(filter))
             {
                 return Target;
@@ -55,6 +60,12 @@ namespace WordDocumentRoundtripTest
 
         public static void Run(TestRun run, string host, string filter)
         {
+            if (string.Equals(filter, "sc-edn-pos", StringComparison.OrdinalIgnoreCase))
+            {
+                RunEndnote(run, host);
+                return;
+            }
+
             if (IsNonDefaultOnly(filter))
             {
                 RunNonDefault(run, host, filter);
@@ -286,7 +297,7 @@ namespace WordDocumentRoundtripTest
                 Expect(run, s, id, "sc-ftn-pos", Map("footnotePr", Map("pos", "beneathText")), "footnotePr.pos", "beneathText");
                 Expect(run, s, id, "sc-ftn-fmt", Map("footnotePr", Map("numFmt", "upperRoman")), "footnotePr.numFmt", "upperRoman");
                 Expect(run, s, id, "sc-ftn-start", Map("footnotePr", Map("numStart", 5)), "footnotePr.numStart", "5");
-                Expect(run, s, id, "sc-edn-pos", Map("endnotePr", Map("pos", "sectEnd")), "endnotePr.pos", "sectEnd");
+                ExpectEndnote(run, s, id);
                 Expect(run, s, id, "sc-bd-val", Map("pgBorders", Map("top", Map("val", "single"))), "pgBorders.top.val", "single");
                 Expect(run, s, id, "sc-bd-sz", Map("pgBorders", Map("top", Map("sz", 1))), "pgBorders.top.sz", "~1");
                 Expect(run, s, id, "sc-href", Map("headerReference", Map("default", false)), "headerReference.default", "false");
@@ -305,6 +316,59 @@ namespace WordDocumentRoundtripTest
                     && Eq(del, "kept_section", "1")
                     && after.IndexOf("正文第一段", StringComparison.Ordinal) >= 0
                     && after.IndexOf("[节 2]", StringComparison.Ordinal) < 0, Dump(del) + after);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void ExpectEndnote(TestRun run, WdSession s, string channel)
+        {
+            ToolResult wrote = Call(s, channel, "set", 2, Map("endnotePr", Map("pos", "sectEnd")));
+            if (!wrote.Success)
+            {
+                Ok(run, "sc-edn-pos", false, wrote.Error);
+                return;
+            }
+
+            JObject first = Props(s, channel, 1);
+            JObject second = Props(s, channel, 2);
+            bool same = Match(first, "endnotePr.pos", "sectEnd") && Match(second, "endnotePr.pos", "sectEnd");
+            Ok(run, "sc-edn-pos", same, "1=" + Dump(first) + " 2=" + Dump(second));
+        }
+
+        private static void RunEndnote(TestRun run, string host)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                run.CaseFail("sc-edn-pos", "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    run.CaseFail("sc-edn-pos", "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    run.CaseFail("sc-edn-pos", "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                ExpectEndnote(run, s, id);
             }
             finally
             {
