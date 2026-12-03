@@ -41,6 +41,20 @@ namespace WordDocumentRoundtripTest
                 return 1;
             }
 
+            if (IsBorderOnly(filter))
+            {
+                int borderCount = 0;
+                foreach (string id in BorderIds)
+                {
+                    if (Selected(filter, id))
+                    {
+                        borderCount++;
+                    }
+                }
+
+                return borderCount;
+            }
+
             if (!IsNonDefaultOnly(filter))
             {
                 return Target;
@@ -66,6 +80,12 @@ namespace WordDocumentRoundtripTest
                 return;
             }
 
+            if (IsBorderOnly(filter))
+            {
+                RunBorders(run, host, filter);
+                return;
+            }
+
             if (IsNonDefaultOnly(filter))
             {
                 RunNonDefault(run, host, filter);
@@ -73,6 +93,46 @@ namespace WordDocumentRoundtripTest
             }
 
             RunAll(run, host);
+        }
+
+        private static readonly string[] BorderIds =
+        {
+            "sc-bd-val", "sc-bd-sz"
+        };
+
+        private static bool IsBorderOnly(string filter)
+        {
+            if (string.IsNullOrEmpty(filter))
+            {
+                return false;
+            }
+
+            string[] parts = filter.Split(',');
+            if (parts.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string part in parts)
+            {
+                string id = part.Trim();
+                bool known = false;
+                foreach (string item in BorderIds)
+                {
+                    if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+
+                if (!known)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static readonly string[] NonDefaultIds =
@@ -321,6 +381,84 @@ namespace WordDocumentRoundtripTest
             {
                 s.CloseDocByPath(path);
             }
+        }
+
+        private static void RunBorders(TestRun run, string host, string filter)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                FailBorders(run, filter, "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    FailBorders(run, filter, "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    FailBorders(run, filter, "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                ExpectBorder(run, s, id, "sc-bd-val", Map("pgBorders", Map("top", Map("val", "single"))), "pgBorders.top.val", "single", filter);
+                ExpectBorder(run, s, id, "sc-bd-sz", Map("pgBorders", Map("top", Map("sz", 1))), "pgBorders.top.sz", "~1", filter);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static void FailBorders(TestRun run, string filter, string reason)
+        {
+            foreach (string id in BorderIds)
+            {
+                if (Selected(filter, id))
+                {
+                    run.CaseFail(id, reason);
+                }
+            }
+        }
+
+        private static void ExpectBorder(
+            TestRun run,
+            WdSession s,
+            string channel,
+            string caseId,
+            Dictionary<string, object> payload,
+            string path,
+            string expect,
+            string filter)
+        {
+            if (!Selected(filter, caseId))
+            {
+                return;
+            }
+
+            ToolResult wrote = Call(s, channel, "set", 2, payload);
+            if (!wrote.Success)
+            {
+                Ok(run, caseId, false, "set " + wrote.Error);
+                return;
+            }
+
+            ToolResult got = Call(s, channel, "get", 2, null);
+            JObject props = Data(got) == null ? null : Data(got)["properties"] as JObject;
+            Console.WriteLine("         get success=" + got.Success + " error=" + (got.Error ?? ""));
+            Ok(run, caseId, got.Success && Match(props, path, expect), Dump(props));
         }
 
         private static void ExpectEndnote(TestRun run, WdSession s, string channel)
