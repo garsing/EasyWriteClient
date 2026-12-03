@@ -1541,6 +1541,15 @@ namespace WordAddIn1
                 throw new InvalidOperationException("找不到这一节开头的分节符");
             }
 
+            // 这个符在前一节末尾，上面是前一节的版式。删掉后前一节会改用这一节的版式，插完类型再写回去。
+            Dictionary<string, object> previous = Read(doc, sectionIndex - 1);
+            previous.Remove("type");
+            previous.Remove("evenAndOddHeaders");
+            previous.Remove("endnotePr");
+            previous.Remove("textDirection");
+            previous.Remove("bidi");
+            previous.Remove("noEndnote");
+
             doc.Range(startPos - 1, startPos).Delete();
             Word.Range point = doc.Range(startPos - 1, startPos - 1);
             object kind = Word.WdBreakType.wdSectionBreakContinuous;
@@ -1556,7 +1565,91 @@ namespace WordAddIn1
                 throw new InvalidOperationException("分节类型没有写上");
             }
 
+            RestorePreviousBreakProperties(doc, sectionIndex - 1, previous);
+            refreshed = doc.Sections[sectionIndex];
+            if (refreshed.PageSetup.SectionStart != start)
+            {
+                throw new InvalidOperationException("写回前一节版式后，分节类型没有留下");
+            }
+
             return refreshed;
+        }
+
+        private static void RestorePreviousBreakProperties(
+            Word.Document doc,
+            int previousIndex,
+            Dictionary<string, object> previous)
+        {
+            Word.Section section = doc.Sections[previousIndex];
+            Word.PageSetup setup = section.PageSetup;
+            if (previous.TryGetValue("titlePg", out object titlePg))
+            {
+                setup.DifferentFirstPageHeaderFooter = ToWordBool(RequireBool(titlePg, "titlePg"));
+            }
+
+            if (previous.TryGetValue("vAlign", out object vAlign))
+            {
+                setup.VerticalAlignment = VAlignFromString(RequireString(vAlign, "vAlign"));
+            }
+
+            if (previous.TryGetValue("cols", out object colsObj))
+            {
+                Dictionary<string, object> cols = AsDict(colsObj);
+                if (cols != null && cols.ContainsKey("num"))
+                {
+                    setup.TextColumns.SetCount(RequireInt(cols["num"], "cols.num"));
+                }
+
+                if (cols != null && cols.ContainsKey("sep"))
+                {
+                    setup.TextColumns.LineBetween = ToWordBool(RequireBool(cols["sep"], "cols.sep"));
+                }
+            }
+
+            var ignored = new List<string>();
+            var failed = new List<Dictionary<string, object>>();
+            if (previous.TryGetValue("headerReference", out object header))
+            {
+                WriteReferences(section, previousIndex, true, AsDict(header), ignored, failed);
+            }
+
+            if (previous.TryGetValue("footerReference", out object footer))
+            {
+                WriteReferences(section, previousIndex, false, AsDict(footer), ignored, failed);
+            }
+
+            if (previous.TryGetValue("pgMar", out object marObj))
+            {
+                Dictionary<string, object> mar = AsDict(marObj);
+                if (mar != null)
+                {
+                    if (mar.ContainsKey("top")) setup.TopMargin = (float)RequireNumber(mar["top"], "pgMar.top");
+                    if (mar.ContainsKey("bottom")) setup.BottomMargin = (float)RequireNumber(mar["bottom"], "pgMar.bottom");
+                    if (mar.ContainsKey("left")) setup.LeftMargin = (float)RequireNumber(mar["left"], "pgMar.left");
+                    if (mar.ContainsKey("right")) setup.RightMargin = (float)RequireNumber(mar["right"], "pgMar.right");
+                    if (mar.ContainsKey("header")) setup.HeaderDistance = (float)RequireNumber(mar["header"], "pgMar.header");
+                    if (mar.ContainsKey("footer")) setup.FooterDistance = (float)RequireNumber(mar["footer"], "pgMar.footer");
+                    if (mar.ContainsKey("gutter")) setup.Gutter = (float)RequireNumber(mar["gutter"], "pgMar.gutter");
+                }
+            }
+
+            // 页宽、页高、方向写在纸型后面会把刚落下的连续或分栏打回下一页。标准纸型只赋 PaperSize。
+            if (!previous.TryGetValue("pgSz", out object szObj))
+            {
+                return;
+            }
+
+            Dictionary<string, object> sz = AsDict(szObj);
+            if (sz == null || !sz.ContainsKey("code"))
+            {
+                return;
+            }
+
+            int code = RequireInt(sz["code"], "pgSz.code");
+            if ((int)setup.PaperSize != code)
+            {
+                setup.PaperSize = (Word.WdPaperSize)code;
+            }
         }
 
         private static string SectionStartToType(Word.WdSectionStart start)

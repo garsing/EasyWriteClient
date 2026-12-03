@@ -46,6 +46,11 @@ namespace WordDocumentRoundtripTest
                 return 1;
             }
 
+            if (string.Equals(filter, "sc-type-keep", StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+
             if (IsTypeOnly(filter))
             {
                 int typeCount = 0;
@@ -102,6 +107,12 @@ namespace WordDocumentRoundtripTest
             if (string.Equals(filter, "sc-form", StringComparison.OrdinalIgnoreCase))
             {
                 RunForm(run, host);
+                return;
+            }
+
+            if (string.Equals(filter, "sc-type-keep", StringComparison.OrdinalIgnoreCase))
+            {
+                RunTypeKeep(run, host);
                 return;
             }
 
@@ -452,6 +463,93 @@ namespace WordDocumentRoundtripTest
             {
                 s.CloseDocByPath(path);
             }
+        }
+
+        private static void RunTypeKeep(TestRun run, string host)
+        {
+            var s = new WdSession(host);
+            string path = s.NewDocxPath();
+            ToolResult opened = s.Open(path, true, s.App);
+            if (!opened.Success)
+            {
+                run.CaseFail("sc-type-keep", "打开空白稿失败 " + opened.Error);
+                return;
+            }
+
+            string id = WdSession.Str(opened, "channel_id");
+            try
+            {
+                if (!s.TypePlain(path, "封面日期\r正文第一段"))
+                {
+                    run.CaseFail("sc-type-keep", "写入两段失败");
+                    return;
+                }
+
+                string code = ParaCode(ReadBody(s, id), "封面日期");
+                ToolResult inserted = Call(s, id, "insert", 0, Map(
+                    "type", "nextPage",
+                    "target", Map("paragraph_codes", code)));
+                if (!inserted.Success)
+                {
+                    run.CaseFail("sc-type-keep", "插入第 2 节失败 " + inserted.Error);
+                    return;
+                }
+
+                JObject before = Props(s, id, 1);
+                int originalCode = 7;
+                JToken codeToken = before == null ? null : Walk(before, "pgSz.code");
+                if (codeToken != null)
+                {
+                    int parsed;
+                    if (int.TryParse(codeToken.ToString(), out parsed))
+                    {
+                        originalCode = parsed;
+                    }
+                }
+
+                int otherCode = originalCode == 1 ? 7 : 1;
+                ToolResult margins = Call(s, id, "set", 1, Map("pgMar", Map("top", 36, "left", 40)));
+                if (!margins.Success)
+                {
+                    run.CaseFail("sc-type-keep", "设置前一节边距失败 " + margins.Error);
+                    return;
+                }
+
+                ToolResult sized = Call(s, id, "set", 2, Map("pgSz", Map("code", otherCode)));
+                if (!sized.Success)
+                {
+                    run.CaseFail("sc-type-keep", "设置这一节纸型失败 " + sized.Error);
+                    return;
+                }
+
+                bool continuous = KeptAfterType(s, id, "continuous", originalCode, otherCode, out string continuousDump);
+                bool column = KeptAfterType(s, id, "nextColumn", originalCode, otherCode, out string columnDump);
+                Ok(run, "sc-type-keep", continuous && column, continuousDump + " " + columnDump);
+            }
+            finally
+            {
+                s.CloseDocByPath(path);
+            }
+        }
+
+        private static bool KeptAfterType(
+            WdSession s,
+            string channel,
+            string type,
+            int originalCode,
+            int otherCode,
+            out string dump)
+        {
+            ToolResult typed = Call(s, channel, "set", 2, Map("type", type));
+            JObject previous = Props(s, channel, 1);
+            JObject current = Props(s, channel, 2);
+            dump = type + " " + (typed.Success ? "" : typed.Error + " ") + Dump(previous) + Dump(current);
+            return typed.Success
+                && Match(current, "type", type)
+                && Match(current, "pgSz.code", otherCode.ToString())
+                && Match(previous, "pgSz.code", originalCode.ToString())
+                && Match(previous, "pgMar.top", "~36")
+                && Match(previous, "pgMar.left", "~40");
         }
 
         private static void RunTypes(TestRun run, string host, string filter)
